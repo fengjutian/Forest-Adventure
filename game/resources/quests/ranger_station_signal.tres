@@ -1,0 +1,71 @@
+[gd_resource type="Resource" script_class="QuestDefinition" load_steps=11 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/quest_definition.gd" id="1_def"]
+[ext_resource type="Script" path="res://scripts/gameplay/quest_stage.gd" id="2_stage"]
+[ext_resource type="Script" path="res://scripts/gameplay/quest_objective.gd" id="3_obj"]
+
+[sub_resource type="Resource" id="QuestObjective_north"]
+script = ExtResource("3_obj")
+id = &"survey_north"
+event_type = &"object.inspected"
+target = &"survey_north"
+amount = 1
+description = "勘测守林站北侧的地标桩（对着山脊）"
+
+[sub_resource type="Resource" id="QuestObjective_east"]
+script = ExtResource("3_obj")
+id = &"survey_east"
+event_type = &"object.inspected"
+target = &"survey_east"
+amount = 1
+description = "勘测守林站东侧的地标桩（对着溪谷）"
+
+[sub_resource type="Resource" id="QuestObjective_south"]
+script = ExtResource("3_obj")
+id = &"survey_south"
+event_type = &"object.inspected"
+target = &"survey_south"
+amount = 1
+description = "勘测守林站南侧的地标桩（对着旧路）"
+
+[sub_resource type="Resource" id="QuestObjective_calibrate"]
+script = ExtResource("3_obj")
+id = &"calibrate_radio"
+event_type = &"device.repaired"
+target = &"ranger_station_radio"
+amount = 1
+description = "用三处地标校准守林站的无线电"
+
+[sub_resource type="Resource" id="QuestObjective_recording"]
+script = ExtResource("3_obj")
+id = &"recover_recording"
+event_type = &"item.collected"
+target = &"ranger_recording"
+amount = 1
+description = "取走无线电里残留的录音"
+
+[sub_resource type="Resource" id="QuestStage_survey"]
+script = ExtResource("2_stage")
+id = &"survey"
+description = "守林站的无线电要三处方向才能校准。先找到站点周围的三根地标桩。"
+objectives = [SubResource("QuestObjective_north"), SubResource("QuestObjective_east"), SubResource("QuestObjective_south")]
+
+[sub_resource type="Resource" id="QuestStage_calibrate"]
+script = ExtResource("2_stage")
+id = &"calibrate"
+description = "三处方向都对上了。回到守林站校准无线电。"
+objectives = [SubResource("QuestObjective_calibrate")]
+
+[sub_resource type="Resource" id="QuestStage_recover"]
+script = ExtResource("2_stage")
+id = &"recover"
+description = "无线电里有一段反复播放的录音。把它带走。"
+objectives = [SubResource("QuestObjective_recording")]
+
+[resource]
+script = ExtResource("1_def")
+id = &"ranger_station_signal"
+title = "守林站的静默"
+description = "废弃守林站的无线电还在待机。校准它，听听里面留下了什么。"
+auto_start = false
+stages = [SubResource("QuestStage_survey"), SubResource("QuestStage_calibrate"), SubResource("QuestStage_recover")]

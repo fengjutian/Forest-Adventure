@@ -97,6 +97,7 @@ var _sensitivity_slider: HSlider
 var _fov_slider: HSlider
 var _volume_slider: HSlider
 var _invert_check: CheckButton
+var _third_person_check: CheckButton
 
 
 func _ready() -> void:
@@ -111,11 +112,14 @@ func _ready() -> void:
 	EventBus.bow_charge_changed.connect(_on_bow_charge_changed)
 	EventBus.hit_confirmed.connect(_on_hit_confirmed)
 	EventBus.enemy_health_changed.connect(_on_enemy_health_changed)
+	EventBus.player_view_changed.connect(_on_player_view_changed)
 
 	_player = get_tree().get_first_node_in_group(&"player") as Player
 	_quest_manager = get_tree().get_first_node_in_group(&"quest_manager") as QuestManager
 	if _player != null:
 		_bow = _player.get_node_or_null("Bow") as Bow
+		# 玩家先于 HUD 就绪，视角信号在 HUD 连上之前就发过了，这里主动同步一次
+		crosshair.visible = not _player.is_third_person()
 
 	# 箭矢无限供应（docs/archery-and-realism.md §2）：
 	# 不再广播弹药数量，这里直接显示无限。
@@ -325,6 +329,7 @@ func _controls_entries() -> Array:
 		["1–9", "使用物品（背包打开时）"],
 		[_binding_text(&"map"), "纸地图"],
 		["按住 " + _binding_text(&"compass"), "指南针方位"],
+		[_binding_text(&"toggle_view"), "切换第一 / 第三人称"],
 		["%s / %s" % [_binding_text(&"quick_save"), _binding_text(&"quick_load")], "快速存档 / 读档"],
 		[_binding_text(&"pause"), "暂停菜单 / 归还鼠标"],
 	]
@@ -507,12 +512,18 @@ func _on_enemy_health_changed(_enemy_name: String, _current: float, _maximum: fl
 	pass
 
 
+## 准星只在第一人称有意义：第三人称下它正好压在角色后脑勺上。
+func _on_player_view_changed(third_person: bool) -> void:
+	crosshair.visible = not third_person
+
+
 func _update_quest_line() -> void:
 	var text := ""
 	if _quest_manager != null:
 		var active := _quest_manager.get_active_quests()
 		if not active.is_empty():
-			var quest_id: StringName = active[0]
+			# 显示最近开始的那条：后开始的任务通常是玩家当下正在做的事
+			var quest_id: StringName = active[active.size() - 1]
 			text = "当前目标：%s" % _quest_manager.get_current_objective_text(quest_id)
 	if text == quest_label.text:
 		return
@@ -902,6 +913,13 @@ func _map_landmarks() -> Array:
 			"id": &"ranger_camp", "name": "猎人营地遗址",
 			"pos": Vector2(142.0, -168.0), "kind": "discovery",
 		})
+
+	# 守林站是主区域，但同样要走过一次才上图（地图随探索绘制）
+	if GameState.is_location_discovered(&"ranger_station"):
+		landmarks.append({
+			"id": &"ranger_station", "name": "废弃守林站",
+			"pos": Vector2(40.0, -240.0), "kind": "discovery",
+		})
 	return landmarks
 
 
@@ -1042,6 +1060,13 @@ func _build_pause_menu() -> void:
 	_invert_check.toggled.connect(
 		func(value: bool) -> void: SettingsManager.set_invert_y(value))
 
+	_third_person_check = CheckButton.new()
+	_third_person_check.text = "第三人称视角"
+	_third_person_check.button_pressed = SettingsManager.third_person
+	sbox.add_child(_third_person_check)
+	_third_person_check.toggled.connect(
+		func(value: bool) -> void: SettingsManager.set_third_person(value))
+
 	sbox.add_child(_make_button("返回", close_settings))
 
 
@@ -1114,6 +1139,8 @@ func _refresh_settings_fields() -> void:
 		_volume_slider.set_value_no_signal(SettingsManager.master_volume)
 	if _invert_check != null:
 		_invert_check.set_pressed_no_signal(SettingsManager.invert_y)
+	if _third_person_check != null:
+		_third_person_check.set_pressed_no_signal(SettingsManager.third_person)
 
 
 func _on_save_pressed() -> void:

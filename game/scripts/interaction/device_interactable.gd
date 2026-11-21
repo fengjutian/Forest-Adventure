@@ -9,6 +9,12 @@ extends Interactable
 @export var prompt_text: String = "调查"
 ## 可视外观，对应 PropKit.make_prop 的名称。
 @export var prop_visual: StringName = &"radio"
+## 修复前必须先完成的对象 ID（例如三处地标勘测）。
+## 校验的是 GameState.changed_objects，因此和存档走同一套稳定 ID。
+@export var prerequisite_ids: Array[StringName] = []
+## 修复成功后发放的物品，例如守林站录下的录音。
+@export var reward_item_id: StringName = &""
+@export var reward_amount: int = 1
 
 var _repaired: bool = false
 
@@ -30,6 +36,9 @@ func can_interact(_actor: Node) -> bool:
 func get_prompt(_actor: Node) -> String:
 	if _repaired:
 		return "已修复"
+	var missing := _missing_prerequisites()
+	if not missing.is_empty():
+		return "%s（还差 %d 处地标勘测）" % [prompt_text, missing.size()]
 	return prompt_text
 
 
@@ -37,6 +46,12 @@ func interact(actor: Node) -> void:
 	EventBus.object_inspected.emit(stable_id)
 
 	if _repaired:
+		return
+
+	# 前置条件：三处地标勘测记录都在 GameState 里才算数
+	var missing := _missing_prerequisites()
+	if not missing.is_empty():
+		GameLog.info("设备缺少前置条件", {"device": device_id, "missing": missing})
 		return
 
 	if required_item_id != &"":
@@ -49,7 +64,35 @@ func interact(actor: Node) -> void:
 	_repaired = true
 	EventBus.device_repaired.emit(device_id)
 	GameLog.info("设备修复完成", {"device": device_id})
+	_grant_reward(actor)
 	GameState.mark_changed(stable_id, get_persistent_state())
+
+
+## 修复后发放奖励物品，并补发 item.collected。
+##
+## 只调 inventory.add_item 是不够的：它只发节点本地的 item_added，
+## 任务系统听的是 EventBus.item_collected。
+func _grant_reward(actor: Node) -> void:
+	if reward_item_id == &"" or reward_amount <= 0:
+		return
+	var inventory := PickupInteractable.resolve_inventory(actor)
+	if inventory == null:
+		GameLog.warn("找不到背包，设备奖励未发放", {"device": device_id, "item": reward_item_id})
+		return
+	var added := inventory.add_item(reward_item_id, reward_amount)
+	if added <= 0:
+		GameLog.warn("背包已满，设备奖励未发放", {"device": device_id, "item": reward_item_id})
+		return
+	EventBus.item_collected.emit(reward_item_id, added)
+	GameLog.info("设备奖励已发放", {"device": device_id, "item": reward_item_id, "amount": added})
+
+
+func _missing_prerequisites() -> Array[StringName]:
+	var missing: Array[StringName] = []
+	for object_id in prerequisite_ids:
+		if object_id != &"" and not GameState.has_changed(object_id):
+			missing.append(object_id)
+	return missing
 
 
 func is_repaired() -> bool:

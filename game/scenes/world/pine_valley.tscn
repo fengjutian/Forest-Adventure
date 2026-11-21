@@ -1,4 +1,4 @@
-[gd_scene load_steps=8 format=3]
+[gd_scene load_steps=9 format=3]
 
 [ext_resource type="Script" path="res://scripts/world/chunked_world.gd" id="1_world"]
 [ext_resource type="PackedScene" path="res://scenes/world/camp_site.tscn" id="2_camp"]
@@ -6,6 +6,7 @@
 [ext_resource type="PackedScene" path="res://scenes/enemies/guardian.tscn" id="4_guardian"]
 [ext_resource type="Script" path="res://scripts/world/night_bloom.gd" id="5_bloom"]
 [ext_resource type="Script" path="res://scripts/world/location_trigger.gd" id="6_trigger"]
+[ext_resource type="PackedScene" path="res://scenes/world/ranger_station.tscn" id="7_station"]
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_creek_upper"]
 size = Vector3(80, 40, 120)
@@ -18,6 +19,8 @@ script = ExtResource("1_world")
 [node name="CampSite" parent="ChunkedWorld" instance=ExtResource("2_camp")]
 
 [node name="RangerCamp" parent="ChunkedWorld" instance=ExtResource("3_ranger")]
+
+[node name="RangerStation" parent="ChunkedWorld" instance=ExtResource("7_station")]
 
 [node name="Guardian01" parent="ChunkedWorld" instance=ExtResource("4_guardian")]
 position = Vector3(18, 0, -130)

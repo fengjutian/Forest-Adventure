@@ -17,6 +17,8 @@ var _shots: Array = [
 	{"name": "world_aerial", "position": Vector3(0.0, 70.0, 110.0), "yaw": 0.0, "pitch": -18.0, "frames": 240, "no_fog": true},
 	{"name": "world_path", "position": Vector3(1.5, 0.0, -24.0), "yaw": 0.0, "pitch": 0.0, "frames": 180},
 	{"name": "world_ridge", "position": Vector3(1.5, 0.0, -26.0), "yaw": 0.0, "pitch": 5.0, "frames": 200},
+	# 守林站：从站点南侧朝北看木屋（世界坐标 40, -240）
+	{"name": "world_station", "position": Vector3(40.0, 0.0, -222.0), "yaw": 0.0, "pitch": -3.0, "frames": 260},
 ]
 
 

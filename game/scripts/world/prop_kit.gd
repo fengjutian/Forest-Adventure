@@ -1077,6 +1077,33 @@ static func make_player_body() -> ArrayMesh:
 	return merge(parts)
 
 
+## 第三人称才需要的头与手臂。
+##
+## 躯干和腿是第一人称低头时用的（见 make_player_body），但第三人称从背后看，
+## 没有头和手臂就是一个「无头衣架」。这两件只在第三人称显示：
+## 第一人称下手臂会和弓的视图模型打架，头则会从相机后面穿出来。
+static func make_player_extras() -> ArrayMesh:
+	var coat := Color(0.185, 0.205, 0.135)
+	var coat_dark := Color(0.135, 0.15, 0.095)
+	var skin := Color(0.58, 0.45, 0.35)
+
+	var parts: Array = []
+
+	# 头 + 兜帽：后端略高，从背后看有个明确的朝向
+	parts.append(_box(Vector3(0.19, 0.21, 0.19), _xform(Vector3(0.0, 1.53, 0.01)), skin))
+	parts.append(_box(Vector3(0.215, 0.09, 0.215), _xform(Vector3(0.0, 1.64, -0.005)), coat_dark))
+	parts.append(_box(Vector3(0.06, 0.16, 0.05), _xform(Vector3(0.0, 1.43, 0.10)), skin))
+
+	# 手臂：上臂 + 前臂，垂在身体两侧
+	for i in 2:
+		var x := -0.225 if i == 0 else 0.225
+		parts.append(_box(Vector3(0.09, 0.30, 0.11), _xform(Vector3(x, 1.24, 0.0)), coat))
+		parts.append(_box(Vector3(0.08, 0.27, 0.095), _xform(Vector3(x, 0.97, 0.015)), coat))
+		parts.append(_box(Vector3(0.075, 0.09, 0.085), _xform(Vector3(x, 0.80, 0.02)), skin))
+
+	return merge(parts)
+
+
 ## 箭矢：细杆 + 箭头 + 尾羽。
 ##
 ## 和搭在弦上的箭共用同一份零件（_bow_arrow_parts）：

@@ -19,11 +19,22 @@ extends CharacterBody3D
 ## 站立时相机在 1.62 m，肩线 1.44 m：平视时身体完全在画面外。
 const BODY_TOP_HEIGHT := 1.44
 
+## 第三人称相机：吊在角色后上方的弹簧臂上，撞到地形会自己收短。
+const THIRD_PERSON_DISTANCE := 3.8
+const THIRD_PERSON_HEIGHT := 1.55
+const THIRD_PERSON_HEIGHT_CROUCH := 1.05
+
+## 视角模式。默认第三人称——玩家看得见自己的角色（docs/game-design.md §4.1）。
+enum ViewMode { FIRST_PERSON, THIRD_PERSON }
+
 @export var tuning: PlayerTuning
 
 @onready var state_machine: PlayerStateMachine = $StateMachine
 @onready var head: Node3D = $Head
 @onready var camera: Camera3D = $Head/Camera3D
+@onready var camera_pivot: Node3D = $CameraPivot
+@onready var spring_arm: SpringArm3D = $CameraPivot/SpringArm3D
+@onready var third_camera: Camera3D = $CameraPivot/SpringArm3D/Camera3D
 @onready var flashlight: SpotLight3D = $Head/Flashlight
 @onready var footstep_detector: RayCast3D = $FootstepDetector
 @onready var _collision_shape: CollisionShape3D = $CollisionShape3D
@@ -34,6 +45,11 @@ var flashlight_on: bool = false
 var flashlight_battery: float = 100.0
 ## 已死亡：拒绝继续受伤、拒绝治疗，直到 revive()。
 var is_dead: bool = false
+
+## 当前视角模式。瞄准会自动切到第一人称，松开再切回来。
+var view_mode: ViewMode = ViewMode.THIRD_PERSON
+## 这次第一人称是「瞄准自动切的」还是玩家自己按 V 切的。
+var _auto_first_person: bool = false
 
 var _capsule: CapsuleShape3D
 var _crouching: bool = false
@@ -97,20 +113,92 @@ func _ready() -> void:
 	_camera_rest_position = camera.position
 
 	_apply_view_settings()
+	# 必须无条件应用一次：view_mode 的初始值就是 THIRD_PERSON，
+	# 只靠 `_apply_view_settings` 里的「变了才切」会把首次应用整个跳过，
+	# 结果相机仍是场景里的第一人称、弓的视图模型也还挂着。
+	set_view_mode(ViewMode.THIRD_PERSON if SettingsManager.third_person else ViewMode.FIRST_PERSON)
 	SettingsManager.settings_changed.connect(_apply_view_settings)
 
 
-## 把设置里的视野应用到相机与弓。
+## 把设置里的视野应用到两台相机与弓。
 ##
 ## 弓的瞄准是「基础 FOV ↔ 瞄准 FOV」插值，所以必须把新基值告诉它，
 ## 否则改完设置一收弓又回到旧视野。
 func _apply_view_settings() -> void:
-	if camera == null:
-		return
-	camera.fov = SettingsManager.field_of_view
+	if camera != null:
+		camera.fov = SettingsManager.field_of_view
+	if third_camera != null:
+		third_camera.fov = SettingsManager.field_of_view
 	var bow := get_node_or_null("Bow") as Bow
 	if bow != null:
 		bow.set_base_fov(SettingsManager.field_of_view)
+
+	var wanted := ViewMode.THIRD_PERSON if SettingsManager.third_person else ViewMode.FIRST_PERSON
+	if wanted != view_mode:
+		set_view_mode(wanted)
+
+
+## 切换视角模式。
+##
+## 第三人称：相机挂在角色后上方的弹簧臂上、显示角色的头与手臂、收起第一人称视图模型。
+## 第一人称：回到 Head/Camera3D，弓箭手部模型重新出现。
+func set_view_mode(mode: ViewMode) -> void:
+	view_mode = mode
+	var third := mode == ViewMode.THIRD_PERSON
+
+	if spring_arm != null:
+		spring_arm.spring_length = THIRD_PERSON_DISTANCE
+	if third_camera != null:
+		third_camera.current = third
+	if camera != null:
+		camera.current = not third
+
+	var body := get_node_or_null("Body")
+	if body != null and body.has_method("set_third_person"):
+		body.set_third_person(third)
+
+	var bow := get_node_or_null("Bow") as Bow
+	if bow != null:
+		bow.set_view_model_enabled(not third)
+
+	if not third and camera_pivot != null:
+		# 回第一人称时把俯仰还给 Head，避免残留一个偏掉的枢轴
+		camera_pivot.rotation.x = head.rotation.x
+	EventBus.player_view_changed.emit(third)
+	GameLog.info("视角切换", {"mode": "third" if third else "first"})
+
+
+func is_third_person() -> bool:
+	return view_mode == ViewMode.THIRD_PERSON
+
+
+## 当前真正在渲染的相机。测试与抓图用。
+func get_active_camera() -> Camera3D:
+	return third_camera if is_third_person() else camera
+
+
+## V 键：手动切换并写进设置（下次启动沿用）。
+func toggle_view_mode() -> void:
+	_auto_first_person = false
+	var next := ViewMode.FIRST_PERSON if is_third_person() else ViewMode.THIRD_PERSON
+	set_view_mode(next)
+	SettingsManager.set_third_person(next == ViewMode.THIRD_PERSON)
+
+
+## 瞄准自动切第一人称、松开切回第三人称。
+##
+## 弓的视图模型、手部、瞄准 FOV 全部是为第一人称调的；第三人称下不切过去，
+## 弓会浮在角色身前，蓄力时还会把角色的手臂放大到屏幕上。
+func _update_view_mode_for_aim() -> void:
+	if not _control_enabled or is_dead:
+		return
+	var aiming := Input.is_action_pressed("aim") and is_mouse_captured()
+	if aiming and is_third_person():
+		_auto_first_person = true
+		set_view_mode(ViewMode.FIRST_PERSON)
+	elif not aiming and _auto_first_person and not is_third_person():
+		_auto_first_person = false
+		set_view_mode(ViewMode.THIRD_PERSON)
 
 
 ## 捕获鼠标，进入第一人称视角控制。
@@ -165,6 +253,7 @@ func _physics_process(delta: float) -> void:
 ## 第一人称镜头的呼吸感：只在视角层动，物理与碰撞体不受影响。
 func _process(delta: float) -> void:
 	_update_camera_motion(delta)
+	_update_view_mode_for_aim()
 
 
 ## 掉出世界的兜底。见 VOID_CHECK_INTERVAL 的说明。
@@ -243,6 +332,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("pause"):
 		handle_escape()
 
+	if event.is_action_pressed("toggle_view"):
+		toggle_view_mode()
+
 
 # ------------------------------------------------------------------ 移动
 
@@ -259,6 +351,9 @@ func _handle_look(event: InputEventMouseMotion) -> void:
 		pitch = -pitch
 	var limit := deg_to_rad(tuning.max_pitch_degrees)
 	head.rotation.x = clampf(head.rotation.x + pitch, -limit, limit)
+	# 第三人称相机绕着同一个俯仰轴转，否则上下看时相机会不跟手
+	if camera_pivot != null:
+		camera_pivot.rotation.x = head.rotation.x
 
 
 func _update_movement(delta: float) -> void:
@@ -325,6 +420,9 @@ func _apply_body_size(crouching: bool) -> void:
 	_capsule.radius = radius
 	_collision_shape.position.y = height * 0.5
 	head.position.y = tuning.eye_offset_crouch if crouching else tuning.eye_offset_stand
+	# 第三人称枢轴跟着蹲伏一起压低，镜头不会一直停在站立高度
+	if camera_pivot != null:
+		camera_pivot.position.y = THIRD_PERSON_HEIGHT_CROUCH if crouching else THIRD_PERSON_HEIGHT
 	_update_body_scale()
 
 

@@ -4,7 +4,10 @@ extends Node3D
 ##
 ## 负责装配存档提供者、加载任务定义，并把 M0/M1 的灰盒链路串起来。
 
-const QUEST_CAMP_COMM := "res://resources/quests/camp_comm_radio.tres"
+const QUEST_DEFINITIONS := [
+	"res://resources/quests/camp_comm_radio.tres",
+	"res://resources/quests/ranger_station_signal.tres",
+]
 
 ## 物品定义（docs/game-design.md §6.2：工具 / 消耗品 / 资源 / 线索）。
 const ITEM_DEFINITIONS := [
@@ -19,6 +22,7 @@ const ITEM_DEFINITIONS := [
 	"res://resources/items/battery.tres",
 	"res://resources/items/anomaly_core.tres",
 	"res://resources/items/ranger_note.tres",
+	"res://resources/items/ranger_recording.tres",
 	"res://resources/items/charm_ward.tres",
 ]
 
@@ -49,6 +53,8 @@ func _ready() -> void:
 	_load_quests()
 	_place_player_at_spawn()
 	_wire_death_loop()
+	# 守林站的任务在玩家第一次进入站点时才启动（auto_start = false）
+	EventBus.location_entered.connect(_on_location_entered)
 	GameLog.info("Main 就绪", {
 		"scene": get_tree().current_scene.scene_file_path if get_tree().current_scene else "",
 		"player": player.global_position if player else Vector3.ZERO,
@@ -260,14 +266,24 @@ func _load_items() -> void:
 # ------------------------------------------------------------------ 任务
 
 func _load_quests() -> void:
-	if not ResourceLoader.exists(QUEST_CAMP_COMM):
-		GameLog.error("任务资源不存在", {"path": QUEST_CAMP_COMM})
-		return
+	for path in QUEST_DEFINITIONS:
+		if not ResourceLoader.exists(path):
+			GameLog.error("任务资源不存在", {"path": path})
+			continue
+		var definition := load(path) as QuestDefinition
+		if definition == null:
+			GameLog.error("任务资源类型不正确", {"path": path})
+			continue
+		quest_manager.register_quest(definition)
+		GameLog.info("任务已加载", {"quest": definition.id, "stages": definition.stages.size()})
 
-	var definition := load(QUEST_CAMP_COMM) as QuestDefinition
-	if definition == null:
-		GameLog.error("任务资源类型不正确", {"path": QUEST_CAMP_COMM})
-		return
 
-	quest_manager.register_quest(definition)
-	GameLog.info("任务已加载", {"quest": definition.id, "stages": definition.stages.size()})
+## 进入守林站时启动它的任务链。
+##
+## 不用 auto_start：营地的任务会一直挂在 HUD 上，守林站的任务该等玩家真的走到那里再开始。
+func _on_location_entered(location_id: StringName) -> void:
+	if location_id != &"ranger_station":
+		return
+	if quest_manager.get_state(&"ranger_station_signal") != null:
+		return
+	quest_manager.start_quest(&"ranger_station_signal")

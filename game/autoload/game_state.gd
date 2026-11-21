@@ -61,6 +61,11 @@ func mark_changed(object_id: StringName, state: Dictionary) -> void:
 	changed_objects[object_id] = state.duplicate(true)
 
 
+## 某个对象是否已被改变过（例如地标勘测桩是否已勘测）。
+func has_changed(object_id: StringName) -> bool:
+	return changed_objects.has(object_id)
+
+
 ## 标记一个隐藏地点已被发现。
 func mark_location_discovered(location_id: StringName) -> void:
 	if location_id == &"":

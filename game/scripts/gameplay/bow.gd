@@ -267,6 +267,8 @@ var _camera: Camera3D = null
 var _head: Node3D = null
 
 var _view_root: Node3D = null
+## 第三人称下关掉第一人称视图模型：否则手持弓和双手会浮在角色身前。
+var _view_model_enabled: bool = true
 ## 视图模型专用 SubViewport：弓、弦、箭、双手都在它自己的 World3D 里渲染。
 ##
 ## 为什么要单独开一个视口：视图模型必须和世界彻底隔离，才能同时做到两件事——
@@ -718,6 +720,17 @@ func get_view_root() -> Node3D:
 	return _view_root
 
 
+## 切换视图模型显隐（第三人称关掉、回到第一人称再打开）。
+func set_view_model_enabled(enabled: bool) -> void:
+	_view_model_enabled = enabled
+	if _view_root != null and not enabled:
+		_view_root.visible = false
+
+
+func is_view_model_enabled() -> bool:
+	return _view_model_enabled
+
+
 func _charge_up(delta: float) -> void:
 	_charging = true
 	# 重新扣扳机 = 搭一支新箭。
@@ -863,7 +876,7 @@ func _on_arrow_hit(_target: Node, _damage: float, weakpoint: bool) -> void:
 func _update_view(has_bow: bool, delta: float) -> void:
 	if _view_root == null:
 		return
-	_view_root.visible = has_bow
+	_view_root.visible = has_bow and _view_model_enabled
 	if not has_bow:
 		_bob_weight = 0.0
 		return

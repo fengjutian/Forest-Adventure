@@ -59,7 +59,12 @@ func _add_prop(node_name: String, mesh: Mesh, position: Vector2, rotation_y: flo
 		body.add_child(collision)
 		root.add_child(body)
 
-	root.position = Vector3(position.x, _ground(position.x, position.y), position.y)
+	# 同样按**全局**高度落地：营地虽然现在正好在原点，
+	# 但把世界高度写成局部 Y 的写法一旦父节点移位就会整片飘起来。
+	var world_x := global_position.x + position.x
+	var world_z := global_position.z + position.y
+	root.position = Vector3(position.x, 0.0, position.y)
+	root.global_position = Vector3(world_x, _ground(world_x, world_z), world_z)
 	return root
 
 

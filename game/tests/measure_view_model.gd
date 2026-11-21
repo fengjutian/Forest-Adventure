@@ -35,6 +35,7 @@ func _ready() -> void:
 		time_of_day.set("locked_minutes", 480.0)
 
 	var player: Player = main.get("player")
+	player.set_view_mode(Player.ViewMode.FIRST_PERSON)
 	var camera: Camera3D = main.get_node_or_null("Player/Head/Camera3D")
 	if player == null or camera == null:
 		get_tree().quit(1)

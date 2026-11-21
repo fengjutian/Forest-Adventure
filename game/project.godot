@@ -101,6 +101,10 @@ toggle_help={
 "deadzone": 0.5,
 "events": [Object(InputEventKey,"physical_keycode":72)]
 }
+toggle_view={
+"deadzone": 0.5,
+"events": [Object(InputEventKey,"physical_keycode":86)]
+}
 
 [layer_names]
 

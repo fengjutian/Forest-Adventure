@@ -58,9 +58,13 @@ func _add_prop(node_name: String, mesh: Mesh, local_position: Vector2, rotation_
 		body.add_child(collision)
 		root.add_child(body)
 
-	# 局部坐标摆位，高度查的是世界坐标的高度场
+	# 局部坐标摆位，高度查的是世界坐标的高度场。
+	#
+	# 注意这里给的是**全局**高度：父节点（营地）本身已经贴过地，
+	# 把世界高度当局部 Y 会再叠一次父节点高度，整片营地会浮在半空。
 	var world := _origin + local_position
-	root.position = Vector3(local_position.x, _ground(world.x, world.y), local_position.y)
+	root.position = Vector3(local_position.x, 0.0, local_position.y)
+	root.global_position = Vector3(world.x, _ground(world.x, world.y), world.y)
 	return root
 
 

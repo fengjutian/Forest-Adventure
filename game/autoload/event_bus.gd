@@ -36,6 +36,8 @@ signal quest_completed(quest_id: StringName)
 
 # ---------------------------------------------------------------- 玩家状态
 signal player_state_changed(state_name: StringName)
+## 视角模式变化：true = 第三人称。准星等只在第一人称可见的元素靠它同步。
+signal player_view_changed(third_person: bool)
 signal health_changed(current: float, maximum: float)
 signal stamina_changed(current: float, maximum: float)
 signal flashlight_toggled(is_on: bool)

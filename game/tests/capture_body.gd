@@ -28,6 +28,7 @@ func _ready() -> void:
 		hud.close_controls_hint()
 
 	var player: Player = main.get("player")
+	player.set_view_mode(Player.ViewMode.FIRST_PERSON)
 	var camera: Camera3D = main.get_node_or_null("Player/Head/Camera3D")
 	if player == null or camera == null:
 		push_error("找不到玩家或相机")

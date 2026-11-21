@@ -40,6 +40,7 @@ func _ready() -> void:
 
 	_test_autoloads()
 	_test_input_map()
+	_test_default_view()
 	_test_mouse_capture()
 	await _test_player_grounding()
 	await _test_chunked_world()
@@ -47,6 +48,7 @@ func _ready() -> void:
 	await _test_collision_queue_invariant()
 	await _test_first_person_motion()
 	await _test_view_model_world_isolation()
+	_test_third_person_camera()
 	_test_crosshair_centered()
 	_test_hud_key_hints()
 	_test_quest_definition()
@@ -67,12 +69,25 @@ func _ready() -> void:
 	await _test_m2_content()
 	_test_navigation_panels()
 	_test_pause_and_settings()
+	_test_ranger_station()
 	_test_death_loop()
 
 	_finish()
 
 
 # ------------------------------------------------------------------ 检查项
+
+## 启动视角：默认第三人称（玩家看得见角色）。
+##
+## 这条必须在任何测试改动视角之前跑：view_mode 的初始值就等于默认值，
+## 一旦「变了才切」的逻辑漏掉首次应用，启动时相机仍停在第一人称，
+## 而后续用例各自显式切过视角，根本发现不了。
+func _test_default_view() -> void:
+	_assert(SettingsManager.third_person, "默认设置：第三人称视角")
+	_assert(_player.is_third_person(), "启动即第三人称")
+	var third := _player.get_node_or_null("CameraPivot/SpringArm3D/Camera3D") as Camera3D
+	_assert(third != null and third.current, "启动时渲染第三人称相机")
+
 
 func _test_autoloads() -> void:
 	_assert(get_node_or_null("/root/EventBus") != null, "EventBus 已注册")
@@ -404,6 +419,8 @@ func _view_root(bow: Bow, camera: Camera3D) -> Node3D:
 
 ## 第一人称表现：手、手臂、拉弦与走路起伏必须真的在动，而不是一把浮空的弓。
 func _test_first_person_motion() -> void:
+	# 这些断言只对第一人称成立：第三人称下视图模型是收起的
+	_player.set_view_mode(Player.ViewMode.FIRST_PERSON)
 	var bow := _player.get_node_or_null("Bow") as Bow
 	_assert(bow != null, "玩家身上挂着弓节点（第一人称表现）")
 	if bow == null:
@@ -524,6 +541,9 @@ func _test_view_model_world_isolation() -> void:
 	if quad != null:
 		_assert(quad.get_world_3d() == main_world,
 			"合成面片在主世界里（弓的画面显示在游戏画面上）")
+
+	# 恢复默认第三人称：后面的用例按默认视角跑
+	_player.set_view_mode(Player.ViewMode.THIRD_PERSON)
 
 
 ## 准星必须正好落在屏幕中心。
@@ -1584,6 +1604,121 @@ func _test_pause_and_settings() -> void:
 	# 恢复现场：设置会写进 user://settings.cfg，别把测试值留给下一轮
 	SettingsManager.set_mouse_sensitivity(original_sensitivity)
 	SettingsManager.set_field_of_view(original_fov)
+
+
+## 守林站谜题链：三处勘测 → 校准无线电 → 拿到录音。
+##
+## 这条链把四套系统串起来：交互契约（勘测桩 / 设备）、任务事件匹配、
+## 稳定 ID 持久化（GameState.changed_objects）、地图探索解锁。
+func _test_ranger_station() -> void:
+	var station := get_tree().get_first_node_in_group(&"ranger_station")
+	_assert(station != null, "守林站已加载")
+	if station == null:
+		return
+
+	var wanted := [&"survey_north", &"survey_east", &"survey_south", &"ranger_radio"]
+	var found := {}
+	for node in get_tree().get_nodes_in_group(&"interactable"):
+		var interactable := node as Interactable
+		if interactable == null or not wanted.has(interactable.stable_id):
+			continue
+		found[interactable.stable_id] = interactable
+	for id: StringName in wanted:
+		_assert(found.has(id), "守林站有交互物 %s" % id)
+	if found.size() < wanted.size():
+		return
+
+	var radio := found[&"ranger_radio"] as DeviceInteractable
+	_assert(radio != null, "无线电是可修复设备")
+	if radio == null:
+		return
+	_assert(not radio.is_repaired(), "无线电初始未修复")
+	_assert(radio.get_prompt(_player).contains("还差"), "未勘测时提示还差地标")
+
+	# 前置不满足时修复必须被挡住，不能靠「先点设备」跳过勘测
+	radio.interact(_player)
+	_assert(not radio.is_repaired(), "没勘测完不能修复无线电")
+
+	# 正常情况下由进入站点触发；这里直接启动，避免依赖玩家走位
+	_quest_manager.start_quest(&"ranger_station_signal")
+	var state := _quest_manager.get_state(&"ranger_station_signal")
+	_assert(state != null, "守林站任务已注册并启动")
+	if state == null:
+		return
+	_assert(state.current_stage == 0, "任务从勘测阶段开始")
+
+	for id: StringName in [&"survey_north", &"survey_east", &"survey_south"]:
+		found[id].interact(_player)
+	_assert(GameState.has_changed(&"survey_north"), "勘测记录写入 GameState（稳定 ID）")
+	_assert(state.current_stage == 1,
+		"三处勘测后进入校准阶段（实际 %d）" % state.current_stage)
+	_assert(not radio.get_prompt(_player).contains("还差"), "勘测后提示不再缺地标")
+
+	var recording_before := _inventory.count_item(&"ranger_recording")
+	radio.interact(_player)
+	_assert(radio.is_repaired(), "前置齐全后无线电修复成功")
+	_assert(_inventory.count_item(&"ranger_recording") == recording_before + 1,
+		"修复后拿到守林员录音")
+	_assert(_quest_manager.is_quest_completed(&"ranger_station_signal"),
+		"拿到录音后任务完成")
+
+	# 地图：站点要走过去一次才上图
+	if not GameState.is_location_discovered(&"ranger_station"):
+		GameState.mark_location_discovered(&"ranger_station")
+	var hud := _main.get_node_or_null("UI") as HUD
+	if hud != null:
+		hud.toggle_map()
+		_assert(hud.get_map_landmark_names().has("废弃守林站"),
+			"发现后守林站出现在地图上")
+		hud.toggle_map()
+
+
+## 第三人称：玩家看得见自己的角色（更像原神的视角）。
+##
+## 断言的是「相机真的在角色身后」——弹簧臂的方向（沿 +Z 还是 -Z）最容易装反，
+## 装反的话相机跑到角色正前方，画面里只有一个放大到糊的脸。
+func _test_third_person_camera() -> void:
+	_player.set_view_mode(Player.ViewMode.THIRD_PERSON)
+	_assert(_player.is_third_person(), "默认/切回第三人称")
+
+	var third_cam := _player.get_node_or_null("CameraPivot/SpringArm3D/Camera3D") as Camera3D
+	_assert(third_cam != null, "玩家挂着第三人称相机")
+	if third_cam == null:
+		return
+	_assert(third_cam.current, "第三人称相机在渲染")
+	_assert(not _player.camera.current, "第一人称相机已让位")
+
+	var offset := third_cam.global_position - _player.global_position
+	var forward := -_player.global_transform.basis.z
+	_assert(offset.dot(forward) < -0.5,
+		"第三人称相机在角色身后（偏移 %s）" % offset)
+	_assert(offset.length() > 1.5 and offset.length() < 5.5,
+		"相机与角色有合理距离（%.2f m）" % offset.length())
+
+	var body := _player.get_node_or_null("Body")
+	var extras := body.get_node_or_null("ThirdPersonExtras") if body != null else null
+	_assert(extras != null and (extras as Node3D).visible, "第三人称显示头部与手臂")
+
+	var bow := _player.get_node_or_null("Bow") as Bow
+	_assert(bow != null and not bow.is_view_model_enabled(),
+		"第三人称收起第一人称视图模型（手持弓与双手）")
+
+	var hud := _main.get_node_or_null("UI") as HUD
+	var crosshair: Crosshair = null
+	if hud != null:
+		crosshair = hud.get_node_or_null("Crosshair") as Crosshair
+	if crosshair != null:
+		_assert(not crosshair.visible, "第三人称隐藏准星（否则正压在角色头上）")
+
+	# 第一人称：相机回到眼睛、头与手臂收起、弓的视图模型重新启用
+	_player.set_view_mode(Player.ViewMode.FIRST_PERSON)
+	_assert(_player.camera.current, "切到第一人称后眼睛相机在渲染")
+	if extras != null:
+		_assert(not (extras as Node3D).visible, "第一人称隐藏头与手臂")
+	if bow != null:
+		_assert(bow.is_view_model_enabled(), "第一人称重新启用视图模型")
+
+	_player.set_view_mode(Player.ViewMode.THIRD_PERSON)
 
 
 func _assert(condition: bool, message: String) -> void:

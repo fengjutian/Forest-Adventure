@@ -26,6 +26,10 @@ const ROCK_DENSITY := 0.16
 const SHRUB_DENSITY := 0.3
 const GROUND_COVER_DENSITY := 0.5
 const CAMP_CLEAR_RADIUS := 16.0
+## 守林站要一片空地：木屋 6×5 m，再加上三根勘测桩和绕行的余地。
+## 站点位置与 scenes/world/ranger_station.tscn 的根节点一致。
+const STATION_CENTER := Vector2(40.0, -240.0)
+const STATION_CLEAR_RADIUS := 15.0
 const PATH_START := Vector2(0.0, 6.0)
 const PATH_END := Vector2(1.5, -26.0)
 const PATH_HALF_WIDTH := 3.6
@@ -406,6 +410,8 @@ func _make_transform(rng: RandomNumberGenerator, position: Vector2, org: Vector2
 ## 营地、溪流、主路径、世界边缘之外不种树。
 func _is_excluded(position: Vector2) -> bool:
 	if position.distance_to(Vector2.ZERO) < CAMP_CLEAR_RADIUS:
+		return true
+	if position.distance_to(STATION_CENTER) < STATION_CLEAR_RADIUS:
 		return true
 	if absf(position.x - _field.creek_center_x) < 4.2:
 		return true

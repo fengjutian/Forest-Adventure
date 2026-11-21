@@ -9,6 +9,8 @@ const SECTION := "settings"
 const DEFAULT_MOUSE_SENSITIVITY := 0.002
 const DEFAULT_FIELD_OF_VIEW := 75.0
 const DEFAULT_MASTER_VOLUME := 0.8
+## 默认第三人称：玩家看得见自己的角色（docs/game-design.md §4.1 的视角约定）。
+const DEFAULT_THIRD_PERSON := true
 
 signal settings_changed()
 
@@ -16,6 +18,7 @@ var mouse_sensitivity: float = DEFAULT_MOUSE_SENSITIVITY
 var field_of_view: float = DEFAULT_FIELD_OF_VIEW
 var master_volume: float = DEFAULT_MASTER_VOLUME
 var invert_y: bool = false
+var third_person: bool = DEFAULT_THIRD_PERSON
 
 
 func _ready() -> void:
@@ -33,6 +36,7 @@ func load_settings() -> void:
 	field_of_view = float(config.get_value(SECTION, "field_of_view", DEFAULT_FIELD_OF_VIEW))
 	master_volume = float(config.get_value(SECTION, "master_volume", DEFAULT_MASTER_VOLUME))
 	invert_y = bool(config.get_value(SECTION, "invert_y", false))
+	third_person = bool(config.get_value(SECTION, "third_person", DEFAULT_THIRD_PERSON))
 	settings_changed.emit()
 
 
@@ -42,6 +46,7 @@ func save_settings() -> bool:
 	config.set_value(SECTION, "field_of_view", field_of_view)
 	config.set_value(SECTION, "master_volume", master_volume)
 	config.set_value(SECTION, "invert_y", invert_y)
+	config.set_value(SECTION, "third_person", third_person)
 
 	var err := config.save(SETTINGS_PATH)
 	if err != OK:
@@ -75,10 +80,17 @@ func set_invert_y(value: bool) -> void:
 	settings_changed.emit()
 
 
+func set_third_person(value: bool) -> void:
+	third_person = value
+	save_settings()
+	settings_changed.emit()
+
+
 func to_dict() -> Dictionary:
 	return {
 		"mouse_sensitivity": mouse_sensitivity,
 		"field_of_view": field_of_view,
 		"master_volume": master_volume,
 		"invert_y": invert_y,
+		"third_person": third_person,
 	}
