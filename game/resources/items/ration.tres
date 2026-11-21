@@ -9,3 +9,5 @@ display_name = "应急口粮"
 description = "可以恢复一点体力。"
 max_stack = 5
 tags = Array[StringName]([&"consumable"])
+use_effect = &"stamina"
+use_amount = 35.0

@@ -5,7 +5,7 @@
 
 现在分两个目录：
 
-- ``--reference``：已入库的基线（默认 ``game/tests/baselines/quality``），跟着 Git 走；
+- ``--reference``：已入库的基线（默认 ``tools/baselines/quality``），跟着 Git 走；
 - ``--current``：本次跑 ``tests/capture_quality.tscn`` 的产物（默认 ``build/screenshots/quality``）。
 
 两边按**同名文件**配对（``<档位>_<机位>.png``），所以基线换机器也有效——
@@ -31,7 +31,7 @@ import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_REFERENCE = ROOT / "game" / "tests" / "baselines" / "quality"
+DEFAULT_REFERENCE = ROOT / "tools" / "baselines" / "quality"
 DEFAULT_CURRENT = ROOT / "build" / "screenshots" / "quality"
 
 #: 单像素差异超过这个值才算「变了」，滤掉压缩噪声与一档内的细微抖动

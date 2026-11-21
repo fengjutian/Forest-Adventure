@@ -132,6 +132,31 @@ func is_full() -> bool:
 	return _slots.size() >= capacity
 
 
+## 这件物品能不能用：有定义、有使用效果、不是任务关键物品。
+func can_use(item_id: StringName) -> bool:
+	var definition := get_definition(item_id)
+	if definition == null or definition.use_effect == &"" or definition.use_amount <= 0.0:
+		return false
+	if is_quest_item(item_id):
+		return false
+	return true
+
+
+## 使用一件消耗品：扣一个，广播使用事件。
+##
+## 背包只负责扣物品和发事件，**不认识 Player**：
+## 回血、回体力、充电由订阅 ``EventBus.item_used`` 的一方去实现。
+## 这样背包也能给 NPC 或载具复用，而不用加 switch。
+func use_item(item_id: StringName) -> bool:
+	if not can_use(item_id) or not has_item(item_id):
+		return false
+	if not remove_item(item_id, 1):
+		return false
+	var definition := get_definition(item_id)
+	EventBus.item_used.emit(item_id, definition.use_effect, definition.use_amount)
+	return true
+
+
 func clear() -> void:
 	_slots.clear()
 	_quest_slots.clear()

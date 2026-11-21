@@ -45,8 +45,63 @@ var _controls_auto_timer: float = 0.0
 ## 玩家用 H 手动打开后，就不再自动收起。
 var _controls_pinned: bool = false
 
+## ---------------------------------------------------------------- 背包
+const INVENTORY_ACTION := &"inventory"
+## 背包里的前 N 格可以直接按数字键使用。
+const HOTBAR_SLOTS := 9
+var _inventory: Inventory
+var _inventory_panel: PanelContainer
+var _inventory_text: Label
+var _inventory_open: bool = false
+
+## ---------------------------------------------------------------- 死亡界面
+##
+## HUD 只管显示与按键，真正「重生 / 读档 / 退出」由 Main 接信号执行——
+## HUD 不该知道 SpawnManager 和 SaveManager 怎么用。
+signal respawn_requested()
+signal load_requested()
+signal quit_requested()
+var _death_panel: Control
+var _death_open: bool = false
+
+## ---------------------------------------------------------------- 地图与指南针
+##
+## 设计约束：地图不显示实时位置，指南针不给目标箭头（docs/game-design.md §4.2）。
+## 所以这里没有「玩家图标」也没有「任务指引线」，只有方位与已发现的地标。
+const MAP_ACTION := &"map"
+const COMPASS_ACTION := &"compass"
+## 地图上永远画出的地标（其余靠 GameState.discovered_locations）。
+const FIXED_LANDMARKS := {
+	&"camp": {"name": "林间营地", "kind": "safe"},
+	&"creek": {"name": "溪谷", "kind": "terrain"},
+	&"ridge": {"name": "北侧山脊", "kind": "terrain"},
+}
+var _compass_bar: CompassBar
+var _map_panel: MapPanel
+var _map_open: bool = false
+## 按住 C 才显示；抓图与测试用强制开关绕过输入。
+var _compass_forced: bool = false
+
+## ---------------------------------------------------------------- 暂停与设置
+##
+## 暂停用 `SceneTree.paused`，HUD 自己设为 PROCESS_MODE_ALWAYS，
+## 否则一暂停连菜单都点不动。面板只发请求，「保存 / 退出」由 Main 执行。
+signal save_requested()
+var _pause_panel: Control
+var _pause_menu_box: Control
+var _pause_open: bool = false
+var _settings_panel: Control
+var _settings_open: bool = false
+## 设置控件：切页时要用 SettingsManager 的当前值回填
+var _sensitivity_slider: HSlider
+var _fov_slider: HSlider
+var _volume_slider: HSlider
+var _invert_check: CheckButton
+
 
 func _ready() -> void:
+	# 暂停菜单要能在 SceneTree 暂停时继续跑：否则 Esc 之后再无响应
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	EventBus.interaction_target_changed.connect(_on_target_changed)
 	EventBus.health_changed.connect(_on_health_changed)
 	EventBus.stamina_changed.connect(_on_stamina_changed)
@@ -77,6 +132,15 @@ func _ready() -> void:
 	_show_controls_hint(true)
 	_controls_auto_timer = CONTROLS_HINT_SECONDS
 
+	_inventory = get_tree().get_first_node_in_group(&"inventory") as Inventory
+	_build_inventory_panel()
+	_build_death_screen()
+	_build_compass()
+	_build_map()
+	_build_pause_menu()
+	if _inventory != null:
+		_inventory.changed.connect(_refresh_inventory)
+
 	# Player 的 _ready 可能早于 HUD，首帧不会收到 health/stamina 广播，这里主动同步一次
 	_sync_from_player()
 
@@ -96,6 +160,7 @@ func _process(delta: float) -> void:
 	_update_focus_hint()        # 内部只在文本变化时才赋值
 	_update_bow_state()
 	_update_controls_hint(delta)
+	update_compass()
 
 	_slow_timer -= delta
 	if _slow_timer <= 0.0:
@@ -155,11 +220,36 @@ func _update_threat(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	# 死亡界面优先吃掉按键：此时玩家已经被禁用操作，只剩三个选择
+	if _death_open:
+		_handle_death_input(event)
+		return
+
 	if event.is_action_pressed(TOGGLE_HELP_ACTION):
 		toggle_controls_hint()
 		return
 	if event.is_action_pressed("pause"):
-		release_mouse_hint()
+		# Esc 逐层：暂停菜单 → 地图 → 背包 → 打开暂停菜单
+		if _pause_open:
+			close_pause_menu()
+		elif _map_open:
+			toggle_map()
+		elif _inventory_open:
+			toggle_inventory()
+		else:
+			open_pause_menu()
+		return
+	if event.is_action_pressed(MAP_ACTION):
+		toggle_map()
+		return
+	if event.is_action_pressed(INVENTORY_ACTION):
+		toggle_inventory()
+		return
+	if _inventory_open and event is InputEventKey and event.is_pressed() \
+			and not (event as InputEventKey).is_echo():
+		var index := _slot_index_for_key(event as InputEventKey)
+		if index >= 0:
+			use_slot(index)
 
 
 # ------------------------------------------------------------------ 按键提示
@@ -232,10 +322,11 @@ func _controls_entries() -> Array:
 		[_binding_text(&"aim"), "按住举弓瞄准"],
 		[_binding_text(&"flashlight"), "手电筒"],
 		[_binding_text(&"inventory"), "背包"],
-		[_binding_text(&"map"), "地图"],
-		[_binding_text(&"compass"), "指南针"],
+		["1–9", "使用物品（背包打开时）"],
+		[_binding_text(&"map"), "纸地图"],
+		["按住 " + _binding_text(&"compass"), "指南针方位"],
 		["%s / %s" % [_binding_text(&"quick_save"), _binding_text(&"quick_load")], "快速存档 / 读档"],
-		[_binding_text(&"pause"), "释放鼠标"],
+		[_binding_text(&"pause"), "暂停菜单 / 归还鼠标"],
 	]
 
 
@@ -339,6 +430,12 @@ func _build_controls_hint() -> void:
 ## 窗口失焦时 WASD 会被系统送到别的窗口，玩家只会看到「人不会动」，
 ## 所以这里把「窗口未聚焦」说清楚，而不是只提示点击鼠标。
 func _update_focus_hint() -> void:
+	# 暂停时整个画面是菜单，底下再飘一行「点击画面控制视角」只会添乱
+	if _pause_open:
+		if resume_hint.visible:
+			resume_hint.visible = false
+			_focus_text = ""
+		return
 	var focused := DisplayServer.window_is_focused()
 	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	var text := ""
@@ -435,3 +532,593 @@ func _update_debug_overlay() -> void:
 	lines.append("天气 %s" % GameState.weather_id)
 
 	debug_overlay.text = "\n".join(lines)
+
+
+# ------------------------------------------------------------------ 背包面板
+#
+# 面板完全由代码搭建，和按键提示一样：内容读背包与输入映射，改键 / 换物品不用改场景。
+
+
+func _panel_style(alpha: float = 0.82) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.05, 0.06, 0.07, alpha)
+	style.border_color = Color(1.0, 1.0, 1.0, 0.14)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(8)
+	return style
+
+
+func _build_inventory_panel() -> void:
+	var root := Control.new()
+	root.name = "InventoryRoot"
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(root)
+
+	var panel := PanelContainer.new()
+	panel.name = "InventoryPanel"
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_theme_stylebox_override("panel", _panel_style(0.86))
+	panel.anchor_left = 0.0
+	panel.anchor_right = 0.0
+	panel.anchor_top = 0.5
+	panel.anchor_bottom = 0.5
+	panel.offset_left = 24.0
+	panel.grow_horizontal = Control.GROW_DIRECTION_END
+	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	panel.visible = false
+	root.add_child(panel)
+	_inventory_panel = panel
+
+	var margin := MarginContainer.new()
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_theme_constant_override("margin_left", 16)
+	margin.add_theme_constant_override("margin_right", 16)
+	margin.add_theme_constant_override("margin_top", 12)
+	margin.add_theme_constant_override("margin_bottom", 12)
+	panel.add_child(margin)
+
+	var box := VBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_theme_constant_override("separation", 8)
+	margin.add_child(box)
+
+	var title := Label.new()
+	title.text = "背包"
+	title.add_theme_font_size_override("font_size", 15)
+	title.add_theme_color_override("font_color", Color(0.92, 0.95, 0.9))
+	box.add_child(title)
+
+	_inventory_text = Label.new()
+	_inventory_text.name = "InventoryText"
+	_inventory_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_inventory_text.custom_minimum_size = Vector2(260.0, 0.0)
+	_inventory_text.add_theme_font_size_override("font_size", 13)
+	_inventory_text.add_theme_color_override("font_color", Color(0.86, 0.89, 0.86))
+	box.add_child(_inventory_text)
+
+	var footer := Label.new()
+	footer.text = "数字键 1–%d 使用　·　%s 收起" % [
+		HOTBAR_SLOTS, _binding_text(INVENTORY_ACTION),
+	]
+	footer.add_theme_font_size_override("font_size", 11)
+	footer.add_theme_color_override("font_color", Color(0.7, 0.73, 0.7))
+	box.add_child(footer)
+
+	_refresh_inventory()
+
+
+func toggle_inventory() -> void:
+	if _death_open or _pause_open:
+		return
+	_inventory_open = not _inventory_open
+	if _inventory_panel != null:
+		if _inventory_open:
+			_refresh_inventory()
+		_inventory_panel.visible = _inventory_open
+
+
+func is_inventory_open() -> bool:
+	return _inventory_open
+
+
+## 使用背包第 index 格（0 起）。返回是否真的用掉了一件。
+func use_slot(index: int) -> bool:
+	if _inventory == null or index < 0 or index >= HOTBAR_SLOTS or _pause_open:
+		return false
+	var slots: Array = _inventory.get_slots()
+	if index >= slots.size():
+		return false
+	var item_id: StringName = slots[index]["id"]
+	if not _inventory.use_item(item_id):
+		return false
+	_refresh_inventory()
+	return true
+
+
+func _slot_index_for_key(key: InputEventKey) -> int:
+	var code := key.physical_keycode if key.physical_keycode != 0 else key.keycode
+	if code >= KEY_1 and code <= KEY_9:
+		return code - KEY_1
+	return -1
+
+
+func _refresh_inventory() -> void:
+	if _inventory_text == null:
+		return
+	if _inventory == null:
+		_inventory_text.text = "背包未就绪"
+		return
+
+	var lines: Array[String] = []
+	var slots: Array = _inventory.get_slots()
+	for i in slots.size():
+		var item_id: StringName = slots[i]["id"]
+		var amount := int(slots[i]["amount"])
+		var definition := _inventory.get_definition(item_id)
+		var label := definition.display_name if definition != null else String(item_id)
+		var suffix := "" if _inventory.can_use(item_id) else "（不可使用）"
+		lines.append("%d  %s ×%d%s" % [i + 1, label, amount, suffix])
+
+	var quests: Array = _inventory.get_quest_slots()
+	if not quests.is_empty():
+		lines.append("")
+		lines.append("任务物品")
+		for slot in quests:
+			var item_id: StringName = slot["id"]
+			var definition := _inventory.get_definition(item_id)
+			var label := definition.display_name if definition != null else String(item_id)
+			lines.append("·  %s ×%d" % [label, int(slot["amount"])])
+
+	_inventory_text.text = "\n".join(lines) if not lines.is_empty() else "背包是空的"
+
+
+# ------------------------------------------------------------------ 死亡界面
+
+
+func _build_death_screen() -> void:
+	var root := Control.new()
+	root.name = "DeathRoot"
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.visible = false
+	add_child(root)
+	_death_panel = root
+
+	var dim := ColorRect.new()
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dim.color = Color(0.02, 0.01, 0.01, 0.72)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(dim)
+
+	var panel := PanelContainer.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_theme_stylebox_override("panel", _panel_style(0.92))
+	panel.anchor_left = 0.5
+	panel.anchor_right = 0.5
+	panel.anchor_top = 0.5
+	panel.anchor_bottom = 0.5
+	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	root.add_child(panel)
+
+	var margin := MarginContainer.new()
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_theme_constant_override("margin_left", 28)
+	margin.add_theme_constant_override("margin_right", 28)
+	margin.add_theme_constant_override("margin_top", 22)
+	margin.add_theme_constant_override("margin_bottom", 22)
+	panel.add_child(margin)
+
+	var box := VBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_theme_constant_override("separation", 10)
+	margin.add_child(box)
+
+	var title := Label.new()
+	title.text = "你倒下了"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 24)
+	title.add_theme_color_override("font_color", Color(0.92, 0.55, 0.45))
+	box.add_child(title)
+
+	var subtitle := Label.new()
+	subtitle.text = "深林没有放过你。"
+	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	subtitle.add_theme_font_size_override("font_size", 13)
+	subtitle.add_theme_color_override("font_color", Color(0.78, 0.8, 0.78))
+	box.add_child(subtitle)
+
+	var hint := Label.new()
+	hint.text = "R 重生　·　L 读取存档　·　Q 退出"
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.add_theme_font_size_override("font_size", 13)
+	hint.add_theme_color_override("font_color", Color(0.96, 0.84, 0.58))
+	box.add_child(hint)
+
+
+func show_death_screen() -> void:
+	if _pause_open:
+		close_pause_menu()
+	_death_open = true
+	# 死亡时收起所有其它面板，避免叠在死亡界面上
+	_inventory_open = false
+	if _inventory_panel != null:
+		_inventory_panel.visible = false
+	_map_open = false
+	if _map_panel != null:
+		_map_panel.visible = false
+	_show_controls_hint(false)
+	update_compass()
+	if _death_panel != null:
+		_death_panel.visible = true
+
+
+func hide_death_screen() -> void:
+	_death_open = false
+	if _death_panel != null:
+		_death_panel.visible = false
+
+
+func is_death_screen_open() -> bool:
+	return _death_open
+
+
+func _handle_death_input(event: InputEvent) -> void:
+	if not (event is InputEventKey) or not event.is_pressed():
+		return
+	var key := event as InputEventKey
+	if key.is_echo():
+		return
+	var code := key.physical_keycode if key.physical_keycode != 0 else key.keycode
+	match code:
+		KEY_R:
+			respawn_requested.emit()
+		KEY_L:
+			load_requested.emit()
+		KEY_Q:
+			quit_requested.emit()
+
+
+# ------------------------------------------------------------------ 地图与指南针
+
+
+func _build_compass() -> void:
+	var bar := CompassBar.new()
+	bar.name = "CompassBar"
+	bar.anchor_left = 0.5
+	bar.anchor_right = 0.5
+	# 放在任务目标行下面：顶正中是 QuestLabel 的位置，叠上去两边都看不清
+	bar.offset_left = -190.0
+	bar.offset_right = 190.0
+	bar.offset_top = 62.0
+	bar.offset_bottom = 114.0
+	bar.visible = false
+	add_child(bar)
+	_compass_bar = bar
+
+
+func _build_map() -> void:
+	var panel := MapPanel.new()
+	panel.name = "MapPanel"
+	panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	panel.visible = false
+	add_child(panel)
+	_map_panel = panel
+
+
+## 逐帧更新方位与可见性。按住 C 显示，松开即收起。
+##
+## 方位**始终**更新，与可见性无关：隐藏时不更新的话，下次按 C 会先看到上一帧的旧读数。
+func update_compass() -> void:
+	if _compass_bar == null:
+		return
+	_compass_bar.set_bearing(_player_bearing())
+	var held := Input.is_action_pressed(COMPASS_ACTION)
+	_compass_bar.visible = (held or _compass_forced) and not _map_open \
+		and not _death_open and not _inventory_open and not _pause_open
+
+
+## 玩家朝向 → 方位角（0 = 北，顺时针）。
+##
+## Godot 里玩家面向 -Z（北），鼠标右转使 yaw 变负；所以方位是 -yaw。
+## 取反这一步很容易写错，测试里用「面向东 = 90°」钉住。
+func _player_bearing() -> float:
+	if _player == null:
+		return 0.0
+	return fposmod(-rad_to_deg(_player.global_rotation.y), 360.0)
+
+
+func get_compass_bearing() -> float:
+	return _compass_bar.get_bearing() if _compass_bar != null else 0.0
+
+
+func is_compass_visible() -> bool:
+	return _compass_bar != null and _compass_bar.visible
+
+
+## 抓图与测试用：绕过「按住 C」直接控制显示。
+func set_compass_forced(value: bool) -> void:
+	_compass_forced = value
+	update_compass()
+
+
+func toggle_map() -> void:
+	if _death_open or _pause_open:
+		return
+	_map_open = not _map_open
+	if _map_open:
+		# 地图与背包互斥：两个全屏/半屏面板叠在一起谁也看不清
+		_inventory_open = false
+		if _inventory_panel != null:
+			_inventory_panel.visible = false
+		if _map_panel != null:
+			_map_panel.set_landmarks(_map_landmarks())
+	if _map_panel != null:
+		_map_panel.visible = _map_open
+	update_compass()
+
+
+func is_map_open() -> bool:
+	return _map_open
+
+
+func get_map_landmark_names() -> Array[String]:
+	if _map_panel == null:
+		return []
+	return _map_panel.get_landmark_names()
+
+
+## 地图上的地标。
+##
+## 溪谷与山脊的坐标直接取自 TerrainField，而不是抄一份常量——
+## 地形参数一改，地图跟着变，不会出现「地图上写着溪谷、游戏里却是山」。
+func _map_landmarks() -> Array:
+	var landmarks: Array = []
+	var world := get_tree().get_first_node_in_group(&"chunked_world") as ChunkedWorld
+
+	var creek_x := 11.0
+	var ridge_z := -340.0
+	if world != null and world.field != null:
+		creek_x = world.field.creek_center_x
+		ridge_z = world.field.ridge_center_z
+
+	landmarks.append({
+		"id": &"camp", "name": String(FIXED_LANDMARKS[&"camp"]["name"]),
+		"pos": Vector2.ZERO, "kind": "safe",
+	})
+	landmarks.append({
+		"id": &"creek", "name": String(FIXED_LANDMARKS[&"creek"]["name"]),
+		"pos": Vector2(creek_x, 60.0), "kind": "terrain",
+	})
+	landmarks.append({
+		"id": &"ridge", "name": String(FIXED_LANDMARKS[&"ridge"]["name"]),
+		"pos": Vector2(0.0, ridge_z), "kind": "terrain",
+	})
+
+	# 隐藏地点只有真被发现后才画上纸面（位置与 ranger_camp.tscn 一致）
+	if GameState.is_location_discovered(&"ranger_camp"):
+		landmarks.append({
+			"id": &"ranger_camp", "name": "猎人营地遗址",
+			"pos": Vector2(142.0, -168.0), "kind": "discovery",
+		})
+	return landmarks
+
+
+# ------------------------------------------------------------------ 暂停与设置
+
+
+func _make_center_panel() -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _panel_style(0.94))
+	panel.anchor_left = 0.5
+	panel.anchor_right = 0.5
+	panel.anchor_top = 0.5
+	panel.anchor_bottom = 0.5
+	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	return panel
+
+
+func _make_panel_box(panel: PanelContainer) -> VBoxContainer:
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 26)
+	margin.add_theme_constant_override("margin_right", 26)
+	margin.add_theme_constant_override("margin_top", 20)
+	margin.add_theme_constant_override("margin_bottom", 20)
+	panel.add_child(margin)
+
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	margin.add_child(box)
+	return box
+
+
+func _make_button(text: String, callback: Callable) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.custom_minimum_size = Vector2(230.0, 34.0)
+	button.add_theme_font_size_override("font_size", 14)
+	button.pressed.connect(callback)
+	return button
+
+
+func _make_slider(minimum: float, maximum: float, step: float, value: float) -> HSlider:
+	var slider := HSlider.new()
+	slider.min_value = minimum
+	slider.max_value = maximum
+	slider.step = step
+	slider.value = value
+	slider.custom_minimum_size = Vector2(180.0, 20.0)
+	return slider
+
+
+func _labeled_row(text: String, control: Control) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	var label := Label.new()
+	label.text = text
+	label.custom_minimum_size = Vector2(108.0, 0.0)
+	label.add_theme_font_size_override("font_size", 13)
+	row.add_child(label)
+	row.add_child(control)
+	return row
+
+
+func _build_pause_menu() -> void:
+	var root := Control.new()
+	root.name = "PauseRoot"
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	root.visible = false
+	add_child(root)
+	_pause_panel = root
+
+	var dim := ColorRect.new()
+	dim.color = Color(0.02, 0.02, 0.03, 0.6)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(dim)
+
+	# 主菜单
+	var menu := _make_center_panel()
+	root.add_child(menu)
+	_pause_menu_box = menu
+	var box := _make_panel_box(menu)
+
+	var title := Label.new()
+	title.text = "暂停"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 22)
+	title.add_theme_color_override("font_color", Color(0.92, 0.95, 0.9))
+	box.add_child(title)
+
+	box.add_child(_make_button("继续游戏", close_pause_menu))
+	box.add_child(_make_button("设置", open_settings))
+	box.add_child(_make_button("保存进度", _on_save_pressed))
+	box.add_child(_make_button("退出游戏", _on_quit_pressed))
+
+	var hint := Label.new()
+	hint.text = "%s 继续游戏" % _binding_text(&"pause")
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.add_theme_font_size_override("font_size", 11)
+	hint.add_theme_color_override("font_color", Color(0.7, 0.73, 0.7))
+	box.add_child(hint)
+
+	# 设置页（覆盖在主菜单上）
+	var settings := _make_center_panel()
+	settings.visible = false
+	root.add_child(settings)
+	_settings_panel = settings
+	var sbox := _make_panel_box(settings)
+
+	var stitle := Label.new()
+	stitle.text = "设置"
+	stitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	stitle.add_theme_font_size_override("font_size", 22)
+	stitle.add_theme_color_override("font_color", Color(0.92, 0.95, 0.9))
+	sbox.add_child(stitle)
+
+	_sensitivity_slider = _make_slider(
+		0.0005, 0.006, 0.0001, SettingsManager.mouse_sensitivity)
+	sbox.add_child(_labeled_row("鼠标灵敏度", _sensitivity_slider))
+	_sensitivity_slider.value_changed.connect(
+		func(value: float) -> void: SettingsManager.set_mouse_sensitivity(value))
+
+	_fov_slider = _make_slider(60.0, 100.0, 1.0, SettingsManager.field_of_view)
+	sbox.add_child(_labeled_row("视野", _fov_slider))
+	_fov_slider.value_changed.connect(
+		func(value: float) -> void: SettingsManager.set_field_of_view(value))
+
+	_volume_slider = _make_slider(0.0, 1.0, 0.05, SettingsManager.master_volume)
+	sbox.add_child(_labeled_row("主音量", _volume_slider))
+	_volume_slider.value_changed.connect(
+		func(value: float) -> void: SettingsManager.set_master_volume(value))
+
+	_invert_check = CheckButton.new()
+	_invert_check.text = "反转 Y 轴"
+	_invert_check.button_pressed = SettingsManager.invert_y
+	sbox.add_child(_invert_check)
+	_invert_check.toggled.connect(
+		func(value: bool) -> void: SettingsManager.set_invert_y(value))
+
+	sbox.add_child(_make_button("返回", close_settings))
+
+
+func open_pause_menu() -> void:
+	if _death_open or _pause_open:
+		return
+	_pause_open = true
+	# 其它面板一律收起，避免叠在菜单上
+	_inventory_open = false
+	if _inventory_panel != null:
+		_inventory_panel.visible = false
+	_map_open = false
+	if _map_panel != null:
+		_map_panel.visible = false
+	_show_controls_hint(false)
+	_settings_open = false
+	_refresh_settings_fields()
+	_pause_menu_box.visible = true
+	_settings_panel.visible = false
+	_pause_panel.visible = true
+	get_tree().paused = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	update_compass()
+
+
+func close_pause_menu() -> void:
+	if not _pause_open:
+		return
+	_pause_open = false
+	_settings_open = false
+	_pause_panel.visible = false
+	_settings_panel.visible = false
+	get_tree().paused = false
+	_focus_text = ""
+
+
+func is_pause_open() -> bool:
+	return _pause_open
+
+
+func open_settings() -> void:
+	if not _pause_open:
+		return
+	_settings_open = true
+	_refresh_settings_fields()
+	_pause_menu_box.visible = false
+	_settings_panel.visible = true
+
+
+func close_settings() -> void:
+	_settings_open = false
+	_settings_panel.visible = false
+	_pause_menu_box.visible = true
+
+
+func is_settings_open() -> bool:
+	return _settings_open
+
+
+## 用 SettingsManager 的当前值回填控件。
+##
+## 用 set_value_no_signal 而不是直接赋 value：后者会触发 value_changed，
+## 把「打开面板」变成一次设置写入（还会反复写 settings.cfg）。
+func _refresh_settings_fields() -> void:
+	if _sensitivity_slider != null:
+		_sensitivity_slider.set_value_no_signal(SettingsManager.mouse_sensitivity)
+	if _fov_slider != null:
+		_fov_slider.set_value_no_signal(SettingsManager.field_of_view)
+	if _volume_slider != null:
+		_volume_slider.set_value_no_signal(SettingsManager.master_volume)
+	if _invert_check != null:
+		_invert_check.set_pressed_no_signal(SettingsManager.invert_y)
+
+
+func _on_save_pressed() -> void:
+	save_requested.emit()
+
+
+func _on_quit_pressed() -> void:
+	quit_requested.emit()

@@ -56,7 +56,7 @@
 | C1 | **完成定义 + 里程碑退出条件 + P0–P3 缺陷等级**：功能要同时满足行为对、错误路径有处理、关键状态可存读、有测试、不破预算、文档已同步才算完成 | `docs/development-plan.md:144-179` | ✅ | 每个里程碑都有「交付 / 退出条件」两段 |
 | C2 | **决策登记制**：裁决 + 理由 + **被否决的方案** + 否决成本 + 签字；冲突显式登记为「已知待裁决」，不在代码里偷偷裁决 | `docs/forest-pipeline-spec.md` §2、`README.md:309-318` | ✅ | D1 决策表；根 README 的「已知待裁决事项」 |
 | C3 | **零框架冒烟当门禁**：单文件 + `_assert/_fail` + 累计计数 + `quit(0/1)`，构建脚本数 PASS/FAIL 兜底 | `game/tests/test_smoke.gd` 的 `_assert()` / `_finish()` | ✅ | `godot --headless --path game res://tests/test_smoke.tscn` 退出码 0 |
-| C4 | **固定机位视觉门禁**：锁时间天气、冻结玩家、预热 30 帧、窗口钉死 1280×720，同机位抓图；本次截图与**入库基线**逐像素比对 | `game/tests/capture_quality.gd`、`tools/quality_diff.py`、`game/tests/baselines/quality/` | ✅ | `capture_quality.tscn` 产出 5 档 × 2 机位；`python tools/quality_diff.py --fail-over 1.0` 比对基线，超阈值退出码 1。基线是 2 张 `q2_ssao`（项目默认的 MSAA4+SSAO），改画面必须连同基线一起提交 |
+| C4 | **固定机位视觉门禁**：锁时间天气、冻结玩家、预热 30 帧、窗口钉死 1280×720，同机位抓图；本次截图与**入库基线**逐像素比对 | `game/tests/capture_quality.gd`、`tools/quality_diff.py`、`tools/baselines/quality/` | ✅ | `capture_quality.tscn` 产出 5 档 × 2 机位；`python tools/quality_diff.py --fail-over 1.0` 比对基线，超阈值退出码 1。基线是 2 张 `q2_ssao`（项目默认的 MSAA4+SSAO），改画面必须连同基线一起提交 |
 | C5 | **性能基准脚本**：瞬移穿越全图、逐帧计时、打印 avg / worst / 最差 step | `game/tests/bench_world.gd` | ✅ | `godot --headless --path game res://tests/bench_world.tscn` |
 | C6 | **一条命令构建**：自动定位引擎、首次导入兜底、无导出模板时降级 `-SkipExport` | `tools/run.ps1`、`tools/build_windows.ps1` | ✅ | 新克隆仓库 `.\tools\build_windows.ps1 -SkipExport` 可跑通 |
 
@@ -81,7 +81,7 @@
 | T5 | 契约测试补文档侧：解析 `forest-pipeline-spec.md` §4.1 的键表（含区间展开），与 `ASSET_KEYS` 比对 | B6 | `tests/test_asset_keys.py` | ✅ 新增 3 个用例：键表、接缝列、变体数 |
 | T6 | 区块改动按世界种子归属：`set_world_seed()` 换种子即作废旧世界改动，单块可撤销 | A2 | `game/autoload/game_state.gd`、`chunked_world.gd` | ✅ 新增 `_test_world_seed_scoping`（5 条断言）；变异验证：去掉清理逻辑后只挂「换种子后丢弃」这一条、退出码 1 |
 | T7 | 材质/纹理预算接通：从 GLB 的 JSON chunk 实测统计，不再写死 0 | B2 | `lib/glb.py`、`lib/build.py`、`tests/test_glb.py` | ✅ 新增 8 个 GLB 解析用例 + 3 个构建用例（含「超材质预算即失败」） |
-| T8 | 视觉回归门禁：抓图固定分辨率、基线入库、本次图与基线逐像素比对 | C4 | `capture_quality.gd`、`quality_diff.py`、`game/tests/baselines/quality/` | ✅ 基线 2 张 `q2_ssao`；变异验证：当前图调亮 25% → changed 99.70%、退出码 1，还原后 0.00% / 0 |
+| T8 | 视觉回归门禁：抓图固定分辨率、基线入库、本次图与基线逐像素比对 | C4 | `capture_quality.gd`、`quality_diff.py`、`tools/baselines/quality/` | ✅ 基线 2 张 `q2_ssao`；变异验证：当前图调亮 25% → changed 99.70%、退出码 1，还原后 0.00% / 0 |
 
 **验收命令**（改完必须全部通过）：
 

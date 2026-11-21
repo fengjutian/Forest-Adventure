@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ItemDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/item_definition.gd" id="1_item"]
+
+[resource]
+script = ExtResource("1_item")
+id = &"battery"
+display_name = "备用电池"
+description = "给手电筒换一组电芯，恢复部分电量。"
+max_stack = 4
+tags = Array[StringName]([&"consumable"])
+use_effect = &"battery"
+use_amount = 40.0

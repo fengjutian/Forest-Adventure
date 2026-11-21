@@ -16,6 +16,7 @@ const ITEM_DEFINITIONS := [
 	"res://resources/items/arrow.tres",
 	"res://resources/items/first_aid.tres",
 	"res://resources/items/ration.tres",
+	"res://resources/items/battery.tres",
 	"res://resources/items/anomaly_core.tres",
 	"res://resources/items/ranger_note.tres",
 	"res://resources/items/charm_ward.tres",
@@ -28,6 +29,8 @@ const STARTING_GEAR := {
 	&"bow": 1,
 	&"flashlight": 1,
 	&"ration": 2,
+	&"first_aid": 1,
+	&"battery": 1,
 }
 
 @onready var player: Player = $Player as Player
@@ -35,6 +38,7 @@ const STARTING_GEAR := {
 @onready var quest_manager: QuestManager = $QuestManager as QuestManager
 @onready var world_manager: WorldManager = $WorldManager as WorldManager
 @onready var spawn_manager: SpawnManager = $SpawnManager as SpawnManager
+@onready var hud: HUD = $UI as HUD
 
 
 func _ready() -> void:
@@ -44,6 +48,7 @@ func _ready() -> void:
 	_grant_starting_gear()
 	_load_quests()
 	_place_player_at_spawn()
+	_wire_death_loop()
 	GameLog.info("Main 就绪", {
 		"scene": get_tree().current_scene.scene_file_path if get_tree().current_scene else "",
 		"player": player.global_position if player else Vector3.ZERO,
@@ -101,6 +106,62 @@ func _unhandled_input(event: InputEvent) -> void:
 		SaveManager.save_game(SaveManager.DEFAULT_SLOT)
 	elif event.is_action_pressed("quick_load"):
 		SaveManager.load_game(SaveManager.DEFAULT_SLOT)
+
+
+# ------------------------------------------------------------------ 死亡闭环
+#
+# 玩家倒下 → HUD 弹界面（R 重生 / L 读档 / Q 退出）。
+# HUD 只发请求，动作在这里执行：它不该知道 SpawnManager 和存档槽位怎么用。
+
+
+func _wire_death_loop() -> void:
+	EventBus.player_died.connect(_on_player_died)
+	if hud == null:
+		GameLog.warn("主场景没有 HUD，死亡界面不可用")
+		return
+	hud.respawn_requested.connect(_on_respawn_requested)
+	hud.load_requested.connect(_on_load_requested)
+	hud.quit_requested.connect(_on_quit_requested)
+	hud.save_requested.connect(_on_save_requested)
+
+
+func _on_player_died() -> void:
+	if hud != null:
+		hud.show_death_screen()
+
+
+## 原地重生：回到营地出生点，满血满体力。
+func _on_respawn_requested() -> void:
+	if hud != null:
+		hud.hide_death_screen()
+	if player == null:
+		return
+	player.revive()
+	if spawn_manager != null:
+		spawn_manager.respawn_player(player)
+
+
+## 读档：存档里有血量与体力，所以只清死亡标记，不调用 revive()。
+func _on_load_requested() -> void:
+	if hud != null:
+		hud.hide_death_screen()
+	if not SaveManager.load_game(SaveManager.DEFAULT_SLOT):
+		GameLog.warn("死亡界面读档失败，保留当前局面")
+		if hud != null:
+			hud.show_death_screen()
+		return
+	if player != null and player.is_dead:
+		player.clear_death_state()
+
+
+func _on_quit_requested() -> void:
+	GameLog.info("玩家在死亡界面退出游戏")
+	get_tree().quit()
+
+
+## 暂停菜单的「保存进度」。
+func _on_save_requested() -> void:
+	SaveManager.save_game(SaveManager.DEFAULT_SLOT)
 
 
 # ------------------------------------------------------------------ 存档装配

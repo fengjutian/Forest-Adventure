@@ -10,6 +10,9 @@ extends Node
 # ---------------------------------------------------------------- 物品
 signal item_collected(item_id: StringName, amount: int)
 signal item_consumed(item_id: StringName, amount: int)
+## 物品被使用。``effect`` 是 ItemDefinition.use_effect（heal / stamina / battery），
+## 背包不认识玩家：它只扣物品、发事件，谁来接由订阅方决定。
+signal item_used(item_id: StringName, effect: StringName, amount: float)
 signal inventory_changed()
 
 # ---------------------------------------------------------------- 交互

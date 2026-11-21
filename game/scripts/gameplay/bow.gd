@@ -354,13 +354,23 @@ func _ready() -> void:
 	_head = _player.get_node_or_null("Head") as Node3D
 	if _camera == null:
 		return
-	_base_fov = _camera.fov
+	_base_fov = SettingsManager.field_of_view
 	_prev_yaw = _player.rotation.y
 	_prev_pitch = _head.rotation.x if _head != null else 0.0
 
 	_build_view_model()
 	# 箭矢无限供应（docs/archery-and-realism.md §2），
 	# 这里不需要监听背包变动，也不需要广播弹药数量。
+
+
+## 设置基础视野（设置菜单改 FOV 时调用）。
+##
+## 瞄准是在 `_base_fov` 与 `aim_fov` 之间插值，所以改设置必须同时改这个基值——
+## 只改相机的话，下一次瞄准/收弓会把视野拉回旧的 75。
+func set_base_fov(value: float) -> void:
+	_base_fov = clampf(value, 50.0, 110.0)
+	if not is_aiming():
+		_camera.fov = _base_fov
 
 
 ## 第一人称持弓：弓、弦、箭、双手，全部挂在弓上。

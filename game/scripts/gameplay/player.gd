@@ -32,6 +32,8 @@ var health: float = 100.0
 var stamina: float = 100.0
 var flashlight_on: bool = false
 var flashlight_battery: float = 100.0
+## 已死亡：拒绝继续受伤、拒绝治疗，直到 revive()。
+var is_dead: bool = false
 
 var _capsule: CapsuleShape3D
 var _crouching: bool = false
@@ -82,6 +84,7 @@ func _ready() -> void:
 
 	state_machine.state_changed.connect(_on_state_changed)
 	EventBus.player_died.connect(_on_died)
+	EventBus.item_used.connect(_on_item_used)
 
 	_broadcast_health(true)
 	_broadcast_stamina(true)
@@ -92,6 +95,22 @@ func _ready() -> void:
 
 	# 记录相机初始局部位置：走路起伏都叠加在它上面，不重置蹲伏改的高度。
 	_camera_rest_position = camera.position
+
+	_apply_view_settings()
+	SettingsManager.settings_changed.connect(_apply_view_settings)
+
+
+## 把设置里的视野应用到相机与弓。
+##
+## 弓的瞄准是「基础 FOV ↔ 瞄准 FOV」插值，所以必须把新基值告诉它，
+## 否则改完设置一收弓又回到旧视野。
+func _apply_view_settings() -> void:
+	if camera == null:
+		return
+	camera.fov = SettingsManager.field_of_view
+	var bow := get_node_or_null("Bow") as Bow
+	if bow != null:
+		bow.set_base_fov(SettingsManager.field_of_view)
 
 
 ## 捕获鼠标，进入第一人称视角控制。
@@ -365,7 +384,7 @@ func _on_state_changed(new_state: PlayerStateMachine.State, _old_state: PlayerSt
 # ------------------------------------------------------------------ 生命
 
 func apply_damage(amount: float) -> void:
-	if amount <= 0.0:
+	if amount <= 0.0 or is_dead:
 		return
 	health = maxf(0.0, health - amount)
 	_broadcast_health()
@@ -375,10 +394,65 @@ func apply_damage(amount: float) -> void:
 
 
 func heal(amount: float) -> void:
-	if amount <= 0.0:
+	if amount <= 0.0 or is_dead:
 		return
 	health = minf(tuning.max_health, health + amount)
 	_broadcast_health()
+
+
+## 体力回复（口粮等消耗品）。
+func restore_stamina(amount: float) -> void:
+	if amount <= 0.0:
+		return
+	stamina = minf(tuning.max_stamina, stamina + amount)
+	_broadcast_stamina()
+
+
+## 手电电量补充（备用电池）。
+func recharge_flashlight(amount: float) -> void:
+	if amount <= 0.0:
+		return
+	flashlight_battery = minf(tuning.flashlight_battery_max, flashlight_battery + amount)
+	GameLog.info("手电电量补充", {"amount": amount, "battery": flashlight_battery})
+
+
+## 消费品的实际效果在这里落地。
+##
+## 背包只发 ``item_used``，效果由玩家自己解释——这样背包不依赖 Player，
+## NPC / 载具也能复用同一套消耗品定义。
+func _on_item_used(item_id: StringName, effect: StringName, amount: float) -> void:
+	if is_dead:
+		return
+	match effect:
+		&"heal":
+			heal(amount)
+		&"stamina":
+			restore_stamina(amount)
+		&"battery":
+			recharge_flashlight(amount)
+		_:
+			GameLog.warn("未知的物品使用效果", {"item": item_id, "effect": effect})
+
+
+## 死亡后原地复活：满血满体力、重新接管操作。
+##
+## 死亡界面在 HUD 上（R 重生 / L 读档 / Q 退出），这里只负责把玩家状态清干净。
+func revive() -> void:
+	clear_death_state()
+	health = tuning.max_health
+	stamina = tuning.max_stamina
+	_broadcast_health(true)
+	_broadcast_stamina(true)
+	GameLog.info("玩家已复活", {"health": health})
+
+
+## 只清「死亡」标记、恢复操作，**不动生命值**。
+##
+## 读档路径用它：血量与体力已经由存档恢复，再调 revive() 会把人奶满，
+## 等于把存档里的受伤状态抹掉。
+func clear_death_state() -> void:
+	is_dead = false
+	set_control_enabled(true)
 
 
 ## 消耗体力。蓄力、重击等动作用。
@@ -404,6 +478,9 @@ func is_making_noise() -> bool:
 
 
 func _on_died() -> void:
+	if is_dead:
+		return
+	is_dead = true
 	set_control_enabled(false)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 

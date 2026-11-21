@@ -9,3 +9,5 @@ display_name = "急救包"
 description = "恢复生命的基础消耗品。"
 max_stack = 5
 tags = Array[StringName]([&"consumable"])
+use_effect = &"heal"
+use_amount = 40.0

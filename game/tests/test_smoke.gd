@@ -52,6 +52,7 @@ func _ready() -> void:
 	_test_quest_definition()
 	_test_quest_chain()
 	_test_inventory()
+	_test_item_use()
 	await _test_enemy_perception()
 	await _test_arrow_follows_enemy()
 	await _test_combat()
@@ -64,6 +65,9 @@ func _ready() -> void:
 	_test_backup()
 	_test_world_seed_scoping()
 	await _test_m2_content()
+	_test_navigation_panels()
+	_test_pause_and_settings()
+	_test_death_loop()
 
 	_finish()
 
@@ -1423,6 +1427,163 @@ func _find_night_bloom() -> NightBloom:
 		if bloom != null:
 			return bloom
 	return null
+
+
+## 消耗品：背包扣一件、效果落在玩家身上、面板能列出来。
+##
+## 这条链以前是断的：物品定义与初始数量都在，但 Inventory 没有 use_item，
+## 急救包 / 口粮拿了用不了，「受伤 → 急救包」停在文档里。
+func _test_item_use() -> void:
+	var hud := _main.get_node_or_null("UI") as HUD
+	_assert(hud != null, "HUD 存在（背包与死亡界面挂在它上面）")
+
+	_assert(_inventory.get_definition(&"first_aid") != null, "急救包定义已加载")
+	_assert(_inventory.can_use(&"first_aid"), "急救包可使用")
+	_assert(not _inventory.can_use(&"bow"), "弓是工具，不能当消耗品使用")
+	_assert(not _inventory.can_use(&"fuse"), "任务物品不可使用")
+
+	# 急救包回血
+	_player.health = 40.0
+	var first_aid := _inventory.count_item(&"first_aid")
+	_assert(first_aid > 0, "出发时带着急救包")
+	_assert(_inventory.use_item(&"first_aid"), "急救包使用成功")
+	_assert(is_equal_approx(_player.health, 80.0),
+		"急救包回复 40 点生命（实际 %.1f）" % _player.health)
+	_assert(_inventory.count_item(&"first_aid") == first_aid - 1, "使用后消耗一件")
+
+	# 口粮回体力
+	_player.stamina = 20.0
+	var ration := _inventory.count_item(&"ration")
+	_assert(_inventory.use_item(&"ration"), "口粮使用成功")
+	_assert(_player.stamina > 20.0, "口粮恢复体力（实际 %.1f）" % _player.stamina)
+	_assert(_inventory.count_item(&"ration") == ration - 1, "口粮消耗一件")
+
+	# 备用电池补手电
+	_player.flashlight_battery = 10.0
+	var battery := _inventory.count_item(&"battery")
+	_assert(_inventory.use_item(&"battery"), "备用电池使用成功")
+	_assert(_player.flashlight_battery > 10.0,
+		"电池补充手电电量（实际 %.1f）" % _player.flashlight_battery)
+	_assert(_inventory.count_item(&"battery") == battery - 1, "电池消耗一件")
+
+	# 库存清零后不能再使用
+	_inventory.remove_item(&"first_aid", _inventory.count_item(&"first_aid"))
+	_assert(not _inventory.use_item(&"first_aid"), "没有库存时不能使用")
+
+	# 面板：Tab 打开后能列出物品，再按一次收起
+	if hud != null:
+		hud.toggle_inventory()
+		_assert(hud.is_inventory_open(), "背包面板可打开")
+		var label := hud.find_child("InventoryText", true, false) as Label
+		_assert(label != null and not label.text.is_empty(), "背包面板列出了条目")
+		hud.toggle_inventory()
+		_assert(not hud.is_inventory_open(), "背包面板可关闭")
+
+
+## 死亡闭环：倒下 → 界面弹出 → 重生后满血可操作。
+##
+## 以前 _on_died() 只做两件事（关控制、显示鼠标），没有界面也没有重生路径，
+## 玩家 0 血后只能杀进程。
+func _test_death_loop() -> void:
+	var hud := _main.get_node_or_null("UI") as HUD
+	_player.apply_damage(9999.0)
+	_assert(_player.is_dead, "致命伤害后进入死亡状态")
+	_assert(not _player.is_control_enabled(), "死亡时禁用操作")
+	_assert(is_equal_approx(_player.health, 0.0), "生命归零")
+	if hud != null:
+		_assert(hud.is_death_screen_open(), "死亡界面弹出")
+
+	# 死亡后继续挨打不应再触发一轮信号（is_dead 守卫）
+	_player.apply_damage(10.0)
+	_assert(is_equal_approx(_player.health, 0.0), "死亡后不再扣血")
+
+	if _main.has_method("_on_respawn_requested"):
+		_main.call("_on_respawn_requested")
+	_assert(not _player.is_dead, "重生后清除死亡状态")
+	_assert(is_equal_approx(_player.health, _player.tuning.max_health), "重生后满血")
+	_assert(_player.is_control_enabled(), "重生后恢复操作")
+	if hud != null:
+		_assert(not hud.is_death_screen_open(), "重生后关闭死亡界面")
+
+
+## 导航面板：指南针方位与纸地图。
+##
+## 指南针最容易写错的是正负号：Godot 里面向 -Z 是北，右转让 yaw 变负，
+## 所以方位 = -yaw。这里用「面向东 = 90°」把它钉住。
+func _test_navigation_panels() -> void:
+	var hud := _main.get_node_or_null("UI") as HUD
+	_assert(hud != null, "HUD 存在（地图与指南针挂在它上面）")
+	if hud == null:
+		return
+
+	var original_yaw := _player.rotation.y
+	_player.rotation.y = 0.0
+	hud.update_compass()
+	_assert(absf(hud.get_compass_bearing()) < 0.5,
+		"面向北时方位 0°（实际 %.1f）" % hud.get_compass_bearing())
+
+	# 面向东：右转 90°，yaw = -π/2
+	_player.rotation.y = -PI / 2.0
+	hud.update_compass()
+	_assert(absf(hud.get_compass_bearing() - 90.0) < 0.5,
+		"面向东时方位 90°（实际 %.1f）" % hud.get_compass_bearing())
+	_player.rotation.y = original_yaw
+
+	hud.set_compass_forced(true)
+	_assert(hud.is_compass_visible(), "按住 C / 强制时显示指南针")
+	hud.set_compass_forced(false)
+	_assert(not hud.is_compass_visible(), "松开后收起指南针")
+
+	hud.toggle_map()
+	_assert(hud.is_map_open(), "地图可打开")
+	var names := hud.get_map_landmark_names()
+	_assert(names.has("林间营地"), "地图标出营地")
+	_assert(names.has("溪谷") and names.has("北侧山脊"), "地图标出溪谷与主山脊")
+	var discovered := GameState.is_location_discovered(&"ranger_camp")
+	_assert(names.has("猎人营地遗址") == discovered,
+		"隐藏地点按发现状态决定是否上图（已发现=%s）" % discovered)
+	hud.toggle_map()
+	_assert(not hud.is_map_open(), "地图可关闭")
+
+
+## 暂停与设置：Esc 打开菜单 → 游戏树真的暂停 → 设置写入并即时生效。
+##
+## 注意这些断言之间不能 await：树一暂停，任何等帧的测试都会卡住。
+func _test_pause_and_settings() -> void:
+	var hud := _main.get_node_or_null("UI") as HUD
+	_assert(hud != null, "HUD 存在（暂停菜单挂在它上面）")
+	if hud == null:
+		return
+
+	var original_sensitivity := SettingsManager.mouse_sensitivity
+	var original_fov := SettingsManager.field_of_view
+
+	hud.open_pause_menu()
+	_assert(hud.is_pause_open(), "暂停菜单可打开")
+	_assert(get_tree().paused, "打开暂停菜单会暂停游戏树")
+
+	hud.open_settings()
+	_assert(hud.is_settings_open(), "设置页可打开")
+
+	SettingsManager.set_mouse_sensitivity(0.003)
+	_assert(absf(SettingsManager.mouse_sensitivity - 0.003) < 0.000001,
+		"灵敏度写入设置")
+
+	SettingsManager.set_field_of_view(90.0)
+	_assert(absf(SettingsManager.field_of_view - 90.0) < 0.01, "视野写入设置")
+	_assert(is_equal_approx(_player.camera.fov, 90.0),
+		"视野即时应用到相机（实际 %.1f）" % _player.camera.fov)
+
+	hud.close_settings()
+	_assert(not hud.is_settings_open(), "设置页可关闭")
+
+	hud.close_pause_menu()
+	_assert(not get_tree().paused, "关闭暂停菜单后游戏继续")
+	_assert(not hud.is_pause_open(), "暂停菜单已关闭")
+
+	# 恢复现场：设置会写进 user://settings.cfg，别把测试值留给下一轮
+	SettingsManager.set_mouse_sensitivity(original_sensitivity)
+	SettingsManager.set_field_of_view(original_fov)
 
 
 func _assert(condition: bool, message: String) -> void:
