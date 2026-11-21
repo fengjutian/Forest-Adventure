@@ -11,8 +11,19 @@ import math
 
 import bmesh
 import bpy
+from mathutils import Matrix, Vector
 
-__all__ = ["build_pine", "mesh_stats"]
+__all__ = [
+    "build_pine",
+    "build_birch",
+    "build_snag",
+    "build_log",
+    "build_stump",
+    "build_rock",
+    "build_shrub",
+    "build_grass",
+    "mesh_stats",
+]
 
 
 def _ring(bm: bmesh.types.BMesh, radius: float, z: float, sides: int,
@@ -149,3 +160,446 @@ def mesh_stats(mesh: bpy.types.Mesh) -> dict:
         "bbox_min": [min(c[i] for c in coords) for i in range(3)],
         "bbox_max": [max(c[i] for c in coords) for i in range(3)],
     }
+
+
+# ---------------------------------------------------------------- 通用零件
+
+
+def _clear_scene() -> None:
+    """清空场景里的对象。
+
+    后台模式下不调 ``bpy.ops.wm.read_homefile()``——它会弹启动画面，
+    直接删对象更干净。
+    """
+    for obj in list(bpy.data.objects):
+        bpy.data.objects.remove(obj, do_unlink=True)
+
+
+def _box(bm: bmesh.types.BMesh, center: tuple, size: tuple,
+         rot_degrees: tuple, color: tuple, colors: dict) -> None:
+    """建一个可旋转的方盒。"""
+    matrix = (
+        Matrix.Translation(Vector(center))
+        @ Matrix.Rotation(math.radians(rot_degrees[2]), 4, "Z")
+        @ Matrix.Rotation(math.radians(rot_degrees[1]), 4, "Y")
+        @ Matrix.Rotation(math.radians(rot_degrees[0]), 4, "X")
+    )
+    half = Vector((size[0] * 0.5, size[1] * 0.5, size[2] * 0.5))
+    corners = []
+    for sx in (-1.0, 1.0):
+        for sy in (-1.0, 1.0):
+            for sz in (-1.0, 1.0):
+                local = Vector((sx * half.x, sy * half.y, sz * half.z))
+                corners.append(bm.verts.new(matrix @ local))
+                colors[corners[-1]] = color
+    # 索引顺序：按 (sx, sy, sz) 展开是 0..7
+    quads = (
+        (0, 1, 3, 2),  # -X
+        (4, 6, 7, 5),  # +X
+        (0, 4, 5, 1),  # -Y
+        (2, 3, 7, 6),  # +Y
+        (0, 2, 6, 4),  # -Z
+        (1, 5, 7, 3),  # +Z
+    )
+    for quad in quads:
+        bm.faces.new(tuple(corners[i] for i in quad))
+
+
+def _blob(bm: bmesh.types.BMesh, center: tuple, radius: float, scale: tuple,
+          segments: int, bands: int, color: tuple, colors: dict) -> None:
+    """建一个低面数球体（压扁的「叶团」）。
+
+    ``bands = 1`` 时形状是两个极点夹一个赤道环——
+    和 Godot ``SphereMesh`` 的 ``rings = 1`` 同构，
+    这样管线产物和 ``PropKit`` 的程序化球团是同一套语汇。
+    """
+    cx, cy, cz = center
+    sx, sy, sz = scale
+    top = bm.verts.new((cx, cy, cz + radius * sz))
+    colors[top] = color
+    bottom = bm.verts.new((cx, cy, cz - radius * sz))
+    colors[bottom] = color
+
+    rings = []
+    for band in range(1, bands + 1):
+        latitude = -math.pi / 2.0 + math.pi * band / (bands + 1)
+        ring_radius = math.cos(latitude) * radius
+        z = cz + math.sin(latitude) * radius * sz
+        ring = []
+        for i in range(segments):
+            angle = 2.0 * math.pi * i / segments
+            vert = bm.verts.new(
+                (cx + ring_radius * math.cos(angle) * sx,
+                 cy + ring_radius * math.sin(angle) * sy,
+                 z)
+            )
+            colors[vert] = color
+            ring.append(vert)
+        rings.append(ring)
+
+    for i in range(segments):
+        j = (i + 1) % segments
+        bm.faces.new((top, rings[0][j], rings[0][i]))
+        bm.faces.new((bottom, rings[-1][i], rings[-1][j]))
+    for upper, lower in zip(rings[:-1], rings[1:]):
+        for i in range(segments):
+            j = (i + 1) % segments
+            bm.faces.new((upper[i], upper[j], lower[j]))
+            bm.faces.new((upper[i], lower[j], lower[i]))
+
+
+def _tube(bm: bmesh.types.BMesh, start: tuple, end: tuple, r0: float, r1: float,
+          sides: int, color: tuple, colors: dict) -> None:
+    """沿任意方向建一段圆管（枯枝、断枝、草叶用）。
+
+    ``r1 <= 0`` 时收成锥尖（只用一个顶点，避免退化三角形）。
+    """
+    p0 = Vector(start)
+    p1 = Vector(end)
+    axis = p1 - p0
+    if axis.length < 1e-6:
+        return
+    z = axis.normalized()
+    reference = Vector((0.0, 0.0, 1.0)) if abs(z.z) < 0.9 else Vector((1.0, 0.0, 0.0))
+    x = reference.cross(z).normalized()
+    y = z.cross(x)
+
+    lower = []
+    for i in range(sides):
+        angle = 2.0 * math.pi * i / sides
+        offset = x * math.cos(angle) + y * math.sin(angle)
+        lower.append(bm.verts.new(p0 + offset * r0))
+        colors[lower[-1]] = color
+
+    if r1 <= 0.0:
+        apex = bm.verts.new(p1)
+        colors[apex] = color
+        for i in range(sides):
+            j = (i + 1) % sides
+            bm.faces.new((lower[i], lower[j], apex))
+        bm.faces.new(tuple(reversed(lower)))
+        return
+
+    upper = []
+    for i in range(sides):
+        angle = 2.0 * math.pi * i / sides
+        offset = x * math.cos(angle) + y * math.sin(angle)
+        upper.append(bm.verts.new(p1 + offset * r1))
+        colors[upper[-1]] = color
+    for i in range(sides):
+        j = (i + 1) % sides
+        bm.faces.new((lower[i], lower[j], upper[j]))
+        bm.faces.new((lower[i], upper[j], upper[i]))
+    bm.faces.new(tuple(reversed(lower)))
+
+
+def _finish(bm: bmesh.types.BMesh, mesh: bpy.types.Mesh, colors: dict,
+            default_color: tuple) -> bpy.types.Object:
+    """把 bmesh 落成网格、烘顶点色、挂到场景里。"""
+    bm.normal_update()
+    bm.verts.ensure_lookup_table()
+    vertex_colors = [colors.get(v, default_color) for v in bm.verts]
+    bm.to_mesh(mesh)
+    bm.free()
+
+    color_attr = mesh.color_attributes.new(name="Col", type="BYTE_COLOR", domain="POINT")
+    for index, color in enumerate(vertex_colors):
+        color_attr.data[index].color = (color[0], color[1], color[2], 1.0)
+
+    obj = bpy.data.objects.new(mesh.name, mesh)
+    bpy.context.collection.objects.link(obj)
+    return obj
+
+
+def _new_mesh(params: dict) -> bpy.types.Mesh:
+    """按资产键命名一张空网格。"""
+    return bpy.data.meshes.new(params.get("key", "asset"))
+
+
+# ---------------------------------------------------------------- 各变体
+
+
+def build_birch(params: dict) -> bpy.types.Object:
+    """白桦：浅色树干 + 几团圆润的树冠球团。
+
+    和松树分开做，是因为白桦的形体语言完全相反：
+    松树是「一层层锥体叠出来的尖」，白桦是「几团球堆出来的圆」。
+    拿同一套锥体逻辑去做桦树，出来的是一棵瘦长的松树。
+    """
+    _clear_scene()
+    sides = max(3, int(params["sides"]))
+    trunk_radius = float(params["trunk_radius"])
+    trunk_height = float(params["trunk_height"])
+    crown_radius = float(params["crown_radius"])
+    bark_color = tuple(params["bark_color"])
+    leaf_color = tuple(params["leaf_color"])
+    leaf_light = tuple(params["leaf_color_light"])
+    leaf_dark = tuple(params["leaf_color_dark"])
+
+    mesh = _new_mesh(params)
+    colors: dict = {}
+    bm = bmesh.new()
+
+    # 树干：下粗上细，稍微收一点
+    lower, _ = _frustum(
+        bm, 0.0, trunk_height, trunk_radius, trunk_radius * 0.82, sides, bark_color, colors
+    )
+    bm.faces.new(tuple(reversed(lower)))
+
+    # 树皮斑纹：几道深色的横向短条
+    for i in range(int(params.get("bark_marks", 0))):
+        y = trunk_height * (0.22 + 0.24 * i)
+        _box(
+            bm,
+            (0.0, y, 0.0),
+            (trunk_radius * 2.1, trunk_height * 0.045, trunk_radius * 2.1),
+            (0.0, 37.0 * i + 11.0, 0.0),
+            tuple(params["bark_mark_color"]),
+            colors,
+        )
+
+    # 树冠：主冠坐在树顶，副冠斜着散开
+    crown_base = trunk_height * 0.86
+    blob_colors = [leaf_color, leaf_light, leaf_dark, leaf_color]
+    for index, offset in enumerate(params["crown_offsets"]):
+        radius = float(offset[3])
+        _blob(
+            bm,
+            (float(offset[0]), crown_base + float(offset[1]), float(offset[2])),
+            radius,
+            (1.0, 1.0, 0.78),
+            sides,
+            1,
+            blob_colors[index % len(blob_colors)],
+            colors,
+        )
+
+    return _finish(bm, mesh, colors, bark_color)
+
+
+def build_snag(params: dict) -> bpy.types.Object:
+    """枯立木：树干 + 向上伸的光秃枯枝。"""
+    _clear_scene()
+    sides = max(3, int(params["sides"]))
+    trunk_radius = float(params["trunk_radius"])
+    trunk_height = float(params["trunk_height"])
+    trunk_color = tuple(params["trunk_color"])
+    branch_color = tuple(params["branch_color"])
+
+    mesh = _new_mesh(params)
+    colors: dict = {}
+    bm = bmesh.new()
+
+    lower, _ = _frustum(
+        bm, 0.0, trunk_height, trunk_radius, trunk_radius * 0.4, sides, trunk_color, colors
+    )
+    bm.faces.new(tuple(reversed(lower)))
+
+    branch_length = float(params["branch_length"])
+    branch_radius = float(params["branch_radius"])
+    for branch in params["branches"]:
+        angle = float(branch[0])
+        y = trunk_height * float(branch[1])
+        length = branch_length * float(branch[2])
+        direction = Vector((math.cos(angle), 0.55, math.sin(angle))).normalized()
+        start = (0.0, y, 0.0)
+        end = (direction.x * length, y + direction.y * length, direction.z * length)
+        _tube(bm, start, end, branch_radius, branch_radius * 0.35, 5, branch_color, colors)
+
+    return _finish(bm, mesh, colors, trunk_color)
+
+
+def build_log(params: dict) -> bpy.types.Object:
+    """倒木：横卧在林地里的枯木。
+
+    **横躺的木头底面要贴地**：网格原点约定是「底面 y = 0」，
+    所以圆管的轴心放在 ``z = radius`` 处，不是 0。
+    放低了一截就沉进土里，放高了一截就浮在空中。
+    """
+    _clear_scene()
+    sides = max(3, int(params["sides"]))
+    radius = float(params["radius"])
+    length = float(params["length"])
+    bark_color = tuple(params["bark_color"])
+    cut_color = tuple(params["cut_color"])
+
+    mesh = _new_mesh(params)
+    colors: dict = {}
+    bm = bmesh.new()
+
+    # 树身：沿 X 轴横卧
+    _tube(
+        bm,
+        (-length * 0.5, 0.0, radius),
+        (length * 0.5, 0.0, radius),
+        radius,
+        radius * 0.94,
+        sides,
+        bark_color,
+        colors,
+    )
+    # 断面：一小片浅色的圆盘
+    _tube(
+        bm,
+        (length * 0.5 - 0.001, 0.0, radius),
+        (length * 0.5 + 0.06, 0.0, radius),
+        radius * 0.82,
+        radius * 0.82,
+        sides,
+        cut_color,
+        colors,
+    )
+    # 断枝：从树身上斜着戳出来
+    stub_radius = float(params["stub_radius"])
+    for stub in params["stubs"]:
+        offset = float(stub[0]) * length
+        length_factor = float(stub[1])
+        angle = math.radians(float(stub[2]))
+        start = (offset, 0.0, radius)
+        end = (
+            offset + math.sin(angle) * 0.5 * length_factor,
+            math.cos(angle) * length_factor,
+            radius + 0.3 * length_factor,
+        )
+        _tube(bm, start, end, stub_radius, stub_radius * 0.6, 5, bark_color, colors)
+
+    return _finish(bm, mesh, colors, bark_color)
+
+
+def build_stump(params: dict) -> bpy.types.Object:
+    """树桩：被砍断留下的断面与根部隆起。"""
+    _clear_scene()
+    sides = max(3, int(params["sides"]))
+    radius = float(params["radius"])
+    height = float(params["height_m"])
+    bark_color = tuple(params["bark_color"])
+    cut_color = tuple(params["cut_color"])
+
+    mesh = _new_mesh(params)
+    colors: dict = {}
+    bm = bmesh.new()
+
+    lower, _ = _frustum(bm, 0.0, height, radius, radius * 0.92, sides, bark_color, colors)
+    bm.faces.new(tuple(reversed(lower)))
+    # 浅色断面：压在顶面上的一小截
+    _frustum(bm, height - 0.06, height + 0.02, radius * 0.92, radius * 0.9, sides, cut_color, colors)
+    # 根部隆起：三根朝外撇的短锥（宽端贴住树桩，尖朝外）
+    for root in params["roots"]:
+        angle = float(root[0])
+        scale = float(root[1])
+        _tube(
+            bm,
+            (math.cos(angle) * radius * 0.55, 0.01, math.sin(angle) * radius * 0.55),
+            (math.cos(angle) * radius * 1.55, radius * 0.30 * scale, math.sin(angle) * radius * 1.55),
+            radius * 0.45,
+            0.0,
+            5,
+            bark_color,
+            colors,
+        )
+
+    return _finish(bm, mesh, colors, bark_color)
+
+
+def build_rock(params: dict) -> bpy.types.Object:
+    """岩石：几块压扁的低面数球体堆在一起。
+
+    每块的中心高度按压扁系数算，保证**底面贴地**（min.y ≈ 0）。
+    """
+    _clear_scene()
+    sides = max(3, int(params["sides"]))
+    lump_radius = float(params["lump_radius"])
+    rock_color = tuple(params["rock_color"])
+
+    mesh = _new_mesh(params)
+    colors: dict = {}
+    bm = bmesh.new()
+
+    for lump in params["lumps"]:
+        squash = float(lump[3])
+        radius = lump_radius * (0.62 + 0.5 * float(lump[4]))
+        _blob(
+            bm,
+            (float(lump[0]), radius * squash, float(lump[2])),
+            radius,
+            (1.0, 1.0, squash),
+            sides,
+            1,
+            rock_color,
+            colors,
+        )
+
+    return _finish(bm, mesh, colors, rock_color)
+
+
+def build_shrub(params: dict) -> bpy.types.Object:
+    """灌木 / 蕨丛：几团压扁的叶球。"""
+    _clear_scene()
+    sides = max(3, int(params["sides"]))
+    blob_radius = float(params["blob_radius"])
+    leaf_color = tuple(params["leaf_color"])
+    leaf_light = tuple(params["leaf_color_light"])
+    leaf_dark = tuple(params["leaf_color_dark"])
+
+    mesh = _new_mesh(params)
+    colors: dict = {}
+    bm = bmesh.new()
+
+    blob_colors = [leaf_color, leaf_light, leaf_dark]
+    for index, blob in enumerate(params["blobs"]):
+        radius = blob_radius * float(blob[3])
+        _blob(
+            bm,
+            (float(blob[0]), float(blob[1]), float(blob[2])),
+            radius,
+            (1.0, 1.0, 0.62),
+            sides,
+            1,
+            blob_colors[index % len(blob_colors)],
+            colors,
+        )
+
+    return _finish(bm, mesh, colors, leaf_color)
+
+
+def build_grass(params: dict) -> bpy.types.Object:
+    """草丛：几片细长锥形叶片，各向不同方向倾斜。
+
+    叶片是**锥体**而不是薄片：低多边形风格下，
+    薄片在远处会闪成一条线，锥体在任何角度都还有体积。
+    """
+    _clear_scene()
+    sides = max(3, int(params["sides"]))
+    blade_radius = float(params["blade_radius"])
+    leaf_color = tuple(params["leaf_color"])
+    leaf_light = tuple(params["leaf_color_light"])
+
+    mesh = _new_mesh(params)
+    colors: dict = {}
+    bm = bmesh.new()
+
+    for index, blade in enumerate(params["blades"]):
+        angle = float(blade[0])
+        tilt = math.radians(float(blade[1]))
+        height = float(blade[2])
+        # 叶尖朝斜上方倒出去：底在原点附近，顶端偏出 tilt 角
+        base = Vector((math.cos(angle), 0.0, math.sin(angle))) * (0.09 * height / 0.34)
+        tip = base + Vector(
+            (
+                math.cos(angle) * math.sin(tilt) * height,
+                math.cos(tilt) * height,
+                math.sin(angle) * math.sin(tilt) * height,
+            )
+        )
+        _tube(
+            bm,
+            (base.x, base.y, base.z),
+            (tip.x, tip.y, tip.z),
+            blade_radius,
+            0.0,
+            sides,
+            leaf_light if index % 2 else leaf_color,
+            colors,
+        )
+
+    return _finish(bm, mesh, colors, leaf_color)

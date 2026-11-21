@@ -85,7 +85,32 @@ func _ready() -> void:
 	await _shot(OUT_DIR + "/bow_aim.png")
 	_thaw(frozen)
 
+	# 3) 松手之后的弓：弓弦正在阻尼摆动（§P2-2）
+	#
+	# 顺序很重要：
+	#   - 必须先让弓自己处理松手（弦的抖动是弓的状态），
+	#     再冻结场景——冻结会把玩家连同弓一起停掉，
+	#     松手根本不会被处理，拍到的还是蓄满的样子；
+	#   - 必须趁早拍：弦的摆动只有半秒左右，
+	#     等久了就抖完了，什么都看不出来。
+	#
+	# 用**时间**等，不用帧数等：弦的抖动是按秒算的
+	# （6.2 Hz 的正弦 + 指数衰减），按帧等的话
+	# 拍到的抖动幅度会跟着机器帧率变，两次拍出来不是一回事。
 	Input.action_release("fire")
+	await get_tree().create_timer(0.12).timeout
+	frozen = _freeze_scene()
+	await _settle(1)
+	await _shot(OUT_DIR + "/bow_release.png")
+	_thaw(frozen)
+
+	# 4) 再过一会儿：手已经松开、撤回到弓把下方，弦还在小幅摆动
+	await get_tree().create_timer(0.30).timeout
+	frozen = _freeze_scene()
+	await _settle(1)
+	await _shot(OUT_DIR + "/bow_release_settled.png")
+	_thaw(frozen)
+
 	Input.action_release("aim")
 	player.release_mouse()
 

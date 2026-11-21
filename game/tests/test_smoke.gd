@@ -45,6 +45,7 @@ func _ready() -> void:
 	await _test_chunked_world()
 	await _test_first_person_motion()
 	await _test_view_model_world_isolation()
+	_test_crosshair_centered()
 	_test_hud_key_hints()
 	_test_quest_definition()
 	_test_quest_chain()
@@ -327,10 +328,11 @@ func _test_first_person_motion() -> void:
 	# 手挂在弓身上，和弓共用缩放：缩小后的弓配真人尺寸的手会立刻穿帮
 	var left_hand := pivot.get_node_or_null("LeftHand") as Node3D
 	var right_hand := pivot.get_node_or_null("RightHand") as Node3D
+	var nocked := view.get_node_or_null("NockedArrow") as Node3D
 	_assert(left_hand != null and right_hand != null, "有左手和右手（挂在弓身上）")
 	_assert(view.get_node_or_null("BowPivot/StringTop") != null
 		and view.get_node_or_null("BowPivot/StringBottom") != null, "弓弦是两段可拉开的折线")
-	if right_hand == null:
+	if right_hand == null or nocked == null:
 		return
 
 	# 蓄力时右手必须把弦往后拉（而不是一只静态的手）。
@@ -340,7 +342,7 @@ func _test_first_person_motion() -> void:
 	# 必须等举弓动作**做完**再取基准点。
 	#
 	# 举弓是有明确时长的（bow.gd 的 RAISE_TIME），举起的过程中
-	# 右手从「垂在弓把下方」一路移到弦心，那段移动和拉弦无关。
+	# 弓整个从垂弓位走到瞄准位，那段移动和拉弦无关。
 	# 之前基准点是在举起途中取的（举起只用了 3 帧就 lerp 到大半），
 	# 断言「弦心后移」其实是拿举起途中的位置在比，语义是错的。
 	var raise_guard := 0
@@ -348,18 +350,24 @@ func _test_first_person_motion() -> void:
 		await get_tree().process_frame
 		raise_guard += 1
 	var rest := right_hand.position
+	# 弦心用箭尾量：拉弦方向是「弦心朝射手移动」，
+	# 而手现在要先把弦心「捏住」——手本身在扣扳机时会先朝弦心移动，
+	# 再跟着弦心一起往后走，所以手的 z 方向不能直接当「弦被拉开」来断言。
+	var rest_nock := pivot.global_transform.affine_inverse() * nocked.global_position
 	Input.action_press("fire")
 	var guard := 0
 	while bow.get_charge() < 0.5 and guard < 900:
 		await get_tree().process_frame
 		guard += 1
 	var drawn := right_hand.position
+	var drawn_nock := pivot.global_transform.affine_inverse() * nocked.global_position
 	Input.action_release("fire")
 	Input.action_release("aim")
 	_player.release_mouse()
 	_assert(drawn.distance_to(rest) > 0.003,
 		"蓄力时右手把弦拉开（位移 %.3f）" % drawn.distance_to(rest))
-	_assert(drawn.z > rest.z, "拉弦方向朝向后（弦心后移 %.3f m）" % (drawn.z - rest.z))
+	_assert(drawn_nock.z > rest_nock.z + 0.01,
+		"拉弦方向朝向后（弦心后移 %.3f m）" % (drawn_nock.z - rest_nock.z))
 
 	# 蓄到一半松手会真的射出一支箭：等它生成后清掉，别干扰后面的射击断言
 	await get_tree().process_frame
@@ -420,6 +428,35 @@ func _test_view_model_world_isolation() -> void:
 	if quad != null:
 		_assert(quad.get_world_3d() == main_world,
 			"合成面片在主世界里（弓的画面显示在游戏画面上）")
+
+
+## 准星必须正好落在屏幕中心。
+##
+## Crosshair 控件以屏幕中心为锚点、上下左右各偏 16 px，
+## 但绘制时把「线宽的一半」当成了中心（局部 (3,3)），
+## 准星实际落在屏幕中心偏左上 13 px 的地方——
+## 箭尖明明压在正中，屏幕上的准星却偏在一边，看着像箭没对准。
+func _test_crosshair_centered() -> void:
+	var hud := _main.get_node_or_null("UI") as HUD
+	_assert(hud != null, "HUD 已实例化")
+	if hud == null:
+		return
+	var crosshair := hud.get_node_or_null("Crosshair") as Crosshair
+	_assert(crosshair != null, "HUD 有准星控件")
+	if crosshair == null:
+		return
+	# 锚点全在中心 + 偏移左右上下对称 = 控件的矩形中心正好在屏幕中心
+	var anchored := is_equal_approx(crosshair.anchor_left, 0.5) \
+		and is_equal_approx(crosshair.anchor_top, 0.5) \
+		and is_equal_approx(crosshair.anchor_right, 0.5) \
+		and is_equal_approx(crosshair.anchor_bottom, 0.5)
+	_assert(anchored, "准星控件锚在屏幕中心")
+	_assert(is_equal_approx(crosshair.offset_left, -crosshair.offset_right)
+		and is_equal_approx(crosshair.offset_top, -crosshair.offset_bottom),
+		"准星控件的偏移左右、上下对称")
+	# 画在控件的正中心，而不是左上角 + 线宽的一半
+	_assert(crosshair.get_crosshair_center().distance_to(crosshair.size * 0.5) < 0.01,
+		"准星画在控件的正中心")
 
 
 ## HUD 按键提示：面板、H 开关、交互提示带按键。

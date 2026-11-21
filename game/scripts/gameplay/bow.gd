@@ -170,7 +170,24 @@ const LIMB_FLEX_DEGREES := 3.2
 ## 这里用一个指数衰减的正弦：振幅按 e^(-k·t) 掉，频率固定。
 const STRING_WOBBLE_AMPLITUDE := 0.026
 const STRING_WOBBLE_HZ := 6.2
-const STRING_WOBBLE_DAMPING := 4.6
+const STRING_WOBBLE_DAMPING := 3.2
+## 拉弦手捏着弦 / 松开手的过渡时长（秒）。
+##
+## 这条状态必须独立于拉弦量：弓举起来但还没扣扳机时，
+## 手是垂在弓把下方的（弦上搭着箭，但手不必一直搭在弦上）；
+## 松手之后手也要从弦心撤回来。
+##
+## 之前手的位置只看 `_raise`（弓有没有举起来），
+## 于是松手之后弦心塌回弓把上方，手跟着钉死在弦心——
+## 屏幕上就是拉弦手压住握弓手、袖子竖成一条 90 px 宽的黑柱横在弓前面。
+const HAND_GRAB_TIME := 0.10
+const HAND_RETURN_TIME := 0.24
+## 松手之后手还捏着弦多久：让弦先弹回弓把，再让手松开。
+##
+## 弦的弹回很快（拉弦量按 18/s 指数回落，约 0.1 s），
+## 手要是立刻松开，那一瞬间手指和弦是分开的——
+## 看起来像弦从手里滑出去了。
+const HAND_RELEASE_HOLD := 0.12
 ## 持弓摆动幅度（米 / 度）。
 const BOB_SIDE := 0.009
 const BOB_UP := 0.006
@@ -231,8 +248,13 @@ const STRING_HAND_WRIST_ANGLE := 30.0
 ## 实测那截深色袖口正好盖在握弓手的手套上，
 ## 两只手在屏幕上糊成一团棕色的疙瘩。
 ## 朝左下方伸则从两只手之间的空隙直接出画，谁也不挡谁。
+##
+## 朝镜头的那一维要小（0.16）：袖子一旦大量朝镜头伸，
+## 越靠近镜头的一端被透视放大得越厉害，
+## 出画时那一截会摊成一大片（实测宽到 190 px），
+## 比弓和箭加起来还抢眼。贴着画面往下走，宽度才匀得住。
 const BOW_HAND_ARM := Vector3(-0.18, -0.42, -0.89)
-const STRING_HAND_ARM := Vector3(-0.26, -0.84, 0.48)
+const STRING_HAND_ARM := Vector3(-0.20, -0.90, 0.16)
 ## 手腕位置（手模本地坐标）：小臂从这儿开始接上袖子。
 const WRIST_OFFSET := Vector3(0.0, 0.0, 0.045)
 
@@ -306,6 +328,21 @@ var _raise_target: float = 0.0
 ## 松弦后弓弦的阻尼摆动：振幅（米）与相位。
 var _string_wobble: float = 0.0
 var _string_wobble_phase: float = 0.0
+## 拉弦手捏着弦的程度：0 = 松开（垂在弓把下方），1 = 捏着弦心。
+var _grab: float = 0.0
+## 握弦程度的「行程」：0 → 1 的线性进度，缓动后才是 _grab。
+## 分开存是为了让抬手/松手都能走同一条缓动曲线。
+var _grab_phase: float = 0.0
+var _grab_target: float = 0.0
+## > 0 的这段时间里手继续捏着弦（弦先弹回弓把，见 HAND_RELEASE_HOLD）。
+var _grab_hold: float = 0.0
+## 弦上有没有搭着箭。
+##
+## 射出去的箭必须从视图模型里消失：箭已经飞走了，
+## 弦上还挂着一支的话，屏幕上就是一支凭空往前滑的箭，
+## 箭尖还会离开准星一大截（实测松手后偏出 180 px）。
+## 重新扣扳机时再搭一支新的。
+var _arrow_nocked: bool = true
 
 
 func _ready() -> void:
@@ -627,6 +664,7 @@ func _process(delta: float) -> void:
 		_release_and_fire()
 
 	_update_view(has_bow, delta)
+	_update_grab(delta)
 	_update_pose(has_bow, delta)
 	_sync_view_composite()
 
@@ -672,6 +710,10 @@ func get_view_root() -> Node3D:
 
 func _charge_up(delta: float) -> void:
 	_charging = true
+	# 重新扣扳机 = 搭一支新箭。
+	# 上一支已经飞出去了，弦上必须是空的（否则弦上挂着一支
+	# 没有箭尾对应的箭，看着像凭空多了一支）。
+	_arrow_nocked = true
 	# 体力不足时蓄力变慢，体力耗尽就完全蓄不满
 	var stamina_ratio := 1.0
 	if _player != null and _player.tuning.max_stamina > 0.0:
@@ -697,6 +739,13 @@ func _release_and_fire() -> void:
 	_charge = 0.0
 	EventBus.bow_charge_changed.emit(0.0)
 
+	# 手还要捏着弦一小会儿：弦得先弹回弓把，手指才能松开。
+	#
+	# 这一条放在「蓄力不足」的早退**之前**：
+	# 哪怕是误触（点一下就松手），手也得先把弦放掉，
+	# 不能僵在弦心上——弦心在弓把正上方，手僵在那儿正压着握弓手。
+	_grab_hold = HAND_RELEASE_HOLD
+
 	if power < min_charge_to_fire:
 		return
 
@@ -710,6 +759,8 @@ func _release_and_fire() -> void:
 	# 真弦松手后会冲过静止位置再荡回来，抖两下才停。
 	_string_wobble = STRING_WOBBLE_AMPLITUDE
 	_string_wobble_phase = 0.0
+	# 射出去的那支箭从视图模型里消失。
+	_arrow_nocked = false
 	fired.emit(power)
 
 
@@ -840,27 +891,65 @@ static func _ease_curve(t: float) -> float:
 	return c * c * (3.0 - 2.0 * c)
 
 
+## 拉弦手握弦程度的过渡。
+##
+## 手捏着弦（_grab = 1）还是已经松开（_grab = 0），
+## 要和「弦被拉了多少」分开算：
+##
+##   - 弓举起来但没扣扳机：弦没拉，手也不必捏着弦 → 松开
+##   - 扣住扳机蓄力：手捏着弦，跟着弦心一起往后走 → 捏着
+##   - 松手：弦先弹回弓把（这期间手还捏着），
+##     然后手松开、撤回到弓把下方 → 松开
+##
+## 之前手的位置只由 `_raise` 决定，手永远钉在弦心上；
+## 松手之后弦心正好塌回弓把上方，于是拉弦手压住了握弓手，
+## 袖子还竖在画面正中当一条黑柱。
+func _update_grab(delta: float) -> void:
+	if _grab_hold > 0.0:
+		_grab_hold -= delta
+		_grab_target = 1.0
+	else:
+		_grab_target = 1.0 if _charging else 0.0
+	var duration := HAND_GRAB_TIME if _grab_target > _grab_phase else HAND_RETURN_TIME
+	_grab_phase = move_toward(_grab_phase, _grab_target, delta / duration)
+	_grab = _ease_curve(_grab_phase)
+
+
 ## 举弓时弓在画面上的位置：**由「箭尖落在准星」反解**。
 ##
-## 箭尖在弓本地坐标里的位置（满蓄力）：
-##   弦心 = NOCK_REST + (0, 0, MAX_DRAW)
-##   箭尖 = 弦心 + (0, 0, -ARROW_LENGTH)
-## 把它变换到视图模型的空间，解出平移量，
-## 让箭尖的 x/y 都落在 0——也就是相机视线的轴上（准星）。
+## 要落在准星上的不是弓上某个点，而是**箭尖**。
+## 箭尖的位置是两段拼出来的：
 ##
-## 以前这个位置是手调的三个数，于是「弓臂弧线要看得见（偏航角）」
-## 和「箭尖要落在准星（偏移）」抢同一个旋钮：
-## 弓转得越侧，箭尖就离准星越远，想两头都要就得反复手凑。
-## 现在偏航角只管轮廓，箭在准星由几何保证。
+##   箭尖 = 弓的平移 + 弓的基 × 弦心 + 射击方向 × 箭长
+##
+## 三个量都要算进去，缺一个箭尖就偏一截。
+##
+## **最容易漏的是箭长那一段。**
+## 弓挂在带 scale 的枢轴下面（view_scale = 0.9），
+## 而箭节点挂在**视图模型根**上（不缩放）——
+## 节点路径必须保持在 BowViewModel/NockedArrow，
+## 箭就不能挪到枢轴下面去继承缩放。
+## 于是箭的 0.5145 m 是**真实长度**，不能拿缩放后的基去量它。
+##
+## 之前把「弦心 - 箭长」一起塞进缩放后的基里算，
+## 差出来的是 (1/0.9 - 1) × 0.5145 ≈ 5.7 cm 的一小段，
+## 箭尖因此恒定偏出准星 36 px（实测）。
+##
+## 偏航角现在只管弓臂的轮廓，箭在准星由这里的几何保证。
 func _aim_offset() -> Vector3:
 	var basis := Basis.from_euler(Vector3(
 		deg_to_rad(aim_view_rotation_degrees.x),
 		deg_to_rad(aim_view_rotation_degrees.y),
 		deg_to_rad(aim_view_rotation_degrees.z)
 	)).scaled(Vector3.ONE * view_scale)
-	var tip_local := NOCK_REST + Vector3(0.0, 0.0, MAX_DRAW - ARROW_LENGTH)
-	var v := basis * tip_local
-	return Vector3(-v.x, -v.y, aim_view_depth)
+	# 弦心在弓本地坐标里的位置（满蓄力）。
+	var nock := NOCK_REST + Vector3(0.0, 0.0, MAX_DRAW)
+	# 弦心经弓的基转过去之后，在视图模型根坐标系里的位置。
+	var p := basis * nock
+	# 箭从弦心沿射击方向伸出去的那一段（未缩放的真实长度）。
+	var s := (basis * Vector3(0.0, 0.0, -1.0)).normalized() * ARROW_LENGTH
+	# 把 x / y 抵消掉，箭尖就正好落在相机视线上（准星）。
+	return Vector3(-(p.x + s.x), -(p.y + s.y), aim_view_depth)
 
 
 ## 每帧摆放双手、弓弦与箭，并叠加持弓的摆动。
@@ -911,7 +1000,7 @@ func _update_pose(has_bow: bool, delta: float) -> void:
 		GRIP_POINT + left_basis * WRIST_OFFSET
 	)
 
-	# 右手：拉弦时捏住弦心，没拉弦时垂在弓把下方。
+	# 右手：捏着弦时在弦心，松开后撤回到弓把下方。
 	# 一直僵在握把边上，两只手会挤在一起，像一块看不出形状的疙瘩。
 	#
 	# 手必须真的搭在弦上：手的原点就是「被握的杆的轴心」，
@@ -924,9 +1013,14 @@ func _update_pose(has_bow: bool, delta: float) -> void:
 	#
 	# 弦的抖动也加在手上：弦是勾在手指上的，
 	# 弦抖而手不抖，看起来就像弦从手指里滑出去了。
-	var draw_hand := nock_local + wobble
+	#
+	# **手的落点由「握弦程度」决定，不是由「弓有没有举起来」决定。**
+	# 弦心在弓把正上方 9.5 cm，弦心一塌回来（松手），
+	# 手就正好压在握弓手身上，袖子还竖在画面正中当一条黑柱。
+	# 所以松手之后手要主动撤回到弓把下方。
+	var apex := nock_local + wobble
 	var rest_hand := GRIP_POINT + Vector3(0.03, -0.15, 0.04)
-	var string_hand_pos := rest_hand.lerp(draw_hand, _raise)
+	var string_hand_pos := apex.lerp(rest_hand, 1.0 - _grab)
 	var right_basis := _hand_basis(
 		STRING_HAND_ROD, STRING_HAND_WRIST, STRING_HAND_ROLL, STRING_HAND_WRIST_ANGLE
 	)
@@ -936,7 +1030,7 @@ func _update_pose(has_bow: bool, delta: float) -> void:
 		string_hand_pos + right_basis * WRIST_OFFSET
 	)
 
-	_update_arrow(nock_local)
+	_update_arrow(nock_local + wobble)
 
 
 ## 弓臂受力弯曲（docs/archery-and-realism.md §P2-2）。
@@ -977,6 +1071,9 @@ static func _limb_tip(node: MeshInstance3D, rest_tip: Vector3) -> Vector3:
 func _update_arrow(nock_local: Vector3) -> void:
 	if _nocked_arrow == null:
 		return
+	# 箭射出去了就要从弦上消失：
+	# 留着的话屏幕上是一支凭空往前滑的箭，箭尖还会离开准星一大截。
+	_nocked_arrow.visible = _arrow_nocked
 	var nock_view := _bow_pivot.transform * nock_local
 	var shoot_dir := (_bow_pivot.transform.basis * Vector3(0.0, 0.0, -1.0)).normalized()
 	_nocked_arrow.transform = Transform3D(Basis.looking_at(shoot_dir, Vector3.UP), nock_view)

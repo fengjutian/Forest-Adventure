@@ -36,8 +36,29 @@ func set_charge(charge: float) -> void:
 	queue_redraw()
 
 
+## 准星在控件局部坐标里的中心。
+##
+## 控件是以屏幕中心为锚点的方块，中心就是 size 的一半。
+## 暴露成方法是为了让测试能直接断言「准星画在正中」——
+## 之前这里用的是 extent/2（= 3 px，线宽的一半），
+## 准星实际画在控件的左上角附近，偏出屏幕中心 13 px。
+func get_crosshair_center() -> Vector2:
+	var c := size * 0.5
+	if c.x < 1.0 or c.y < 1.0:
+		c = Vector2(extent, extent)
+	return c
+
+
 func _draw() -> void:
-	var center := extent / 2.0
+	# 准星必须画在**控件的正中心**。
+	#
+	# 控件是以屏幕中心为锚点、上下左右各偏 16 px 的 32×32 方块，
+	# 它的原点 (0,0) 在左上角，不在中心。
+	# 之前拿 extent / 2（= 3 px，就是线宽的一半）当中心，
+	# 准星实际落在 (944+3, 524+3) = (947, 527)，
+	# 比屏幕中心 (960, 540) 偏了 13 px——
+	# 箭尖明明压在正中，屏幕上的准星却偏在一角，看着像箭没对准。
+	var center := get_crosshair_center()
 	var current_gap := gap
 	if _aiming:
 		current_gap += aim_spread
@@ -48,7 +69,19 @@ func _draw() -> void:
 	var draw_color := color
 	draw_color.a = alpha
 
-	draw_line(Vector2(center - current_gap - extent, center), Vector2(center - current_gap, center), draw_color, thickness)
-	draw_line(Vector2(center + current_gap, center), Vector2(center + current_gap + extent, center), draw_color, thickness)
-	draw_line(Vector2(center, center - current_gap - extent), Vector2(center, center - current_gap), draw_color, thickness)
-	draw_line(Vector2(center, center + current_gap), Vector2(center, center + current_gap + extent), draw_color, thickness)
+	draw_line(
+		Vector2(center.x - current_gap - extent, center.y),
+		Vector2(center.x - current_gap, center.y), draw_color, thickness
+	)
+	draw_line(
+		Vector2(center.x + current_gap, center.y),
+		Vector2(center.x + current_gap + extent, center.y), draw_color, thickness
+	)
+	draw_line(
+		Vector2(center.x, center.y - current_gap - extent),
+		Vector2(center.x, center.y - current_gap), draw_color, thickness
+	)
+	draw_line(
+		Vector2(center.x, center.y + current_gap),
+		Vector2(center.x, center.y + current_gap + extent), draw_color, thickness
+	)

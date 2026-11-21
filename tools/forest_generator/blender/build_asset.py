@@ -24,7 +24,31 @@ import bpy
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from exporter import export_glb  # noqa: E402
-from vegetation import build_pine, mesh_stats  # noqa: E402
+from vegetation import (  # noqa: E402
+    build_birch,
+    build_grass,
+    build_log,
+    build_pine,
+    build_rock,
+    build_shrub,
+    build_snag,
+    build_stump,
+    mesh_stats,
+)
+
+#: 形态种类 → 建模函数。**这是唯一的分发点**：
+#: Python 侧（lib/params.py）决定 kind，这里按 kind 找函数。
+#: 键与函数的对应关系写在 spec §4.1 的资产键表里。
+_BUILDERS = {
+    "conifer": build_pine,
+    "broadleaf": build_birch,
+    "snag": build_snag,
+    "log": build_log,
+    "stump": build_stump,
+    "rock": build_rock,
+    "shrub": build_shrub,
+    "grass": build_grass,
+}
 
 
 def _argv() -> list:
@@ -44,7 +68,13 @@ def main() -> int:
     out_path = Path(args[1])
     params = json.loads(spec_path.read_text(encoding="utf-8"))
 
-    obj = build_pine(params)
+    kind = str(params.get("kind", "conifer"))
+    builder = _BUILDERS.get(kind)
+    if builder is None:
+        print(f"未知的形态种类：{kind}（已知：{', '.join(sorted(_BUILDERS))}）", file=sys.stderr)
+        return 3
+
+    obj = builder(params)
     # Blender 5.x 的 Object 没有 .mesh 便捷属性，网格从 .data 取
     mesh = obj.data
     stats = mesh_stats(mesh)
@@ -52,6 +82,7 @@ def main() -> int:
 
     report = {
         "key": params.get("key"),
+        "kind": kind,
         "lod": params.get("lod"),
         "filename": params.get("filename"),
         "path": str(out_path),
