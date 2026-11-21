@@ -27,6 +27,9 @@ var _shoulder_r: Node3D
 var _hip_l: Node3D
 var _hip_r: Node3D
 var _held_bow: MeshInstance3D
+var _cloak: MeshInstance3D
+var _quiver: MeshInstance3D
+var _shadow: MeshInstance3D
 
 var _phase: float = 0.0
 var _time: float = 0.0
@@ -63,6 +66,47 @@ func _ready() -> void:
 	# 弓在网格里是竖着的（沿 Y 展开）；只做一点侧倾与前倾，别让它横躺在身侧
 	_held_bow.rotation_degrees = Vector3(-8.0, -18.0, 0.0)
 	_shoulder_l.add_child(_held_bow)
+
+	# 剪影配件：斗篷与箭袋。单独成件才能各自轻微摆动。
+	_cloak = _mesh(PropKit.make_player_cloak(), "Cloak")
+	add_child(_cloak)
+	_quiver = _mesh(PropKit.make_player_quiver(), "Quiver")
+	add_child(_quiver)
+
+	_build_contact_shadow()
+
+
+## 接触阴影：脚下的一块软圆片。
+##
+## 低多边形角色没有可信的自阴影，不贴地就会像悬空的拼件。
+## 用 unshaded + 径向 alpha 的四边形，比开真实阴影便宜得多，也不会被地形法线带歪。
+func _build_contact_shadow() -> void:
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.15, 1.15)
+
+	var shader := Shader.new()
+	shader.code = """
+shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled;
+uniform vec4 tint : source_color = vec4(0.02, 0.02, 0.02, 0.5);
+
+void fragment() {
+	float d = length(UV - vec2(0.5)) * 2.0;
+	ALBEDO = tint.rgb;
+	ALPHA = tint.a * smoothstep(1.0, 0.2, d);
+}
+"""
+	var material := ShaderMaterial.new()
+	material.shader = shader
+
+	_shadow = MeshInstance3D.new()
+	_shadow.name = "ContactShadow"
+	_shadow.mesh = quad
+	_shadow.material_override = material
+	_shadow.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+	_shadow.position.y = 0.04
+	_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_shadow)
 
 
 var _shared_material: Material
@@ -142,6 +186,12 @@ func _process(delta: float) -> void:
 
 	var target_scale := CROUCH_SCALE if _crouching else 1.0
 	scale.y = lerpf(scale.y, target_scale, 0.22)
+
+	# 速度越快，斗篷越往后贴（+Z 是身后）
+	if _cloak != null:
+		_cloak.position.z = lerpf(_cloak.position.z, moving * 0.05, 0.15)
+	if _shadow != null:
+		_shadow.visible = _grounded
 
 
 func get_held_bow() -> MeshInstance3D:

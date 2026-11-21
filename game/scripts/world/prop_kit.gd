@@ -1119,6 +1119,41 @@ static func make_player_torso() -> ArrayMesh:
 	parts.append(_box(Vector3(0.09, 0.11, 0.18), _xform(Vector3(-0.165, 1.375, 0.0)), coat))
 	parts.append(_box(Vector3(0.09, 0.11, 0.18), _xform(Vector3(0.165, 1.375, 0.0)), coat))
 	parts.append(_box(Vector3(0.06, 0.35, 0.02), _xform(Vector3(-0.05, 1.205, 0.116), Vector3(0, 0, 13)), leather))
+
+	# 剪影配件：低多边形风格里，「像不像一个人」主要靠外轮廓。
+	# 肩甲（左）、腰带口袋、以及一点下摆，都是 12 面以内的便宜件，但能把方块人救回来。
+	parts.append(_box(Vector3(0.15, 0.09, 0.21), _xform(Vector3(-0.185, 1.425, 0.0)), leather))
+	parts.append(_box(Vector3(0.09, 0.10, 0.06), _xform(Vector3(0.125, 1.00, 0.12)), leather))
+	parts.append(_box(Vector3(0.34, 0.10, 0.24), _xform(Vector3(0.0, 0.90, 0.01)), coat_dark))
+	return merge(parts)
+
+
+## 斗篷：三段逐渐加宽的薄板，挂在背后（+Z 是身后）。
+## 单独成件是为了能随速度轻微后飘，也方便测试断言「剪影件在」。
+static func make_player_cloak() -> ArrayMesh:
+	var cloth := Color(0.155, 0.17, 0.115)
+	var cloth_dark := Color(0.11, 0.125, 0.085)
+
+	var parts: Array = []
+	parts.append(_box(Vector3(0.44, 0.18, 0.045), _xform(Vector3(0.0, 1.34, 0.135)), cloth))
+	parts.append(_box(Vector3(0.52, 0.30, 0.045), _xform(Vector3(0.0, 1.10, 0.175)), cloth))
+	parts.append(_box(Vector3(0.60, 0.36, 0.045), _xform(Vector3(0.0, 0.80, 0.215)), cloth_dark))
+	return merge(parts)
+
+
+## 箭袋：背后斜插的皮筒 + 三支箭（尾羽朝上）。
+static func make_player_quiver() -> ArrayMesh:
+	var leather := Color(0.2, 0.135, 0.08)
+	var wood := Color(0.36, 0.27, 0.16)
+	var feather := Color(0.68, 0.19, 0.14)
+
+	var parts: Array = []
+	var tilt := Vector3(0.0, 0.0, 26.0)
+	parts.append(_taper(0.075, 0.06, 0.46, _xform(Vector3(0.17, 1.18, 0.17), tilt), leather, 8))
+	for i in 3:
+		var offset := Vector3(0.12 + float(i) * 0.045, 1.44, 0.185)
+		parts.append(_box(Vector3(0.018, 0.32, 0.018), _xform(offset, tilt), wood))
+		parts.append(_box(Vector3(0.052, 0.07, 0.012), _xform(offset + Vector3(0.0, 0.18, 0.0), tilt), feather))
 	return merge(parts)
 
 
@@ -1131,6 +1166,9 @@ static func make_player_head() -> ArrayMesh:
 	parts.append(_box(Vector3(0.19, 0.21, 0.19), _xform(Vector3(0.0, 1.53, 0.01)), skin))
 	parts.append(_box(Vector3(0.215, 0.09, 0.215), _xform(Vector3(0.0, 1.64, -0.005)), coat_dark))
 	parts.append(_box(Vector3(0.06, 0.16, 0.05), _xform(Vector3(0.0, 1.43, 0.10)), skin))
+	# 兜帽后半圈 + 帽檐：从背后看有一个明确「戴着帽子」的轮廓
+	parts.append(_box(Vector3(0.25, 0.21, 0.16), _xform(Vector3(0.0, 1.555, -0.07)), coat_dark))
+	parts.append(_box(Vector3(0.24, 0.06, 0.07), _xform(Vector3(0.0, 1.65, 0.11)), coat_dark))
 	return merge(parts)
 
 
@@ -1138,10 +1176,13 @@ static func make_player_head() -> ArrayMesh:
 static func make_player_arm() -> ArrayMesh:
 	var coat := Color(0.185, 0.205, 0.135)
 	var skin := Color(0.58, 0.45, 0.35)
+	var leather := Color(0.115, 0.082, 0.055)
 
 	var parts: Array = []
 	parts.append(_box(Vector3(0.09, 0.30, 0.11), _xform(Vector3(0.0, -0.15, 0.0)), coat))
 	parts.append(_box(Vector3(0.08, 0.27, 0.095), _xform(Vector3(0.0, -0.43, 0.015)), coat))
+	# 护腕：前臂上一圈皮子，剪影上多一个断点
+	parts.append(_box(Vector3(0.095, 0.14, 0.105), _xform(Vector3(0.0, -0.36, 0.01)), leather))
 	parts.append(_box(Vector3(0.075, 0.09, 0.085), _xform(Vector3(0.0, -0.60, 0.02)), skin))
 	return merge(parts)
 
@@ -1154,6 +1195,8 @@ static func make_player_leg() -> ArrayMesh:
 	var parts: Array = []
 	parts.append(_box(Vector3(0.155, 0.42, 0.19), _xform(Vector3(0.0, -0.21, 0.0)), trouser))
 	parts.append(_box(Vector3(0.13, 0.36, 0.17), _xform(Vector3(0.0, -0.60, -0.02)), trouser))
+	# 靴口外翻：脚踝处加一圈，腿的剪影才不会是一根直管子
+	parts.append(_box(Vector3(0.185, 0.08, 0.21), _xform(Vector3(0.0, -0.70, -0.03)), leather))
 	parts.append(_box(Vector3(0.15, 0.14, 0.235), _xform(Vector3(0.0, -0.88, -0.04)), leather))
 	return merge(parts)
 

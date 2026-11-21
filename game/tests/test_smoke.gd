@@ -1697,6 +1697,9 @@ func _test_third_person_camera() -> void:
 		"第三人称相机在角色身后（偏移 %s）" % offset)
 	_assert(offset.length() > 1.5 and offset.length() < 5.5,
 		"相机与角色有合理距离（%.2f m）" % offset.length())
+	var right := _player.global_transform.basis.x
+	_assert(absf(offset.dot(right)) > 0.2,
+		"相机有过肩偏移（横向 %.2f m）" % offset.dot(right))
 
 	var body := _player.get_node_or_null("Body") as Node3D
 	var tp_body := _player.get_node_or_null("ThirdPersonBody") as Node3D

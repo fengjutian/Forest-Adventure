@@ -20,9 +20,13 @@ extends CharacterBody3D
 const BODY_TOP_HEIGHT := 1.44
 
 ## 第三人称相机：吊在角色后上方的弹簧臂上，撞到地形会自己收短。
-const THIRD_PERSON_DISTANCE := 3.8
-const THIRD_PERSON_HEIGHT := 1.55
+## 距离从 3.8 收到 3.0：1.8 m 高的角色在 75° 垂直 FOV 下占屏从 ~31% 提到 ~38%，
+## 太远的话再精细的模型也看不清。
+const THIRD_PERSON_DISTANCE := 3.0
+const THIRD_PERSON_HEIGHT := 1.58
 const THIRD_PERSON_HEIGHT_CROUCH := 1.05
+## 过肩偏移：相机挂在右肩后方，角色略偏左，不是正对后脑勺。
+const SHOULDER_OFFSET := 0.45
 
 ## 视角模式。默认第三人称——玩家看得见自己的角色（docs/game-design.md §4.1）。
 enum ViewMode { FIRST_PERSON, THIRD_PERSON }
@@ -151,6 +155,7 @@ func set_view_mode(mode: ViewMode) -> void:
 
 	if spring_arm != null:
 		spring_arm.spring_length = THIRD_PERSON_DISTANCE
+		spring_arm.position.x = SHOULDER_OFFSET
 	if third_camera != null:
 		third_camera.current = third
 	if camera != null:
