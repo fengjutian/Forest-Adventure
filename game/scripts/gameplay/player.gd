@@ -153,9 +153,13 @@ func set_view_mode(mode: ViewMode) -> void:
 	if camera != null:
 		camera.current = not third
 
-	var body := get_node_or_null("Body")
-	if body != null and body.has_method("set_third_person"):
-		body.set_third_person(third)
+	# 第一人称用低头可见的合并身体；第三人称用拆件角色（能摆腿摆臂）
+	var fp_body := get_node_or_null("Body") as Node3D
+	if fp_body != null:
+		fp_body.visible = not third
+	var tp_body := get_node_or_null("ThirdPersonBody") as Node3D
+	if tp_body != null:
+		tp_body.visible = third
 
 	var bow := get_node_or_null("Bow") as Bow
 	if bow != null:
@@ -254,6 +258,18 @@ func _physics_process(delta: float) -> void:
 func _process(delta: float) -> void:
 	_update_camera_motion(delta)
 	_update_view_mode_for_aim()
+	_update_third_person_locomotion()
+
+
+## 把水平速度、蹲伏和是否着地喂给第三人称角色，用来摆步态。
+func _update_third_person_locomotion() -> void:
+	if not is_third_person():
+		return
+	var tp_body := get_node_or_null("ThirdPersonBody")
+	if tp_body == null or not tp_body.has_method("set_locomotion"):
+		return
+	var horizontal := Vector2(velocity.x, velocity.z).length()
+	tp_body.call("set_locomotion", horizontal, _crouching, is_on_floor())
 
 
 ## 掉出世界的兜底。见 VOID_CHECK_INTERVAL 的说明。

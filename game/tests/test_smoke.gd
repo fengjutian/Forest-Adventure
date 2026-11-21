@@ -1695,9 +1695,22 @@ func _test_third_person_camera() -> void:
 	_assert(offset.length() > 1.5 and offset.length() < 5.5,
 		"相机与角色有合理距离（%.2f m）" % offset.length())
 
-	var body := _player.get_node_or_null("Body")
-	var extras := body.get_node_or_null("ThirdPersonExtras") if body != null else null
-	_assert(extras != null and (extras as Node3D).visible, "第三人称显示头部与手臂")
+	var body := _player.get_node_or_null("Body") as Node3D
+	var tp_body := _player.get_node_or_null("ThirdPersonBody") as Node3D
+	_assert(tp_body != null and tp_body.visible, "第三人称显示拆件角色")
+	_assert(body != null and not body.visible, "第三人称隐藏第一人称身体")
+	if tp_body != null:
+		var held := tp_body.get_node_or_null("ShoulderL/HeldBow") as Node3D
+		_assert(held != null and held.visible, "角色手里拿着弓")
+
+	var world := get_tree().get_first_node_in_group(&"chunked_world") as ChunkedWorld
+	if world != null:
+		var blockers := 0
+		for coord in world.get_loaded_chunk_coords():
+			var chunk := world.get_chunk(coord)
+			if chunk != null and chunk.get_node_or_null("CameraBlockers") != null:
+				blockers += 1
+		_assert(blockers > 0, "近景区块带树干相机碰撞（%d 块）" % blockers)
 
 	var bow := _player.get_node_or_null("Bow") as Bow
 	_assert(bow != null and not bow.is_view_model_enabled(),
@@ -1710,11 +1723,13 @@ func _test_third_person_camera() -> void:
 	if crosshair != null:
 		_assert(not crosshair.visible, "第三人称隐藏准星（否则正压在角色头上）")
 
-	# 第一人称：相机回到眼睛、头与手臂收起、弓的视图模型重新启用
+	# 第一人称：相机回到眼睛、拆件角色收起、第一人称身体与弓的视图模型重新启用
 	_player.set_view_mode(Player.ViewMode.FIRST_PERSON)
 	_assert(_player.camera.current, "切到第一人称后眼睛相机在渲染")
-	if extras != null:
-		_assert(not (extras as Node3D).visible, "第一人称隐藏头与手臂")
+	if tp_body != null:
+		_assert(not tp_body.visible, "第一人称隐藏拆件角色")
+	if body != null:
+		_assert(body.visible, "第一人称恢复低头可见的身体")
 	if bow != null:
 		_assert(bow.is_view_model_enabled(), "第一人称重新启用视图模型")
 

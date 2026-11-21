@@ -26,6 +26,11 @@ const ROCK_DENSITY := 0.16
 const SHRUB_DENSITY := 0.3
 const GROUND_COVER_DENSITY := 0.5
 const CAMP_CLEAR_RADIUS := 16.0
+## 树干给第三人称相机用的碰撞层（project.godot 的 layer 5）。
+## 只让弹簧臂去撞，**不挡玩家移动**——否则满林子的树会把走位卡死。
+const CAMERA_BLOCKER_LAYER := 16
+const TREE_BLOCKER_RADIUS := 0.4
+const TREE_BLOCKER_HEIGHT := 4.5
 ## 守林站要一片空地：木屋 6×5 m，再加上三根勘测桩和绕行的余地。
 ## 站点位置与 scenes/world/ranger_station.tscn 的根节点一致。
 const STATION_CENTER := Vector2(40.0, -240.0)
@@ -51,6 +56,8 @@ var _heights: PackedFloat32Array
 var _mesh_instance: MeshInstance3D
 var _body: StaticBody3D
 var _vegetation: Node3D
+## 树干相机碰撞（只给第三人称弹簧臂用，不挡玩家移动）。
+var _blockers: StaticBody3D = null
 var _no_vegetation: bool = false
 
 
@@ -235,6 +242,9 @@ func _build_collision() -> void:
 # ------------------------------------------------------------------ 植被
 
 func clear_vegetation() -> void:
+	if _blockers != null:
+		_blockers.queue_free()
+		_blockers = null
 	if _vegetation != null:
 		_vegetation.queue_free()
 		_vegetation = null
@@ -338,6 +348,7 @@ func build_vegetation(band: int) -> void:
 		_add_instances("Rocks", _world.mesh_for("rock"), rocks, false, false)
 		_add_instances("Shrubs", _world.mesh_for("shrub"), shrubs, false, false)
 		_build_ground_cover(rng, org)
+		_build_camera_blockers(pine_lists, birch_lists, snags)
 
 
 func _build_ground_cover(rng: RandomNumberGenerator, org: Vector2) -> void:
@@ -365,8 +376,43 @@ func _build_ground_cover(rng: RandomNumberGenerator, org: Vector2) -> void:
 	_add_instances("GrassTufts", _world.mesh_for("grass"), placements, false, false)
 
 
-func _add_instances(node_name: String, mesh: Mesh, placements: Array,
-		cast_shadow: bool, sway: bool) -> void:
+## 给第三人称相机建树干碰撞。
+##
+## 不把树做成普通碰撞体：玩家会被满林子的树卡住，而且几千个实例进物理世界代价太大。
+## 这里只对**近景满配**的区块建一圈细圆柱，放在 camera_blocker 层；
+## 弹簧臂的 mask 包含这一层，于是镜头会被树干挡住、人却可以直接穿行。
+func _build_camera_blockers(pine_lists: Array, birch_lists: Array, snags: Array) -> void:
+	var trunks: Array = []
+	for list in pine_lists:
+		trunks.append_array(list)
+	for list in birch_lists:
+		trunks.append_array(list)
+	trunks.append_array(snags)
+	if trunks.is_empty():
+		return
+
+	var body := StaticBody3D.new()
+	body.name = "CameraBlockers"
+	body.collision_layer = CAMERA_BLOCKER_LAYER
+	body.collision_mask = 0
+
+	# 所有树干共用一个形状资源：1000 个实例也只占一份几何数据
+	var shape := CylinderShape3D.new()
+	shape.radius = TREE_BLOCKER_RADIUS
+	shape.height = TREE_BLOCKER_HEIGHT
+
+	for placement in trunks:
+		var transform: Transform3D = placement["transform"]
+		var collision := CollisionShape3D.new()
+		collision.shape = shape
+		collision.position = transform.origin + Vector3(0.0, TREE_BLOCKER_HEIGHT * 0.5, 0.0)
+		body.add_child(collision)
+
+	add_child(body)
+	_blockers = body
+
+
+func _add_instances(node_name: String, mesh: Mesh, placements: Array,		cast_shadow: bool, sway: bool) -> void:
 	if placements.is_empty() or mesh == null:
 		return
 

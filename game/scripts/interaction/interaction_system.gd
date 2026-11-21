@@ -23,11 +23,17 @@ func _ready() -> void:
 
 
 func _physics_process(_delta: float) -> void:
-	if _ray == null or _camera == null:
+	if _ray == null:
 		return
 
-	var origin := _camera.global_position
-	var forward := -_camera.global_transform.basis.z
+	# 第三人称下准星不再是眼睛的朝向：射线必须从**当前在渲染的那台相机**发出去，
+	# 否则屏幕中心对着门、交互提示却在说另一件东西。
+	var camera := _resolve_camera()
+	if camera == null:
+		return
+
+	var origin := camera.global_position
+	var forward := -camera.global_transform.basis.z
 
 	_ray.global_position = origin
 	# 把世界方向换算到射线的本地空间，避免父节点旋转带来的偏差
@@ -38,6 +44,16 @@ func _physics_process(_delta: float) -> void:
 	if target != _current_target:
 		_current_target = target
 		EventBus.interaction_target_changed.emit(target)
+
+
+## 优先用玩家当前渲染的相机；没有这个接口时退回场景里写死的相机。
+func _resolve_camera() -> Camera3D:
+	var actor := get_parent()
+	if actor != null and actor.has_method("get_active_camera"):
+		var active := actor.call("get_active_camera") as Camera3D
+		if active != null:
+			return active
+	return _camera
 
 
 func _unhandled_input(event: InputEvent) -> void:

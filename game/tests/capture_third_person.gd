@@ -1,0 +1,89 @@
+extends Node
+## 第三人称角色的表现抓图：待机 / 走路两帧 / 蹲下 / 守林站机位。
+##
+## 用法：godot --path game res://tests/capture_third_person.tscn
+## 必须用带图形后端（不能 --headless）。
+##
+## 走路要抓**两帧**：单帧看不出腿在摆，两张相隔几帧的图才能证明步态真的在动。
+
+const OUT_DIR := "res://../build/screenshots"
+const CAPTURE_SIZE := Vector2i(1280, 720)
+
+var _player: Player
+var _world: ChunkedWorld
+
+
+func _ready() -> void:
+	get_window().size = CAPTURE_SIZE
+	await get_tree().process_frame
+	get_window().size = CAPTURE_SIZE
+
+	for i in 30:
+		await get_tree().process_frame
+
+	_player = get_tree().get_first_node_in_group(&"player") as Player
+	_world = get_tree().get_first_node_in_group(&"chunked_world") as ChunkedWorld
+	if _player == null or _world == null:
+		push_error("缺少玩家或分块世界")
+		get_tree().quit(1)
+		return
+
+	var hud := get_tree().get_first_node_in_group(&"hud") as HUD
+	if hud == null:
+		hud = get_node_or_null("Main/UI") as HUD
+	if hud != null:
+		hud.close_controls_hint()
+
+	_player.set_view_mode(Player.ViewMode.THIRD_PERSON)
+	_player.global_position = Vector3(0.0, _world.height_at(0.0, 0.0) + 0.1, 6.0)
+	_player.rotation.y = 0.0
+	for i in 20:
+		await get_tree().process_frame
+	await _capture("tp_idle.png")
+
+	# 走路：转到朝南的空地再走——朝北会一头撞上营火，速度归零就抓不到步态
+	_player.rotation.y = PI
+	Input.action_press("move_forward")
+	for i in 40:
+		await get_tree().process_frame
+	await _capture("tp_walk_a.png")
+	for i in 6:
+		await get_tree().process_frame
+	await _capture("tp_walk_b.png")
+	Input.action_release("move_forward")
+	for i in 20:
+		await get_tree().process_frame
+
+	# 蹲下
+	Input.action_press("crouch")
+	for i in 25:
+		await get_tree().process_frame
+	await _capture("tp_crouch.png")
+	Input.action_release("crouch")
+	for i in 10:
+		await get_tree().process_frame
+
+	# 守林站机位：这附近树密，用来确认弹簧臂不再穿树干
+	_player.global_position = Vector3(40.0, _world.height_at(40.0, -222.0) + 0.1, -222.0)
+	_player.rotation.y = 0.0
+	for i in 60:
+		await get_tree().process_frame
+	await _capture("tp_station.png")
+
+	get_tree().quit(0)
+
+
+func _capture(file_name: String) -> void:
+	for i in 6:
+		await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var image := get_viewport().get_texture().get_image()
+	if image == null:
+		push_error("无法取得渲染结果")
+		return
+	var absolute := ProjectSettings.globalize_path(OUT_DIR + "/" + file_name)
+	DirAccess.make_dir_recursive_absolute(absolute.get_base_dir())
+	if image.save_png(absolute) != OK:
+		push_error("截图写入失败：%s" % absolute)
+		return
+	print("SHOT %s %dx%d" % [absolute, image.get_width(), image.get_height()])

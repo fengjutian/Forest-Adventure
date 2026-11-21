@@ -127,6 +127,17 @@ void fragment() {
 	ALBEDO = COLOR.rgb;
 	ROUGHNESS = 0.88;
 	SPECULAR = 0.0;
+	// 相机贴得太近的树淡出。
+	//
+	// 第三人称的弹簧臂会在树干前停下来，而不是穿过去——于是树干会贴着镜头，
+	// 一根就能糊掉三分之一个画面。原神的做法也是在镜头附近做遮挡淡出。
+	// 片段着色器里的 VERTEX 是视图空间坐标，length() 即到相机的距离。
+	// 只处理「贴脸」的情况：树干本身有相机碰撞层，弹簧臂不会钻进树里；
+	// 这里的淡出兜住擦身而过的边缘。范围刻意保守——放宽到 6 m 会把
+	// 角色前方 3 m 的正常景物一起淡掉。
+	float fade = smoothstep(0.8, 2.6, length(VERTEX));
+	ALPHA = fade;
+	ALPHA_SCISSOR_THRESHOLD = 0.05;
 }
 """
 	var mat := ShaderMaterial.new()
@@ -1077,30 +1088,62 @@ static func make_player_body() -> ArrayMesh:
 	return merge(parts)
 
 
-## 第三人称才需要的头与手臂。
+## 第三人称角色的躯干（不含腿、头、手臂）。
 ##
-## 躯干和腿是第一人称低头时用的（见 make_player_body），但第三人称从背后看，
-## 没有头和手臂就是一个「无头衣架」。这两件只在第三人称显示：
-## 第一人称下手臂会和弓的视图模型打架，头则会从相机后面穿出来。
-static func make_player_extras() -> ArrayMesh:
+## 拆件的目的只有一个：**能动**。第一人称的 make_player_body 是一整块合并网格，
+## 低头够用，但走路时腿不能摆、蹲下不能折。
+static func make_player_torso() -> ArrayMesh:
 	var coat := Color(0.185, 0.205, 0.135)
+	var coat_dark := Color(0.135, 0.15, 0.095)
+	var trouser := Color(0.145, 0.145, 0.115)
+	var leather := Color(0.115, 0.082, 0.055)
+
+	var parts: Array = []
+	parts.append(_box(Vector3(0.32, 0.16, 0.22), _xform(Vector3(0.0, 0.97, 0.0)), coat_dark))
+	parts.append(_box(Vector3(0.29, 0.12, 0.20), _xform(Vector3(0.0, 1.10, 0.0)), trouser))
+	parts.append(_box(Vector3(0.315, 0.05, 0.215), _xform(Vector3(0.0, 1.035, 0.0)), leather))
+	parts.append(_box(Vector3(0.36, 0.13, 0.23), _xform(Vector3(0.0, 1.195, 0.0)), coat))
+	parts.append(_box(Vector3(0.32, 0.10, 0.215), _xform(Vector3(0.0, 1.31, 0.0)), coat))
+	parts.append(_box(Vector3(0.26, 0.08, 0.19), _xform(Vector3(0.0, 1.40, 0.0)), coat))
+	parts.append(_box(Vector3(0.09, 0.11, 0.18), _xform(Vector3(-0.165, 1.375, 0.0)), coat))
+	parts.append(_box(Vector3(0.09, 0.11, 0.18), _xform(Vector3(0.165, 1.375, 0.0)), coat))
+	parts.append(_box(Vector3(0.06, 0.35, 0.02), _xform(Vector3(-0.05, 1.205, 0.116), Vector3(0, 0, 13)), leather))
+	return merge(parts)
+
+
+## 第三人称角色的头与兜帽。原点在世界 0，因此整块网格自带 y≈1.5 的高度。
+static func make_player_head() -> ArrayMesh:
 	var coat_dark := Color(0.135, 0.15, 0.095)
 	var skin := Color(0.58, 0.45, 0.35)
 
 	var parts: Array = []
-
-	# 头 + 兜帽：后端略高，从背后看有个明确的朝向
 	parts.append(_box(Vector3(0.19, 0.21, 0.19), _xform(Vector3(0.0, 1.53, 0.01)), skin))
 	parts.append(_box(Vector3(0.215, 0.09, 0.215), _xform(Vector3(0.0, 1.64, -0.005)), coat_dark))
 	parts.append(_box(Vector3(0.06, 0.16, 0.05), _xform(Vector3(0.0, 1.43, 0.10)), skin))
+	return merge(parts)
 
-	# 手臂：上臂 + 前臂，垂在身体两侧
-	for i in 2:
-		var x := -0.225 if i == 0 else 0.225
-		parts.append(_box(Vector3(0.09, 0.30, 0.11), _xform(Vector3(x, 1.24, 0.0)), coat))
-		parts.append(_box(Vector3(0.08, 0.27, 0.095), _xform(Vector3(x, 0.97, 0.015)), coat))
-		parts.append(_box(Vector3(0.075, 0.09, 0.085), _xform(Vector3(x, 0.80, 0.02)), skin))
 
+## 手臂：原点在肩，整条沿 -Y 垂下，方便绕肩摆动。
+static func make_player_arm() -> ArrayMesh:
+	var coat := Color(0.185, 0.205, 0.135)
+	var skin := Color(0.58, 0.45, 0.35)
+
+	var parts: Array = []
+	parts.append(_box(Vector3(0.09, 0.30, 0.11), _xform(Vector3(0.0, -0.15, 0.0)), coat))
+	parts.append(_box(Vector3(0.08, 0.27, 0.095), _xform(Vector3(0.0, -0.43, 0.015)), coat))
+	parts.append(_box(Vector3(0.075, 0.09, 0.085), _xform(Vector3(0.0, -0.60, 0.02)), skin))
+	return merge(parts)
+
+
+## 腿：原点在髋，沿 -Y 到靴底（约 -0.95 m）。
+static func make_player_leg() -> ArrayMesh:
+	var trouser := Color(0.145, 0.145, 0.115)
+	var leather := Color(0.115, 0.082, 0.055)
+
+	var parts: Array = []
+	parts.append(_box(Vector3(0.155, 0.42, 0.19), _xform(Vector3(0.0, -0.21, 0.0)), trouser))
+	parts.append(_box(Vector3(0.13, 0.36, 0.17), _xform(Vector3(0.0, -0.60, -0.02)), trouser))
+	parts.append(_box(Vector3(0.15, 0.14, 0.235), _xform(Vector3(0.0, -0.88, -0.04)), leather))
 	return merge(parts)
 
 
