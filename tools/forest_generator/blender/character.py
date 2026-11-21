@@ -79,6 +79,35 @@ def _recalc(bm: bmesh.types.BMesh) -> None:
     bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
 
 
+def _limb_weights(self_bone: str, parent: str | None, child: str | None,
+                  z_top: float, z_bottom: float, blend: float = 0.055):
+    """给沿 Z 轴延伸的肢体算「两骨混合」权重。
+
+    靠近上端（肩 / 髋）混入 parent，靠近下端（肘 / 踝）混入 child，
+    中间段完全属于自己。混合上限 0.45——留一半以上给本骨，
+    否则整条上臂会跟着前臂一起甩。
+
+    这是软蒙皮的最小实现：没有自动权重、没有热扩散，
+    权重只由顶点高度决定，确定且可复现。
+    """
+    span = max(z_top - z_bottom, 1e-5)
+
+    def weights(co: Vector3) -> dict:
+        if parent is not None and co.z > z_top - blend:
+            k = 0.45 * min(1.0, (co.z - (z_top - blend)) / blend)
+            result = {self_bone: 1.0 - k, parent: k}
+        elif child is not None and co.z < z_bottom + blend:
+            k = 0.45 * min(1.0, ((z_bottom + blend) - co.z) / blend)
+            result = {self_bone: 1.0 - k, child: k}
+        else:
+            result = {self_bone: 1.0}
+        total = sum(result.values())
+        return {name: weight / total for name, weight in result.items() if weight > 1e-4}
+
+    _ = span
+    return weights
+
+
 def _ring(bm: bmesh.types.BMesh, z: float, rx: float, ry: float,
           cx: float, cy: float, segments: int) -> list:
     """椭圆截面的一圈顶点。"""
@@ -198,7 +227,8 @@ def build_upper_arm(bm: bmesh.types.BMesh, side: float) -> None:
     x = side * 0.245
     _loft(bm, [
         (1.38, 0.050, 0.058, x, 0.0),
-        (1.24, 0.045, 0.052, x, 0.0),
+        (1.30, 0.048, 0.055, x, 0.0),
+        (1.20, 0.045, 0.052, x, 0.0),
         (1.11, 0.040, 0.046, x, 0.0),
     ], 6)
 
@@ -207,7 +237,8 @@ def build_forearm(bm: bmesh.types.BMesh, side: float) -> None:
     x = side * 0.245
     _loft(bm, [
         (1.11, 0.042, 0.047, x, 0.005),
-        (0.98, 0.036, 0.041, x, 0.01),
+        (1.04, 0.040, 0.044, x, 0.008),
+        (0.95, 0.036, 0.041, x, 0.01),
         (0.86, 0.032, 0.036, x, 0.012),
     ], 6)
 
@@ -228,7 +259,8 @@ def build_thigh(bm: bmesh.types.BMesh, side: float) -> None:
     x = side * 0.085
     _loft(bm, [
         (0.95, 0.082, 0.095, x, 0.0),
-        (0.74, 0.070, 0.082, x, 0.0),
+        (0.82, 0.076, 0.088, x, 0.0),
+        (0.68, 0.066, 0.078, x, 0.005),
         (0.53, 0.058, 0.068, x, 0.01),
     ], 6)
 
@@ -237,7 +269,8 @@ def build_shin(bm: bmesh.types.BMesh, side: float) -> None:
     x = side * 0.085
     _loft(bm, [
         (0.53, 0.058, 0.068, x, 0.01),
-        (0.35, 0.050, 0.058, x, 0.02),
+        (0.44, 0.054, 0.063, x, 0.015),
+        (0.32, 0.048, 0.056, x, 0.02),
         (0.18, 0.043, 0.050, x, 0.025),
     ], 6)
 
@@ -344,37 +377,47 @@ def build_fletching(bm: bmesh.types.BMesh) -> None:
         _beveled_box(bm, (0.045, 0.012, 0.07), (x + 0.02, -0.185, 1.66), 0.004, 1)
 
 
-# (部件名, 材质槽, 骨骼, 构建函数)
+# (部件名, 材质槽, 骨骼, 构建函数, 软权重函数；None = 刚性绑定)
 PARTS = [
-    ("hips", CLOTH, "hips", build_hips),
-    ("spine", CLOTH, "spine", build_spine),
-    ("chest", CLOTH, "chest", build_chest),
-    ("neck", SKIN, "neck", build_neck),
-    ("head", SKIN, "head", build_head),
-    ("hood", CLOTH, "head", build_hood),
-    ("pauldron", LEATHER, "upper_arm.L", build_pauldron),
-    ("belt", LEATHER, "hips", build_belt),
-    ("pouch", LEATHER, "hips", build_pouch),
-    ("strap", LEATHER, "chest", build_strap),
-    ("cloak", CLOTH, "chest", build_cloak),
-    ("quiver", LEATHER, "chest", build_quiver),
-    ("fletching", LEATHER, "chest", build_fletching),
-    ("upper_arm_l", CLOTH, "upper_arm.L", lambda bm: build_upper_arm(bm, -1.0)),
-    ("upper_arm_r", CLOTH, "upper_arm.R", lambda bm: build_upper_arm(bm, 1.0)),
-    ("forearm_l", CLOTH, "forearm.L", lambda bm: build_forearm(bm, -1.0)),
-    ("forearm_r", CLOTH, "forearm.R", lambda bm: build_forearm(bm, 1.0)),
-    ("bracer_l", LEATHER, "forearm.L", lambda bm: build_bracer(bm, -1.0)),
-    ("bracer_r", LEATHER, "forearm.R", lambda bm: build_bracer(bm, 1.0)),
-    ("hand_l", SKIN, "hand.L", lambda bm: build_hand(bm, -1.0)),
-    ("hand_r", SKIN, "hand.R", lambda bm: build_hand(bm, 1.0)),
-    ("thigh_l", CLOTH, "thigh.L", lambda bm: build_thigh(bm, -1.0)),
-    ("thigh_r", CLOTH, "thigh.R", lambda bm: build_thigh(bm, 1.0)),
-    ("shin_l", CLOTH, "shin.L", lambda bm: build_shin(bm, -1.0)),
-    ("shin_r", CLOTH, "shin.R", lambda bm: build_shin(bm, 1.0)),
-    ("boot_cuff_l", LEATHER, "shin.L", lambda bm: build_boot_cuff(bm, -1.0)),
-    ("boot_cuff_r", LEATHER, "shin.R", lambda bm: build_boot_cuff(bm, 1.0)),
-    ("boot_l", LEATHER, "foot.L", lambda bm: build_boot(bm, -1.0)),
-    ("boot_r", LEATHER, "foot.R", lambda bm: build_boot(bm, 1.0)),
+    ("hips", CLOTH, "hips", build_hips, None),
+    ("spine", CLOTH, "spine", build_spine, None),
+    ("chest", CLOTH, "chest", build_chest, None),
+    ("neck", SKIN, "neck", build_neck, None),
+    ("head", SKIN, "head", build_head, None),
+    ("hood", CLOTH, "head", build_hood, None),
+    ("pauldron", LEATHER, "upper_arm.L", build_pauldron, None),
+    ("belt", LEATHER, "hips", build_belt, None),
+    ("pouch", LEATHER, "hips", build_pouch, None),
+    ("strap", LEATHER, "chest", build_strap, None),
+    ("cloak", CLOTH, "chest", build_cloak, None),
+    ("quiver", LEATHER, "chest", build_quiver, None),
+    ("fletching", LEATHER, "chest", build_fletching, None),
+    ("upper_arm_l", CLOTH, "upper_arm.L", lambda bm: build_upper_arm(bm, -1.0),
+     _limb_weights("upper_arm.L", "chest", "forearm.L", 1.38, 1.11)),
+    ("upper_arm_r", CLOTH, "upper_arm.R", lambda bm: build_upper_arm(bm, 1.0),
+     _limb_weights("upper_arm.R", "chest", "forearm.R", 1.38, 1.11)),
+    ("forearm_l", CLOTH, "forearm.L", lambda bm: build_forearm(bm, -1.0),
+     _limb_weights("forearm.L", "upper_arm.L", "hand.L", 1.11, 0.86)),
+    ("forearm_r", CLOTH, "forearm.R", lambda bm: build_forearm(bm, 1.0),
+     _limb_weights("forearm.R", "upper_arm.R", "hand.R", 1.11, 0.86)),
+    ("bracer_l", LEATHER, "forearm.L", lambda bm: build_bracer(bm, -1.0), None),
+    ("bracer_r", LEATHER, "forearm.R", lambda bm: build_bracer(bm, 1.0), None),
+    ("hand_l", SKIN, "hand.L", lambda bm: build_hand(bm, -1.0),
+     _limb_weights("hand.L", "forearm.L", None, 0.85, 0.75, 0.03)),
+    ("hand_r", SKIN, "hand.R", lambda bm: build_hand(bm, 1.0),
+     _limb_weights("hand.R", "forearm.R", None, 0.85, 0.75, 0.03)),
+    ("thigh_l", CLOTH, "thigh.L", lambda bm: build_thigh(bm, -1.0),
+     _limb_weights("thigh.L", "hips", "shin.L", 0.95, 0.53)),
+    ("thigh_r", CLOTH, "thigh.R", lambda bm: build_thigh(bm, 1.0),
+     _limb_weights("thigh.R", "hips", "shin.R", 0.95, 0.53)),
+    ("shin_l", CLOTH, "shin.L", lambda bm: build_shin(bm, -1.0),
+     _limb_weights("shin.L", "thigh.L", "foot.L", 0.53, 0.18)),
+    ("shin_r", CLOTH, "shin.R", lambda bm: build_shin(bm, 1.0),
+     _limb_weights("shin.R", "thigh.R", "foot.R", 0.53, 0.18)),
+    ("boot_cuff_l", LEATHER, "shin.L", lambda bm: build_boot_cuff(bm, -1.0), None),
+    ("boot_cuff_r", LEATHER, "shin.R", lambda bm: build_boot_cuff(bm, 1.0), None),
+    ("boot_l", LEATHER, "foot.L", lambda bm: build_boot(bm, -1.0), None),
+    ("boot_r", LEATHER, "foot.R", lambda bm: build_boot(bm, 1.0), None),
 ]
 
 # (名称, 头, 尾, 父骨骼)
@@ -401,8 +444,13 @@ BONES = [
 
 
 def _add_part(name: str, material_index: int, bone: str,
-              builder, materials: list) -> bpy.types.Object:
-    """一个部件：单独建 bmesh、整体绑一根骨骼，最后 join。"""
+              builder, materials: list,
+              weight_fn=None) -> bpy.types.Object:
+    """一个部件：单独建 bmesh、绑骨骼，最后 join。
+
+    ``weight_fn`` 为空时整体绑一根骨骼（刚性）；否则逐顶点算混合权重，
+    关节附近就会出现「上臂末端带一点前臂、前臂顶端带一点上臂」的过渡。
+    """
     mesh = bpy.data.meshes.new(name)
     bm = bmesh.new()
     builder(bm)
@@ -420,8 +468,16 @@ def _add_part(name: str, material_index: int, bone: str,
     for poly in mesh.polygons:
         poly.material_index = 0
 
-    group = obj.vertex_groups.new(name=bone)
-    group.add(list(range(len(mesh.vertices))), 1.0, "REPLACE")
+    if weight_fn is None:
+        group = obj.vertex_groups.new(name=bone)
+        group.add(list(range(len(mesh.vertices))), 1.0, "REPLACE")
+    else:
+        groups: dict[str, bpy.types.VertexGroup] = {}
+        for vert in mesh.vertices:
+            for group_bone, weight in weight_fn(vert.co).items():
+                if group_bone not in groups:
+                    groups[group_bone] = obj.vertex_groups.new(name=group_bone)
+                groups[group_bone].add([vert.index], weight, "REPLACE")
     return obj
 
 
@@ -531,10 +587,15 @@ def _build_actions(rig: bpy.types.Object) -> list[str]:
 
     _key_action(rig, "crouch", 32, {
         "hips": [(1, (0, 0, 0)), (16, (14, 0, 0)), (32, (0, 0, 0))],
-        "thigh.L": [(1, (36, 0, 0)), (16, (62, 0, 0)), (32, (36, 0, 0))],
-        "thigh.R": [(1, (36, 0, 0)), (16, (62, 0, 0)), (32, (36, 0, 0))],
-        "shin.L": [(1, (-52, 0, 0)), (16, (-84, 0, 0)), (32, (-52, 0, 0))],
-        "shin.R": [(1, (-52, 0, 0)), (16, (-84, 0, 0)), (32, (-52, 0, 0))],
+        # 角度按腿长解算，保证脚踝落回地面：
+        #   0.95 - 0.16 - 0.42*cos45° - 0.37*cos(45°-70°) ≈ 0.16（静息踝高）
+        # 之前用 62°/-84°，脚踝算出来在 0.25 m，蹲下会离地悬空。
+        "thigh.L": [(1, (24, 0, 0)), (16, (45, 0, 0)), (32, (24, 0, 0))],
+        "thigh.R": [(1, (24, 0, 0)), (16, (45, 0, 0)), (32, (24, 0, 0))],
+        "shin.L": [(1, (-34, 0, 0)), (16, (-70, 0, 0)), (32, (-34, 0, 0))],
+        "shin.R": [(1, (-34, 0, 0)), (16, (-70, 0, 0)), (32, (-34, 0, 0))],
+        "foot.L": [(1, (10, 0, 0)), (16, (25, 0, 0)), (32, (10, 0, 0))],
+        "foot.R": [(1, (10, 0, 0)), (16, (25, 0, 0)), (32, (10, 0, 0))],
         "chest": [(1, (12, 0, 0)), (32, (12, 0, 0))],
     }, locations={
         # 骨骼局部 Y 沿骨骼方向（向上），所以 -Y 就是往下压 16 cm。
@@ -568,10 +629,15 @@ def main() -> int:
     materials = _material_slots()
 
     parts = [
-        _add_part(name, material_index, bone, builder, materials)
-        for name, material_index, bone, builder in PARTS
+        _add_part(name, material_index, bone, builder, materials, weight_fn)
+        for name, material_index, bone, builder, weight_fn in PARTS
     ]
     mesh = _join_parts(parts)
+
+    blended_vertices = sum(
+        1 for vert in mesh.data.vertices
+        if sum(1 for group in vert.groups if group.weight > 0.05) >= 2
+    )
     rig = _build_armature()
 
     bpy.ops.object.select_all(action="DESELECT")
@@ -607,6 +673,7 @@ def main() -> int:
         "vertices": len(mesh.data.vertices),
         "polys": len(mesh.data.polygons),
         "tris": triangles,
+        "blended_vertices": blended_vertices,
         "animations": actions,
     }
     print("BUILD_JSON:" + json.dumps(report, ensure_ascii=False))

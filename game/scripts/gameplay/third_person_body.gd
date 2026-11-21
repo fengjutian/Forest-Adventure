@@ -60,10 +60,14 @@ var _bow_raised: bool = false
 ## 存在就用骨骼动画；不存在或加载失败时退回程序化拆件。
 const SKELETAL_PATH := "res://assets/generated/character/ranger.glb"
 
+## 脚踝骨骼原点到靴底的垂直距离（Blender 里脚骨 head=0.16，靴底≈0.012）。
+const SOLE_DROP := 0.148
+
 var _skeletal: Node3D
 var _anim: AnimationPlayer
 var _skeleton: Skeleton3D
 var _char_mesh: MeshInstance3D
+var _world: ChunkedWorld
 var _clip: StringName = &""
 var _skeletal_ready: bool = false
 
@@ -229,6 +233,68 @@ func _update_skeletal() -> void:
 
 	if _shadow != null:
 		_shadow.visible = _grounded
+
+	_plant_feet()
+
+
+## 脚部贴地：让「最低的那只脚」正好踩在地形上。
+##
+## 没有脚部 IK 时，动画是原地循环的，上坡会陷进地面、下坡会悬空。
+## 这里每帧读两只脚踝的世界位置，取与地形间隙的最小值，把整个角色沿 Y 补偿：
+## 支撑脚（间隙最小的那只）因此贴地，摆动脚自然还在空中。
+## 只是整体抬升 / 下沉，不改变腿的姿态——所以不会破坏动画，也便宜。
+func _plant_feet() -> void:
+	if _skeleton == null:
+		return
+	if not _grounded:
+		# 离地时把补偿收回去，别让角色带着「贴地偏移」起跳
+		_skeletal.position.y = lerpf(_skeletal.position.y, 0.0, 0.25)
+		return
+
+	var world := _world_node()
+	if world == null:
+		return
+
+	var lowest := INF
+	for bone_name in ["foot.L", "foot.R"]:
+		var index := _skeleton.find_bone(bone_name)
+		if index < 0:
+			continue
+		var pose := _skeleton.get_bone_global_pose(index)
+		var foot := _skeleton.global_transform * pose.origin
+		var ground := world.height_at(foot.x, foot.z)
+		var clearance := foot.y - SOLE_DROP - ground
+		lowest = minf(lowest, clearance)
+	if lowest == INF:
+		return
+
+	var target := -clampf(lowest, -0.4, 0.4)
+	_skeletal.position.y = lerpf(_skeletal.position.y, target, 0.3)
+
+
+## 两只脚相对地形的最小间隙（米）。> 0 悬空，< 0 陷地；测试用。
+func get_min_foot_clearance() -> float:
+	if _skeleton == null:
+		return 0.0
+	var world := _world_node()
+	if world == null:
+		return 0.0
+	var lowest := INF
+	for bone_name in ["foot.L", "foot.R"]:
+		var index := _skeleton.find_bone(bone_name)
+		if index < 0:
+			continue
+		var pose := _skeleton.get_bone_global_pose(index)
+		var foot := _skeleton.global_transform * pose.origin
+		var ground := world.height_at(foot.x, foot.z)
+		lowest = minf(lowest, foot.y - SOLE_DROP - ground)
+	return lowest if lowest != INF else 0.0
+
+
+func _world_node() -> ChunkedWorld:
+	if _world == null or not is_instance_valid(_world):
+		_world = get_tree().get_first_node_in_group(&"chunked_world") as ChunkedWorld
+	return _world
 
 
 func is_skeletal() -> bool:

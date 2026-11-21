@@ -51,6 +51,7 @@ func _ready() -> void:
 	_test_third_person_camera()
 	_test_character_materials()
 	await _test_skeletal_animations()
+	await _test_foot_planting()
 	await _test_bow_raise()
 	await _test_step_up()
 	_test_crosshair_centered()
@@ -1955,6 +1956,22 @@ func _test_skeletal_character(tp_body: Node) -> void:
 	var tri_count := mesh_instance.mesh.get_faces().size() / 3
 	_assert(tri_count >= 800 and tri_count <= 5000,
 		"角色三角面在低模预算内（%d）" % tri_count)
+
+	# 软蒙皮：关节附近应有顶点同时受两根骨骼影响（权重混合），
+	# 否则弯肘 / 弯膝时能看到部件断面。
+	var arrays := mesh_instance.mesh.surface_get_arrays(0)
+	var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+	var blend_count := 0
+	for index in range(0, weights.size(), 4):
+		var influences := 0
+		for slot in 4:
+			if index + slot < weights.size() and weights[index + slot] > 0.05:
+				influences += 1
+		if influences >= 2:
+			blend_count += 1
+	_assert(weights.size() > 0, "网格带蒙皮权重")
+	_assert(blend_count > 20,
+		"关节处有软权重混合顶点（%d）" % blend_count)
 	var roughness: Dictionary = {}
 	for index in 3:
 		var material := mesh_instance.get_surface_override_material(index) as StandardMaterial3D
@@ -2009,6 +2026,48 @@ func _test_skeletal_animations() -> void:
 
 	_player.set_process(true)
 	await get_tree().process_frame
+
+
+## 脚部贴地：站到斜坡上，最低那只脚与地形的间隙必须接近 0。
+##
+## 这条测的是「没有 IK 时的整体 Y 补偿」：动画原地循环，上坡会陷、下坡会悬，
+## ThirdPersonBody 每帧把角色整体抬/降，让支撑脚贴地。
+func _test_foot_planting() -> void:
+	var body := _player.get_node_or_null("ThirdPersonBody")
+	if body == null or not body.call("is_skeletal"):
+		return
+	var world := get_tree().get_first_node_in_group(&"chunked_world") as ChunkedWorld
+	if world == null:
+		return
+
+	# 找一处横向落差明显的坡
+	var best := Vector3.ZERO
+	var best_drop := 0.0
+	for index in 80:
+		var x := -160.0 + float(index) * 4.0
+		for z in [40.0, 80.0, -60.0]:
+			var drop := absf(world.height_at(x + 2.0, z) - world.height_at(x - 2.0, z))
+			if drop > best_drop:
+				best_drop = drop
+				best = Vector3(x, 0.0, z)
+	if best_drop < 0.25:
+		return
+
+	var saved := _player.global_position
+	_player.global_position = Vector3(best.x, world.height_at(best.x, best.z) + 0.1, best.z)
+	_player.velocity = Vector3.ZERO
+	_player.rotation.y = 0.0
+	for i in 40:
+		await get_tree().physics_frame
+
+	var clearance: float = body.call("get_min_foot_clearance")
+	_assert(absf(clearance) < 0.1,
+		"斜坡上脚贴地（间隙 %.3f m，坡度落差 %.2f m）" % [clearance, best_drop])
+
+	_player.global_position = saved
+	_player.velocity = Vector3.ZERO
+	for i in 10:
+		await get_tree().physics_frame
 
 
 func _assert(condition: bool, message: String) -> void:
