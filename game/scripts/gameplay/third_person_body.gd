@@ -159,17 +159,33 @@ func _build_skeletal() -> bool:
 	return true
 
 
-## 弓持在左手侧。
+## 弓挂到左手骨骼上。
 ##
-## 试过挂到 ``hand.L`` 骨骼（BoneAttachment3D），但 glTF 的骨骼轴与网格轴不一致，
-## 弓会横躺在腰侧；灰盒阶段视觉正确优先，先按固定偏移挂在角色身上。
+## glTF 的骨骼 rest 变换里带着 Blender → Godot 的轴转换，直接挂上去弓会横躺。
+## 这里先用 rest 的逆把目标姿态抵消掉：待机时弓是竖的，挥臂时再跟着手一起摆。
 func _attach_held_bow() -> void:
+	if _skeleton == null:
+		return
+	var bone_index := _skeleton.find_bone("hand.L")
+	if bone_index < 0:
+		return
+
+	var attachment := BoneAttachment3D.new()
+	attachment.name = "HeldBowAttachment"
+	attachment.bone_name = _skeleton.get_bone_name(bone_index)
+	_skeleton.add_child(attachment)
+
 	_held_bow = _mesh(PropKit.make_bow(), "HeldBow")
 	_held_bow.material_override = _bow_material
-	_held_bow.position = Vector3(-0.27, 0.78, 0.05)
-	# 弓在网格里是竖着的（沿 Y 展开）；只做一点侧倾与前倾
-	_held_bow.rotation_degrees = Vector3(-8.0, -18.0, 0.0)
-	add_child(_held_bow)
+
+	var rest := _skeleton.get_bone_global_rest(bone_index)
+	var target := Basis.from_euler(
+		Vector3(deg_to_rad(-8.0), deg_to_rad(-18.0), 0.0)
+	)
+	var local := rest.basis.inverse() * target
+	var origin := rest.basis.inverse() * Vector3(0.0, -0.03, 0.0)
+	_held_bow.transform = Transform3D(local, origin)
+	attachment.add_child(_held_bow)
 
 
 func _find_child_of_type(root: Node, class_name_text: String) -> Node:

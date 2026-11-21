@@ -1949,6 +1949,12 @@ func _test_skeletal_character(tp_body: Node) -> void:
 		_assert(anim.has_animation(clip), "有动画 %s" % clip)
 
 	_assert(mesh_instance.mesh.get_surface_count() == 3, "三个材质面（布料/皮革/皮肤）")
+
+	# 低模预算：盒体时代 288 面，放样+倒角后 1412 面。
+	# 设区间而不是精确值：允许建模迭代，但挡住「退回方块人」和「误导入高模」。
+	var tri_count := mesh_instance.mesh.get_faces().size() / 3
+	_assert(tri_count >= 800 and tri_count <= 5000,
+		"角色三角面在低模预算内（%d）" % tri_count)
 	var roughness: Dictionary = {}
 	for index in 3:
 		var material := mesh_instance.get_surface_override_material(index) as StandardMaterial3D
@@ -1965,6 +1971,11 @@ func _test_skeletal_character(tp_body: Node) -> void:
 		"角色网格在轮廓光层上")
 	var bow := tp_body.call("get_held_bow") as MeshInstance3D
 	_assert(bow != null, "角色手里挂着弓")
+	if bow != null:
+		_assert(bow.get_parent() is BoneAttachment3D, "弓挂在手部骨骼上")
+		var up := bow.global_transform.basis.y.normalized()
+		_assert(absf(up.dot(Vector3.UP)) > 0.8,
+			"待机时弓基本竖直（up·Y=%.2f）" % up.dot(Vector3.UP))
 
 
 ## 骨骼动画按速度 / 蹲伏切段。这里临时关掉玩家的每帧驱动，

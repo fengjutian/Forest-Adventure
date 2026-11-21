@@ -1,12 +1,15 @@
 """Blender 侧的程序化角色：低模人形 + 骨架 + 动作，导出 GLB。
 
-设计约束（与运行时一致）：
+建模约定（与运行时一致）：
 
 - **朝 +Y**。glTF 导出把 Blender 的 Z-up 转成 Y-up：``(x, y, z) → (x, z, -y)``，
   所以 Blender 的 +Y 才是 Godot 的 -Z（角色正面）。鼻子、靴尖、弓都朝 +Y，
   箭袋和斗篷在 -Y（背后）。
-- **刚性权重**：每个部件整体绑到一根骨骼（weight 1.0）。灰盒风格不需要平滑蒙皮，
-  刚性权重确定、可复现，也不会出现自动权重在盒体上「热扩散失败」的问题。
+- **低模而不是盒子**：四肢与躯干用椭圆截面**放样**（逐段收窄），
+  头用一级细分二十面体，肩甲/靴子/口袋用**倒角盒**，斗篷是一张带弧度的
+  网格面（侧边向前包、下摆向后飘）。目标是 1–2k 三角面。
+- **刚性权重**：每个部件整体绑一根骨骼（weight 1.0）。灰盒风格不需要平滑蒙皮，
+  刚性权重确定、可复现，也不会出现自动权重在薄部件上「热扩散失败」。
 - **不使用 Blender 随机数**：形态完全由本文件的常量决定，同版本重跑逐字节一致。
 - 三个材质槽（布料 / 皮革 / 皮肤），顺序固定；运行时按槽位换上自己的材质。
 
@@ -29,6 +32,13 @@ from mathutils import Euler, Vector
 MATERIALS = ("cloth", "leather", "skin")
 CLOTH, LEATHER, SKIN = 0, 1, 2
 
+#: 每个材质槽的顶点色（运行时 albedo 仍然由顶点色决定）
+VERTEX_COLORS = {
+    CLOTH: (0.185, 0.205, 0.135, 1.0),
+    LEATHER: (0.115, 0.082, 0.055, 1.0),
+    SKIN: (0.58, 0.45, 0.35, 1.0),
+}
+
 
 def _argv() -> list[str]:
     if "--" in sys.argv:
@@ -37,7 +47,6 @@ def _argv() -> list[str]:
 
 
 def _clear_scene() -> None:
-    """后台模式不用 read_homefile（会弹启动画面），直接删对象。"""
     for obj in list(bpy.data.objects):
         bpy.data.objects.remove(obj, do_unlink=True)
     for mesh in list(bpy.data.meshes):
@@ -45,7 +54,6 @@ def _clear_scene() -> None:
 
 
 def _material_slots() -> list[bpy.types.Material]:
-    """三个材质槽。颜色给个中性值，实际配色由 Godot 侧的顶点色/材质决定。"""
     colors = {
         "cloth": (0.19, 0.21, 0.14, 1.0),
         "leather": (0.12, 0.08, 0.05, 1.0),
@@ -64,51 +72,309 @@ def _material_slots() -> list[bpy.types.Material]:
     return materials
 
 
-# (名称, 尺寸 XYZ, 中心 XYZ, 材质槽, 骨骼)
+# ------------------------------------------------------------------ 几何工具
+
+
+def _recalc(bm: bmesh.types.BMesh) -> None:
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+
+
+def _ring(bm: bmesh.types.BMesh, z: float, rx: float, ry: float,
+          cx: float, cy: float, segments: int) -> list:
+    """椭圆截面的一圈顶点。"""
+    verts = []
+    for i in range(segments):
+        angle = 2.0 * math.pi * i / segments
+        verts.append(bm.verts.new((
+            cx + rx * math.cos(angle),
+            cy + ry * math.sin(angle),
+            z,
+        )))
+    return verts
+
+
+def _loft(bm: bmesh.types.BMesh, rings: list, segments: int,
+          cap_bottom: bool = True, cap_top: bool = True) -> None:
+    """把若干 (z, rx, ry, cx, cy) 截面放样成实体。
+
+    四肢、脖颈、箭袋都用这个：每段截面可以单独收窄 / 偏移，
+    于是肩膀到手腕、髋到脚踝是渐进过渡，而不是一截一截的方块。
+    """
+    layers = [_ring(bm, *ring, segments) for ring in rings]
+    for lower, upper in zip(layers, layers[1:]):
+        for i in range(segments):
+            j = (i + 1) % segments
+            bm.faces.new((lower[i], lower[j], upper[j], upper[i]))
+    if cap_bottom:
+        bm.faces.new(list(reversed(layers[0])))
+    if cap_top:
+        bm.faces.new(layers[-1])
+    _recalc(bm)
+
+
+def _beveled_box(bm: bmesh.types.BMesh, size: tuple, center: tuple,
+                 bevel: float = 0.012, segments: int = 2) -> None:
+    """倒角盒：肩甲、靴子、口袋这类「方但边缘要软」的部件。"""
+    result = bmesh.ops.create_cube(bm, size=1.0)
+    verts = result["verts"]
+    for vert in verts:
+        vert.co.x *= size[0]
+        vert.co.y *= size[1]
+        vert.co.z *= size[2]
+    bmesh.ops.translate(bm, verts=verts, vec=Vector(center))
+
+    if bevel > 0.0:
+        edges = [edge for edge in bm.edges if all(vert in verts for vert in edge.verts)]
+        bmesh.ops.bevel(
+            bm, geom=edges, offset=bevel, segments=segments, affect="EDGES",
+        )
+    _recalc(bm)
+
+
+def _ico_sphere(bm: bmesh.types.BMesh, radius: float, center: tuple,
+                scale: tuple = (1.0, 1.0, 1.0), subdivisions: int = 1) -> None:
+    result = bmesh.ops.create_icosphere(bm, subdivisions=subdivisions, radius=radius)
+    verts = result["verts"]
+    for vert in verts:
+        vert.co.x *= scale[0]
+        vert.co.y *= scale[1]
+        vert.co.z *= scale[2]
+    bmesh.ops.translate(bm, verts=verts, vec=Vector(center))
+    _recalc(bm)
+
+
+# ------------------------------------------------------------------ 部件
+
+
+def build_hips(bm: bmesh.types.BMesh) -> None:
+    _loft(bm, [
+        (0.86, 0.145, 0.100, 0.0, 0.0),
+        (0.95, 0.160, 0.110, 0.0, 0.0),
+        (1.06, 0.150, 0.102, 0.0, 0.0),
+    ], 8)
+
+
+def build_spine(bm: bmesh.types.BMesh) -> None:
+    _loft(bm, [
+        (1.04, 0.148, 0.100, 0.0, 0.0),
+        (1.16, 0.152, 0.098, 0.0, 0.0),
+        (1.29, 0.175, 0.108, 0.0, 0.0),
+    ], 8)
+
+
+def build_chest(bm: bmesh.types.BMesh) -> None:
+    """胸 + 肩：上宽下窄，肩部用一个椭圆截面收圆，而不是一块横板。"""
+    _loft(bm, [
+        (1.26, 0.175, 0.108, 0.0, 0.0),
+        (1.34, 0.195, 0.115, 0.0, 0.0),
+        (1.40, 0.205, 0.110, 0.0, 0.0),
+        (1.44, 0.150, 0.092, 0.0, 0.0),
+    ], 8)
+
+
+def build_neck(bm: bmesh.types.BMesh) -> None:
+    _loft(bm, [
+        (1.42, 0.052, 0.050, 0.0, 0.02),
+        (1.50, 0.058, 0.055, 0.0, 0.02),
+    ], 6)
+
+
+def build_head(bm: bmesh.types.BMesh) -> None:
+    _ico_sphere(bm, 1.0, (0.0, 0.02, 1.57), (0.095, 0.10, 0.112), subdivisions=1)
+
+
+def build_hood(bm: bmesh.types.BMesh) -> None:
+    """兜帽：一级细分的球壳切掉前脸，用两个倒角盒近似帽檐与后兜。"""
+    _beveled_box(bm, (0.22, 0.19, 0.20), (0.0, -0.055, 1.575), 0.04, 2)
+    _beveled_box(bm, (0.20, 0.10, 0.055), (0.0, 0.095, 1.645), 0.02, 2)
+
+
+def build_pauldron(bm: bmesh.types.BMesh) -> None:
+    """左肩甲：半个压扁的球壳，罩在肩关节上。"""
+    _ico_sphere(bm, 1.0, (-0.205, 0.0, 1.405), (0.085, 0.10, 0.075), subdivisions=1)
+
+
+def build_upper_arm(bm: bmesh.types.BMesh, side: float) -> None:
+    x = side * 0.245
+    _loft(bm, [
+        (1.38, 0.050, 0.058, x, 0.0),
+        (1.24, 0.045, 0.052, x, 0.0),
+        (1.11, 0.040, 0.046, x, 0.0),
+    ], 6)
+
+
+def build_forearm(bm: bmesh.types.BMesh, side: float) -> None:
+    x = side * 0.245
+    _loft(bm, [
+        (1.11, 0.042, 0.047, x, 0.005),
+        (0.98, 0.036, 0.041, x, 0.01),
+        (0.86, 0.032, 0.036, x, 0.012),
+    ], 6)
+
+
+def build_bracer(bm: bmesh.types.BMesh, side: float) -> None:
+    x = side * 0.245
+    _loft(bm, [
+        (1.03, 0.050, 0.055, x, 0.008),
+        (0.90, 0.046, 0.051, x, 0.012),
+    ], 6)
+
+
+def build_hand(bm: bmesh.types.BMesh, side: float) -> None:
+    _beveled_box(bm, (0.070, 0.085, 0.085), (side * 0.245, 0.02, 0.80), 0.02, 2)
+
+
+def build_thigh(bm: bmesh.types.BMesh, side: float) -> None:
+    x = side * 0.085
+    _loft(bm, [
+        (0.95, 0.082, 0.095, x, 0.0),
+        (0.74, 0.070, 0.082, x, 0.0),
+        (0.53, 0.058, 0.068, x, 0.01),
+    ], 6)
+
+
+def build_shin(bm: bmesh.types.BMesh, side: float) -> None:
+    x = side * 0.085
+    _loft(bm, [
+        (0.53, 0.058, 0.068, x, 0.01),
+        (0.35, 0.050, 0.058, x, 0.02),
+        (0.18, 0.043, 0.050, x, 0.025),
+    ], 6)
+
+
+def build_boot_cuff(bm: bmesh.types.BMesh, side: float) -> None:
+    x = side * 0.085
+    _loft(bm, [
+        (0.26, 0.072, 0.080, x, 0.02),
+        (0.18, 0.068, 0.076, x, 0.025),
+    ], 6)
+
+
+def build_boot(bm: bmesh.types.BMesh, side: float) -> None:
+    """靴子：后跟窄、前掌长，用一个带倒角的扁盒表现鞋头朝 +Y。"""
+    _beveled_box(bm, (0.135, 0.245, 0.115), (side * 0.085, 0.055, 0.07), 0.025, 2)
+
+
+def build_belt(bm: bmesh.types.BMesh) -> None:
+    _loft(bm, [
+        (1.005, 0.158, 0.108, 0.0, 0.0),
+        (1.055, 0.160, 0.110, 0.0, 0.0),
+    ], 8, cap_bottom=False, cap_top=False)
+
+
+def build_pouch(bm: bmesh.types.BMesh) -> None:
+    _beveled_box(bm, (0.085, 0.065, 0.095), (0.135, 0.115, 1.005), 0.018, 2)
+
+
+def build_strap(bm: bmesh.types.BMesh) -> None:
+    _beveled_box(bm, (0.055, 0.018, 0.34), (-0.05, 0.112, 1.20), 0.008, 1)
+
+
+def build_cloak(bm: bmesh.types.BMesh) -> None:
+    """斗篷：7×6 网格面 + 手动做厚度。
+
+    不用 ``bmesh.ops.solidify``：它内部的顶点顺序不稳定，同一份输入重跑
+    会得到不同的二进制（JSON 相同、buffer 不同），破坏管线的逐字节复现。
+    这里显式建内外两层并封边，顺序完全由循环决定。
+    """
+    cols, rows = 7, 6
+    thickness = 0.022
+    outer = []
+    inner = []
+    for row in range(rows):
+        t = row / (rows - 1)
+        z = 1.38 - t * 0.64
+        half = 0.165 + 0.060 * t
+        back = 0.10 + 0.16 * t * t
+        for col in range(cols):
+            u = col / (cols - 1) - 0.5
+            x = u * 2.0 * half
+            # 侧边再往 -Y 包一点，避免从斜后方看像一块平板
+            y = -(back + 0.22 * u * u)
+            outer.append(bm.verts.new((x, y, z)))
+            inner.append(bm.verts.new((x, y + thickness, z)))
+
+    def idx(row: int, col: int) -> int:
+        return row * cols + col
+
+    for row in range(rows - 1):
+        for col in range(cols - 1):
+            a, b = idx(row, col), idx(row, col + 1)
+            c, d = idx(row + 1, col + 1), idx(row + 1, col)
+            bm.faces.new((outer[a], outer[b], outer[c], outer[d]))
+            bm.faces.new((inner[a], inner[b], inner[c], inner[d]))
+
+    # 四条边封口
+    last_row = rows - 1
+    last_col = cols - 1
+    for col in range(cols - 1):
+        bm.faces.new((outer[idx(0, col)], outer[idx(0, col + 1)],
+                      inner[idx(0, col + 1)], inner[idx(0, col)]))
+        bm.faces.new((outer[idx(last_row, col)], outer[idx(last_row, col + 1)],
+                      inner[idx(last_row, col + 1)], inner[idx(last_row, col)]))
+    for row in range(rows - 1):
+        bm.faces.new((outer[idx(row, 0)], outer[idx(row + 1, 0)],
+                      inner[idx(row + 1, 0)], inner[idx(row, 0)]))
+        bm.faces.new((outer[idx(row, last_col)], outer[idx(row + 1, last_col)],
+                      inner[idx(row + 1, last_col)], inner[idx(row, last_col)]))
+
+    _recalc(bm)
+
+
+def build_quiver(bm: bmesh.types.BMesh) -> None:
+    """箭袋：斜挂在背后（-Y），用放样出的锥筒 + 三支细箭。"""
+    rings = [
+        (1.00, 0.052, 0.052, 0.16, -0.16),
+        (1.20, 0.058, 0.058, 0.17, -0.17),
+        (1.40, 0.062, 0.062, 0.185, -0.18),
+    ]
+    _loft(bm, rings, 8)
+
+    for index in range(3):
+        x = 0.12 + index * 0.045
+        _loft(bm, [
+            (1.38, 0.009, 0.009, x, -0.185),
+            (1.64, 0.009, 0.009, x + 0.02, -0.185),
+        ], 5)
+
+
+def build_fletching(bm: bmesh.types.BMesh) -> None:
+    for index in range(3):
+        x = 0.12 + index * 0.045
+        _beveled_box(bm, (0.045, 0.012, 0.07), (x + 0.02, -0.185, 1.66), 0.004, 1)
+
+
+# (部件名, 材质槽, 骨骼, 构建函数)
 PARTS = [
-    # 躯干：胯 → 腰 → 胸，三段
-    ("hips", (0.32, 0.22, 0.16), (0.0, 0.0, 0.99), CLOTH, "hips"),
-    ("waist", (0.29, 0.20, 0.12), (0.0, 0.0, 1.11), CLOTH, "spine"),
-    ("chest_low", (0.36, 0.23, 0.13), (0.0, 0.0, 1.20), CLOTH, "chest"),
-    ("chest_high", (0.32, 0.215, 0.10), (0.0, 0.0, 1.315), CLOTH, "chest"),
-    ("shoulders", (0.42, 0.21, 0.09), (0.0, 0.0, 1.40), CLOTH, "chest"),
-    ("belt", (0.335, 0.235, 0.05), (0.0, 0.0, 1.045), LEATHER, "hips"),
-    ("pouch", (0.09, 0.07, 0.10), (0.13, 0.12, 1.01), LEATHER, "hips"),
-    # 头 + 兜帽
-    ("head", (0.19, 0.19, 0.21), (0.0, 0.01, 1.53), SKIN, "head"),
-    ("neck", (0.06, 0.05, 0.10), (0.0, 0.05, 1.44), SKIN, "neck"),
-    ("hood", (0.25, 0.20, 0.22), (0.0, -0.07, 1.555), CLOTH, "head"),
-    ("hood_brim", (0.24, 0.12, 0.06), (0.0, 0.10, 1.63), CLOTH, "head"),
-    # 肩甲 / 斜挎带
-    ("pauldron", (0.15, 0.21, 0.09), (-0.23, 0.0, 1.425), LEATHER, "upper_arm.L"),
-    ("strap", (0.06, 0.02, 0.35), (-0.05, 0.117, 1.205), LEATHER, "chest"),
-    # 斗篷（背后 -Y），整体绑到胸，跟着躯干动
-    ("cloak_a", (0.36, 0.035, 0.20), (0.0, -0.13, 1.32), CLOTH, "chest"),
-    ("cloak_b", (0.42, 0.035, 0.32), (0.0, -0.19, 1.06), CLOTH, "chest"),
-    ("cloak_c", (0.48, 0.035, 0.36), (0.0, -0.28, 0.76), CLOTH, "chest"),
-    # 箭袋 + 三支箭（背后）
-    ("quiver", (0.15, 0.15, 0.46), (0.17, -0.17, 1.18), LEATHER, "chest"),
-    ("arrow_0", (0.018, 0.018, 0.32), (0.12, -0.185, 1.44), LEATHER, "chest"),
-    ("arrow_1", (0.018, 0.018, 0.32), (0.165, -0.185, 1.44), LEATHER, "chest"),
-    ("arrow_2", (0.018, 0.018, 0.32), (0.21, -0.185, 1.44), LEATHER, "chest"),
-    # 手臂（沿 Z 向下，绑到对应骨骼）
-    ("upper_arm_l", (0.09, 0.11, 0.28), (-0.25, 0.0, 1.24), CLOTH, "upper_arm.L"),
-    ("forearm_l", (0.08, 0.095, 0.26), (-0.25, 0.01, 0.97), CLOTH, "forearm.L"),
-    ("bracer_l", (0.095, 0.105, 0.13), (-0.25, 0.01, 1.02), LEATHER, "forearm.L"),
-    ("hand_l", (0.075, 0.085, 0.09), (-0.25, 0.02, 0.80), SKIN, "hand.L"),
-    ("upper_arm_r", (0.09, 0.11, 0.28), (0.25, 0.0, 1.24), CLOTH, "upper_arm.R"),
-    ("forearm_r", (0.08, 0.095, 0.26), (0.25, 0.01, 0.97), CLOTH, "forearm.R"),
-    ("bracer_r", (0.095, 0.105, 0.13), (0.25, 0.01, 1.02), LEATHER, "forearm.R"),
-    ("hand_r", (0.075, 0.085, 0.09), (0.25, 0.02, 0.80), SKIN, "hand.R"),
-    # 腿
-    ("thigh_l", (0.155, 0.19, 0.42), (-0.085, 0.0, 0.74), CLOTH, "thigh.L"),
-    ("shin_l", (0.13, 0.17, 0.36), (-0.085, 0.02, 0.35), CLOTH, "shin.L"),
-    ("boot_cuff_l", (0.185, 0.21, 0.08), (-0.085, 0.03, 0.20), LEATHER, "shin.L"),
-    ("boot_l", (0.15, 0.24, 0.14), (-0.085, 0.06, 0.07), LEATHER, "foot.L"),
-    ("thigh_r", (0.155, 0.19, 0.42), (0.085, 0.0, 0.74), CLOTH, "thigh.R"),
-    ("shin_r", (0.13, 0.17, 0.36), (0.085, 0.02, 0.35), CLOTH, "shin.R"),
-    ("boot_cuff_r", (0.185, 0.21, 0.08), (0.085, 0.03, 0.20), LEATHER, "shin.R"),
-    ("boot_r", (0.15, 0.24, 0.14), (0.085, 0.06, 0.07), LEATHER, "foot.R"),
+    ("hips", CLOTH, "hips", build_hips),
+    ("spine", CLOTH, "spine", build_spine),
+    ("chest", CLOTH, "chest", build_chest),
+    ("neck", SKIN, "neck", build_neck),
+    ("head", SKIN, "head", build_head),
+    ("hood", CLOTH, "head", build_hood),
+    ("pauldron", LEATHER, "upper_arm.L", build_pauldron),
+    ("belt", LEATHER, "hips", build_belt),
+    ("pouch", LEATHER, "hips", build_pouch),
+    ("strap", LEATHER, "chest", build_strap),
+    ("cloak", CLOTH, "chest", build_cloak),
+    ("quiver", LEATHER, "chest", build_quiver),
+    ("fletching", LEATHER, "chest", build_fletching),
+    ("upper_arm_l", CLOTH, "upper_arm.L", lambda bm: build_upper_arm(bm, -1.0)),
+    ("upper_arm_r", CLOTH, "upper_arm.R", lambda bm: build_upper_arm(bm, 1.0)),
+    ("forearm_l", CLOTH, "forearm.L", lambda bm: build_forearm(bm, -1.0)),
+    ("forearm_r", CLOTH, "forearm.R", lambda bm: build_forearm(bm, 1.0)),
+    ("bracer_l", LEATHER, "forearm.L", lambda bm: build_bracer(bm, -1.0)),
+    ("bracer_r", LEATHER, "forearm.R", lambda bm: build_bracer(bm, 1.0)),
+    ("hand_l", SKIN, "hand.L", lambda bm: build_hand(bm, -1.0)),
+    ("hand_r", SKIN, "hand.R", lambda bm: build_hand(bm, 1.0)),
+    ("thigh_l", CLOTH, "thigh.L", lambda bm: build_thigh(bm, -1.0)),
+    ("thigh_r", CLOTH, "thigh.R", lambda bm: build_thigh(bm, 1.0)),
+    ("shin_l", CLOTH, "shin.L", lambda bm: build_shin(bm, -1.0)),
+    ("shin_r", CLOTH, "shin.R", lambda bm: build_shin(bm, 1.0)),
+    ("boot_cuff_l", LEATHER, "shin.L", lambda bm: build_boot_cuff(bm, -1.0)),
+    ("boot_cuff_r", LEATHER, "shin.R", lambda bm: build_boot_cuff(bm, 1.0)),
+    ("boot_l", LEATHER, "foot.L", lambda bm: build_boot(bm, -1.0)),
+    ("boot_r", LEATHER, "foot.R", lambda bm: build_boot(bm, 1.0)),
 ]
 
 # (名称, 头, 尾, 父骨骼)
@@ -119,12 +385,12 @@ BONES = [
     ("chest", (0.0, 0.0, 1.28), (0.0, 0.0, 1.45), "spine"),
     ("neck", (0.0, 0.0, 1.45), (0.0, 0.0, 1.52), "chest"),
     ("head", (0.0, 0.0, 1.52), (0.0, 0.0, 1.74), "neck"),
-    ("upper_arm.L", (-0.23, 0.0, 1.38), (-0.25, 0.0, 1.11), "chest"),
-    ("forearm.L", (-0.25, 0.0, 1.11), (-0.25, 0.01, 0.85), "upper_arm.L"),
-    ("hand.L", (-0.25, 0.01, 0.85), (-0.25, 0.02, 0.75), "forearm.L"),
-    ("upper_arm.R", (0.23, 0.0, 1.38), (0.25, 0.0, 1.11), "chest"),
-    ("forearm.R", (0.25, 0.0, 1.11), (0.25, 0.01, 0.85), "upper_arm.R"),
-    ("hand.R", (0.25, 0.01, 0.85), (0.25, 0.02, 0.75), "forearm.R"),
+    ("upper_arm.L", (-0.23, 0.0, 1.38), (-0.245, 0.0, 1.11), "chest"),
+    ("forearm.L", (-0.245, 0.0, 1.11), (-0.245, 0.01, 0.85), "upper_arm.L"),
+    ("hand.L", (-0.245, 0.01, 0.85), (-0.245, 0.02, 0.75), "forearm.L"),
+    ("upper_arm.R", (0.23, 0.0, 1.38), (0.245, 0.0, 1.11), "chest"),
+    ("forearm.R", (0.245, 0.0, 1.11), (0.245, 0.01, 0.85), "upper_arm.R"),
+    ("hand.R", (0.245, 0.01, 0.85), (0.245, 0.02, 0.75), "forearm.R"),
     ("thigh.L", (-0.085, 0.0, 0.95), (-0.085, 0.0, 0.53), "hips"),
     ("shin.L", (-0.085, 0.0, 0.53), (-0.085, 0.02, 0.16), "thigh.L"),
     ("foot.L", (-0.085, 0.02, 0.16), (-0.085, 0.20, 0.05), "shin.L"),
@@ -134,29 +400,15 @@ BONES = [
 ]
 
 
-#: 每个材质槽的顶点色（运行时 albedo 仍然由顶点色决定）
-VERTEX_COLORS = {
-    CLOTH: (0.185, 0.205, 0.135, 1.0),
-    LEATHER: (0.115, 0.082, 0.055, 1.0),
-    SKIN: (0.58, 0.45, 0.35, 1.0),
-}
-
-
-def _add_part(name: str, size: tuple, center: tuple, material_index: int,
-              bone: str, materials: list) -> bpy.types.Object:
-    """一个盒体部件：单独建对象、整体绑一根骨骼，最后再 join。"""
+def _add_part(name: str, material_index: int, bone: str,
+              builder, materials: list) -> bpy.types.Object:
+    """一个部件：单独建 bmesh、整体绑一根骨骼，最后 join。"""
     mesh = bpy.data.meshes.new(name)
     bm = bmesh.new()
-    bmesh.ops.create_cube(bm, size=1.0)
-    for vert in bm.verts:
-        vert.co.x *= size[0]
-        vert.co.y *= size[1]
-        vert.co.z *= size[2]
-        vert.co += Vector(center)
+    builder(bm)
     bm.to_mesh(mesh)
     bm.free()
 
-    # 顶点色：glTF 导出成 COLOR_0，运行时材质用它当 albedo
     colors = mesh.color_attributes.new(name="Col", type="BYTE_COLOR", domain="CORNER")
     rgba = VERTEX_COLORS[material_index]
     for loop in mesh.loops:
@@ -166,7 +418,7 @@ def _add_part(name: str, size: tuple, center: tuple, material_index: int,
     bpy.context.collection.objects.link(obj)
     obj.data.materials.append(materials[material_index])
     for poly in mesh.polygons:
-        poly.material_index = 0  # 每个对象只有一个槽，join 后按槽合并
+        poly.material_index = 0
 
     group = obj.vertex_groups.new(name=bone)
     group.add(list(range(len(mesh.vertices))), 1.0, "REPLACE")
@@ -205,10 +457,13 @@ def _build_armature() -> bpy.types.Object:
 
 
 def _key_action(rig: bpy.types.Object, name: str, frames: int,
-                poses: dict, loop: bool = True) -> None:
+                poses: dict, locations: dict | None = None,
+                loop: bool = True) -> None:
     """给 rig 建一个 action。
 
-    ``poses`` 形如 ``{bone: [(frame, (rx, ry, rz)), ...]}``，角度是度。
+    ``poses`` 形如 ``{bone: [(frame, (rx, ry, rz)), ...]}``，角度是度；
+    ``locations`` 形如 ``{bone: [(frame, (x, y, z)), ...]}``，单位米、
+    在骨骼局部空间里（骨骼局部 Y 沿骨骼方向）。
     首尾帧姿态相同即可循环。
     """
     rig.animation_data_create()
@@ -229,15 +484,19 @@ def _key_action(rig: bpy.types.Object, name: str, frames: int,
             )
             pose_bone.keyframe_insert("rotation_euler", frame=frame)
 
+    for bone_name, keys in (locations or {}).items():
+        pose_bone = rig.pose.bones.get(bone_name)
+        if pose_bone is None:
+            continue
+        for frame, offset in keys:
+            pose_bone.location = Vector(offset)
+            pose_bone.keyframe_insert("location", frame=frame)
+
     action.frame_range = (1, frames) if loop else action.frame_range
 
 
 def _build_actions(rig: bpy.types.Object) -> list[str]:
-    """五段动作：idle / walk / run / crouch / aim。
-
-    角度是灰盒级别的手感：腿摆 ±26°、手臂反向摆；跑动加大摆幅并前倾；
-    蹲下靠 hips 下移 + 大腿前折；瞄准把双臂抬到胸前。
-    """
+    """五段动作：idle / walk / run / crouch / aim。"""
     names = []
 
     _key_action(rig, "idle", 48, {
@@ -272,11 +531,15 @@ def _build_actions(rig: bpy.types.Object) -> list[str]:
 
     _key_action(rig, "crouch", 32, {
         "hips": [(1, (0, 0, 0)), (16, (14, 0, 0)), (32, (0, 0, 0))],
-        "thigh.L": [(1, (36, 0, 0)), (16, (52, 0, 0)), (32, (36, 0, 0))],
-        "thigh.R": [(1, (36, 0, 0)), (16, (52, 0, 0)), (32, (36, 0, 0))],
-        "shin.L": [(1, (-52, 0, 0)), (16, (-64, 0, 0)), (32, (-52, 0, 0))],
-        "shin.R": [(1, (-52, 0, 0)), (16, (-64, 0, 0)), (32, (-52, 0, 0))],
+        "thigh.L": [(1, (36, 0, 0)), (16, (62, 0, 0)), (32, (36, 0, 0))],
+        "thigh.R": [(1, (36, 0, 0)), (16, (62, 0, 0)), (32, (36, 0, 0))],
+        "shin.L": [(1, (-52, 0, 0)), (16, (-84, 0, 0)), (32, (-52, 0, 0))],
+        "shin.R": [(1, (-52, 0, 0)), (16, (-84, 0, 0)), (32, (-52, 0, 0))],
         "chest": [(1, (12, 0, 0)), (32, (12, 0, 0))],
+    }, locations={
+        # 骨骼局部 Y 沿骨骼方向（向上），所以 -Y 就是往下压 16 cm。
+        # 光转大腿不下沉的话，蹲下看起来只是「原地抬膝」。
+        "hips": [(1, (0, 0, 0)), (16, (0, -0.16, 0)), (32, (0, 0, 0))],
     })
     names.append("crouch")
 
@@ -290,7 +553,6 @@ def _build_actions(rig: bpy.types.Object) -> list[str]:
     })
     names.append("aim")
 
-    # 导出器按 action 逐个导出；把当前 action 清掉，避免重复导出一份
     rig.animation_data.action = None
     return names
 
@@ -305,11 +567,13 @@ def main() -> int:
     _clear_scene()
     materials = _material_slots()
 
-    parts = [_add_part(*part, materials) for part in PARTS]
+    parts = [
+        _add_part(name, material_index, bone, builder, materials)
+        for name, material_index, bone, builder in PARTS
+    ]
     mesh = _join_parts(parts)
     rig = _build_armature()
 
-    # 刚性权重已经在顶点组里，用 ARMATURE_NAME 绑定（不要自动权重）
     bpy.ops.object.select_all(action="DESELECT")
     mesh.select_set(True)
     rig.select_set(True)
@@ -334,6 +598,7 @@ def main() -> int:
         export_lights=False,
     )
 
+    triangles = sum(len(poly.vertices) - 2 for poly in mesh.data.polygons)
     report = {
         "action": "character",
         "file": str(out_path),
@@ -341,6 +606,7 @@ def main() -> int:
         "bones": len(BONES),
         "vertices": len(mesh.data.vertices),
         "polys": len(mesh.data.polygons),
+        "tris": triangles,
         "animations": actions,
     }
     print("BUILD_JSON:" + json.dumps(report, ensure_ascii=False))
