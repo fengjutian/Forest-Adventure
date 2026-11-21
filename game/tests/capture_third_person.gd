@@ -41,6 +41,20 @@ func _ready() -> void:
 		await get_tree().process_frame
 	await _capture("tp_idle.png")
 
+	# 材质特写：把弹簧臂临时收到 2.4 m，并转到 3/4 侧后方——
+	# 正后方看不出粗糙度差异，得让阳光在皮革护腕和布斗篷上打出不同的高光。
+	var spring := _player.get_node_or_null("CameraPivot/SpringArm3D") as SpringArm3D
+	if spring != null:
+		spring.spring_length = 2.4
+		_player.rotation.y = deg_to_rad(38.0)
+		for i in 12:
+			await get_tree().process_frame
+		await _capture("tp_closeup.png")
+		spring.spring_length = 3.0
+		_player.rotation.y = 0.0
+		for i in 8:
+			await get_tree().process_frame
+
 	# 走路：转到朝南的空地再走——朝北会一头撞上营火，速度归零就抓不到步态
 	_player.rotation.y = PI
 	Input.action_press("move_forward")

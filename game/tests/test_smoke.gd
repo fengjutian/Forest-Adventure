@@ -49,6 +49,8 @@ func _ready() -> void:
 	await _test_first_person_motion()
 	await _test_view_model_world_isolation()
 	_test_third_person_camera()
+	_test_character_materials()
+	await _test_skeletal_animations()
 	await _test_bow_raise()
 	await _test_step_up()
 	_test_crosshair_centered()
@@ -1706,7 +1708,7 @@ func _test_third_person_camera() -> void:
 	_assert(tp_body != null and tp_body.visible, "第三人称显示拆件角色")
 	_assert(body != null and not body.visible, "第三人称隐藏第一人称身体")
 	if tp_body != null:
-		var held := tp_body.get_node_or_null("ShoulderL/HeldBow") as Node3D
+		var held := tp_body.call("get_held_bow") as Node3D
 		_assert(held != null and held.visible, "角色手里拿着弓")
 
 	var world := get_tree().get_first_node_in_group(&"chunked_world") as ChunkedWorld
@@ -1856,6 +1858,146 @@ func _test_step_up() -> void:
 	_player.velocity = Vector3.ZERO
 	for i in 4:
 		await get_tree().physics_frame
+
+
+## 角色材质分层：布料 / 皮革 / 皮肤各自一套 roughness。
+##
+## 只有一张材质时高光同一个值，整条手臂从袖子到手套都像同一块塑料。
+## 这里直接查每个 surface 的 override 材质，并把粗糙度集合与预期值对照。
+func _test_character_materials() -> void:
+	var tp_body := _player.get_node_or_null("ThirdPersonBody")
+	_assert(tp_body != null, "第三人称角色存在（材质检查）")
+	if tp_body == null:
+		return
+
+	# 管线角色：骨骼 + 三段动画 + 三个材质面；程序化兜底：拆件网格
+	if tp_body.call("is_skeletal"):
+		_test_skeletal_character(tp_body)
+		return
+
+	var roughness: Dictionary = {}
+	var surface_total := 0
+	var stack: Array[Node] = [tp_body]
+	while not stack.is_empty():
+		var node: Node = stack.pop_back()
+		stack.append_array(node.get_children())
+		var instance := node as MeshInstance3D
+		if instance == null or instance.mesh == null:
+			continue
+		for index in instance.mesh.get_surface_count():
+			surface_total += 1
+			var material := instance.get_surface_override_material(index) as StandardMaterial3D
+			if material == null:
+				material = instance.material_override as StandardMaterial3D
+			if material != null:
+				# 用整数百分比做键：0.95 这类浮点直接比会差一个 ulp
+				roughness[int(round(material.roughness * 100.0))] = true
+
+	_assert(surface_total >= 10, "角色由多个材质分组构成（surface 数 %d）" % surface_total)
+	_assert(roughness.size() >= 3,
+		"至少三种粗糙度（实际 %s）" % str(roughness.keys()))
+	_assert(roughness.has(95), "布料粗糙度 0.95")
+	_assert(roughness.has(55), "皮革粗糙度 0.55")
+	_assert(roughness.has(72), "皮肤粗糙度 0.72")
+
+	# 头部必须同时有皮肤和兜帽布两层
+	var head := tp_body.get_node_or_null("HeadMesh") as MeshInstance3D
+	_assert(head != null and head.mesh.get_surface_count() >= 2,
+		"头部是皮肤 + 兜帽布两层")
+
+	# 细节贴图必须真的接上（triplanar：盒体没有可用 UV）
+	var textured := 0
+	stack = [tp_body]
+	while not stack.is_empty():
+		var node: Node = stack.pop_back()
+		stack.append_array(node.get_children())
+		var instance := node as MeshInstance3D
+		if instance == null or instance.mesh == null:
+			continue
+		for index in instance.mesh.get_surface_count():
+			var material := instance.get_surface_override_material(index) as StandardMaterial3D
+			if material == null:
+				continue
+			if material.albedo_texture != null and material.uv1_triplanar:
+				textured += 1
+	_assert(textured >= 3, "至少三种材质带 triplanar 细节贴图（实际 %d）" % textured)
+
+	# 轮廓光：只照角色层
+	var rim := tp_body.get_node_or_null("RimLight") as OmniLight3D
+	_assert(rim != null, "角色有轮廓光")
+	if rim != null:
+		_assert(rim.light_cull_mask == ThirdPersonBody.CHARACTER_LAYER,
+			"轮廓光只照角色层（mask %d）" % rim.light_cull_mask)
+	if head != null:
+		_assert((head.layers & ThirdPersonBody.CHARACTER_LAYER) != 0,
+			"角色网格在轮廓光层上")
+
+
+## 管线角色的检查：骨骼、动画、三个材质面、手部挂弓。
+func _test_skeletal_character(tp_body: Node) -> void:
+	var anim := tp_body.call("get_animation_player") as AnimationPlayer
+	var skeleton := tp_body.call("get_skeleton") as Skeleton3D
+	var mesh_instance := tp_body.call("get_character_mesh") as MeshInstance3D
+	_assert(anim != null and skeleton != null and mesh_instance != null,
+		"管线角色具备动画 / 骨骼 / 网格")
+	if anim == null or skeleton == null or mesh_instance == null:
+		return
+
+	_assert(skeleton.get_bone_count() >= 18,
+		"骨骼数 %d" % skeleton.get_bone_count())
+	for clip in ["idle", "walk", "run", "crouch", "aim"]:
+		_assert(anim.has_animation(clip), "有动画 %s" % clip)
+
+	_assert(mesh_instance.mesh.get_surface_count() == 3, "三个材质面（布料/皮革/皮肤）")
+	var roughness: Dictionary = {}
+	for index in 3:
+		var material := mesh_instance.get_surface_override_material(index) as StandardMaterial3D
+		_assert(material != null, "surface %d 有材质" % index)
+		if material == null:
+			continue
+		roughness[int(round(material.roughness * 100.0))] = true
+		_assert(material.albedo_texture != null and material.uv1_triplanar,
+			"surface %d 带 triplanar 细节贴图" % index)
+	_assert(roughness.has(95) and roughness.has(55) and roughness.has(72),
+		"三种粗糙度齐全（实际 %s）" % str(roughness.keys()))
+
+	_assert((mesh_instance.layers & ThirdPersonBody.CHARACTER_LAYER) != 0,
+		"角色网格在轮廓光层上")
+	var bow := tp_body.call("get_held_bow") as MeshInstance3D
+	_assert(bow != null, "角色手里挂着弓")
+
+
+## 骨骼动画按速度 / 蹲伏切段。这里临时关掉玩家的每帧驱动，
+## 直接喂 set_locomotion，验证的是「状态 → 动画段」的映射。
+func _test_skeletal_animations() -> void:
+	var body := _player.get_node_or_null("ThirdPersonBody")
+	if body == null or not body.call("is_skeletal"):
+		return
+
+	_player.set_process(false)
+
+	body.call("set_locomotion", 3.0, false, true, 0.0)
+	await get_tree().process_frame
+	_assert(body.call("get_current_clip") == &"walk",
+		"3 m/s 播 walk（实际 %s）" % body.call("get_current_clip"))
+
+	body.call("set_locomotion", 6.0, false, true, 0.0)
+	await get_tree().process_frame
+	_assert(body.call("get_current_clip") == &"run",
+		"6 m/s 播 run（实际 %s）" % body.call("get_current_clip"))
+
+	body.call("set_locomotion", 0.0, true, true, 0.0)
+	await get_tree().process_frame
+	_assert(body.call("get_current_clip") == &"crouch",
+		"静止蹲下播 crouch（实际 %s）" % body.call("get_current_clip"))
+
+	body.call("set_locomotion", 0.0, false, true, 0.0)
+	await get_tree().process_frame
+	_assert(body.call("get_current_clip") == &"idle",
+		"静止播 idle（实际 %s）" % body.call("get_current_clip"))
+
+	_player.set_process(true)
+	await get_tree().process_frame
 
 
 func _assert(condition: bool, message: String) -> void:

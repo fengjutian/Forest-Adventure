@@ -20,6 +20,20 @@ const HIP_SWING := 0.55
 ## 手臂摆幅相对髋部的比例：手臂比腿省力，摆得少。
 const ARM_RATIO := 0.7
 
+## 三种材质：粗糙度不同，高光才分得开。
+##
+## 只有一张材质时，布料 / 皮革 / 皮肤全靠颜色区分，高光同一个值，像整块塑料。
+const CLOTH_ROUGHNESS := 0.95
+const LEATHER_ROUGHNESS := 0.55
+const SKIN_ROUGHNESS := 0.72
+
+## 角色专用视觉层：轮廓光只照这一层，不会污染世界。
+const CHARACTER_LAYER := 2
+## 程序化细节贴图（tools/gen_character_textures.py 生成）。
+const TEXTURE_DIR := "res://assets/generated/character"
+
+var _surface_materials: Dictionary = {}
+var _bow_material: StandardMaterial3D
 var _torso: MeshInstance3D
 var _head: MeshInstance3D
 var _shoulder_l: Node3D
@@ -42,9 +56,38 @@ var _turn: float = 0.0
 var _bow_raised: bool = false
 
 
-func _ready() -> void:
-	_shared_material = PropKit.painted_material()
+## 管线角色资产（tools/forest_generator/blender/character.py 生成）。
+## 存在就用骨骼动画；不存在或加载失败时退回程序化拆件。
+const SKELETAL_PATH := "res://assets/generated/character/ranger.glb"
 
+var _skeletal: Node3D
+var _anim: AnimationPlayer
+var _skeleton: Skeleton3D
+var _char_mesh: MeshInstance3D
+var _clip: StringName = &""
+var _skeletal_ready: bool = false
+
+
+func _ready() -> void:
+	_surface_materials = {
+		&"cloth": _make_surface_material(CLOTH_ROUGHNESS, 0.12, "char_cloth.png", 1.4),
+		&"leather": _make_surface_material(LEATHER_ROUGHNESS, 0.45, "char_leather.png", 1.6),
+		&"skin": _make_surface_material(SKIN_ROUGHNESS, 0.3, "char_skin.png", 3.0),
+	}
+	_bow_material = _make_surface_material(0.6, 0.4, "char_leather.png", 2.2)
+
+	_build_contact_shadow()
+	_build_rim_light()
+
+	if _build_skeletal():
+		_skeletal_ready = true
+		return
+
+	_build_procedural()
+
+
+## 程序化兜底：没有管线角色资产时用的拆件网格。
+func _build_procedural() -> void:
 	_torso = _mesh(PropKit.make_player_torso(), "Torso")
 	add_child(_torso)
 	_head = _mesh(PropKit.make_player_head(), "HeadMesh")
@@ -62,6 +105,7 @@ func _ready() -> void:
 
 	# 手里的弓：第三人称能看见角色拿着什么，瞄准切第一人称后由视图模型接管
 	_held_bow = _mesh(PropKit.make_bow(), "HeldBow")
+	_held_bow.material_override = _bow_material
 	_held_bow.position = Vector3(0.0, -0.60, 0.03)
 	# 弓在网格里是竖着的（沿 Y 展开）；只做一点侧倾与前倾，别让它横躺在身侧
 	_held_bow.rotation_degrees = Vector3(-8.0, -18.0, 0.0)
@@ -73,7 +117,122 @@ func _ready() -> void:
 	_quiver = _mesh(PropKit.make_player_quiver(), "Quiver")
 	add_child(_quiver)
 
-	_build_contact_shadow()
+
+## 加载管线角色：骨骼动画 + 三套材质 + 挂在左手骨骼上的弓。
+## 返回是否成功接管。
+func _build_skeletal() -> bool:
+	if not ResourceLoader.exists(SKELETAL_PATH):
+		return false
+	var packed := load(SKELETAL_PATH) as PackedScene
+	if packed == null:
+		GameLog.warn("角色 GLB 加载失败，退回程序化角色", {"path": SKELETAL_PATH})
+		return false
+
+	_skeletal = packed.instantiate() as Node3D
+	if _skeletal == null:
+		return false
+	add_child(_skeletal)
+
+	_anim = _find_child_of_type(_skeletal, "AnimationPlayer") as AnimationPlayer
+	_skeleton = _find_child_of_type(_skeletal, "Skeleton3D") as Skeleton3D
+	_char_mesh = _find_child_of_type(_skeletal, "MeshInstance3D") as MeshInstance3D
+
+	if _char_mesh != null and _char_mesh.mesh != null:
+		# Blender 侧的三个材质槽固定顺序：cloth / leather / skin
+		var kinds := [&"cloth", &"leather", &"skin"]
+		for index in mini(kinds.size(), _char_mesh.mesh.get_surface_count()):
+			_char_mesh.set_surface_override_material(index, _surface_materials[kinds[index]])
+		_char_mesh.layers = 1 | CHARACTER_LAYER
+
+	if _anim != null:
+		for clip in ["idle", "walk", "run", "crouch", "aim"]:
+			var animation := _anim.get_animation(clip)
+			if animation != null:
+				animation.loop_mode = Animation.LOOP_LINEAR
+		_play(&"idle", 0.0)
+
+	_attach_held_bow()
+	GameLog.info("使用管线角色资产", {
+		"path": SKELETAL_PATH,
+		"bones": _skeleton.get_bone_count() if _skeleton != null else 0,
+	})
+	return true
+
+
+## 弓持在左手侧。
+##
+## 试过挂到 ``hand.L`` 骨骼（BoneAttachment3D），但 glTF 的骨骼轴与网格轴不一致，
+## 弓会横躺在腰侧；灰盒阶段视觉正确优先，先按固定偏移挂在角色身上。
+func _attach_held_bow() -> void:
+	_held_bow = _mesh(PropKit.make_bow(), "HeldBow")
+	_held_bow.material_override = _bow_material
+	_held_bow.position = Vector3(-0.27, 0.78, 0.05)
+	# 弓在网格里是竖着的（沿 Y 展开）；只做一点侧倾与前倾
+	_held_bow.rotation_degrees = Vector3(-8.0, -18.0, 0.0)
+	add_child(_held_bow)
+
+
+func _find_child_of_type(root: Node, class_name_text: String) -> Node:
+	for child in root.get_children():
+		if child.is_class(class_name_text):
+			return child
+		var found := _find_child_of_type(child, class_name_text)
+		if found != null:
+			return found
+	return null
+
+
+func _play(clip: StringName, blend: float = 0.2) -> void:
+	if _anim == null or _clip == clip:
+		return
+	_clip = clip
+	_anim.play(clip, blend)
+
+
+## 按速度 / 蹲伏 / 举弓切动画。动画本身是 Blender 里烘好的关键帧，
+## 这里只决定「放哪一段、多快」，不再用正弦硬摆。
+func _update_skeletal() -> void:
+	var clip := &"idle"
+	if _bow_raised:
+		clip = &"aim"
+	elif _crouching and _speed < 0.4:
+		clip = &"crouch"
+	elif _speed > 4.6:
+		clip = &"run"
+	elif _speed > 0.35:
+		clip = &"walk"
+	_play(clip)
+
+	if _anim != null:
+		var target_speed := 1.0
+		if clip == &"walk":
+			target_speed = clampf(_speed / 2.6, 0.7, 1.6)
+		elif clip == &"run":
+			target_speed = clampf(_speed / 5.5, 0.8, 1.4)
+		_anim.speed_scale = lerpf(_anim.speed_scale, target_speed, 0.2)
+
+	if _shadow != null:
+		_shadow.visible = _grounded
+
+
+func is_skeletal() -> bool:
+	return _skeletal_ready
+
+
+func get_current_clip() -> StringName:
+	return _clip
+
+
+func get_animation_player() -> AnimationPlayer:
+	return _anim
+
+
+func get_skeleton() -> Skeleton3D:
+	return _skeleton
+
+
+func get_character_mesh() -> MeshInstance3D:
+	return _char_mesh
 
 
 ## 接触阴影：脚下的一块软圆片。
@@ -109,16 +268,65 @@ void fragment() {
 	add_child(_shadow)
 
 
-var _shared_material: Material
+## 轮廓光：一盏只照角色层的前上方冷光。
+##
+## 第三人称相机在角色身后，主光又是正面来的，角色边缘会糊进背景。
+## 这盏灯只照角色（``light_cull_mask`` = 角色层），放在身前上方；
+## 从背后看，就是轮廓上一圈冷色高光。不投影、不照环境，成本几乎为零。
+func _build_rim_light() -> void:
+	var rim := OmniLight3D.new()
+	rim.name = "RimLight"
+	rim.light_color = Color(0.58, 0.72, 1.0)
+	rim.light_energy = 1.5
+	rim.omni_range = 2.8
+	rim.omni_attenuation = 1.6
+	rim.shadow_enabled = false
+	rim.light_cull_mask = CHARACTER_LAYER
+	rim.position = Vector3(0.0, 1.9, -1.1)
+	add_child(rim)
 
 
 ## 只创建网格节点，**不挂到树上**：躯干/头挂在本节点，四肢要挂在各自的枢轴下。
+##
+## 每个 surface 按 meta 里的 surface_kinds 配材质：布料 / 皮革 / 皮肤各有
+## 自己的 roughness，顶点色只负责 albedo，并带一层按高度压暗的假 AO。
 func _mesh(mesh: Mesh, node_name: String) -> MeshInstance3D:
 	var instance := MeshInstance3D.new()
 	instance.name = node_name
 	instance.mesh = mesh
-	instance.material_override = _shared_material
+	var kinds: Array = mesh.get_meta("surface_kinds", [])
+	for index in kinds.size():
+		var material: Material = _surface_materials.get(kinds[index], null)
+		if material != null:
+			instance.set_surface_override_material(index, material)
+	# 视觉层 1（世界）+ 2（角色专用）：轮廓光只照第 2 层
+	instance.layers = 1 | CHARACTER_LAYER
 	return instance
+
+
+## 顶点色当 albedo，粗糙度由材质决定。specular 也随材质走：
+## 布料几乎不反光，皮革有一点点，皮肤介于两者之间。
+##
+## 细节贴图用 **triplanar** 采样：角色是盒体拼的，没有可用 UV，
+## 三张可平铺的织纹/皮革/皮肤贴图按世界坐标投影，不需要展 UV。
+func _make_surface_material(roughness: float, specular: float,
+		texture_file: String = "", tiling: float = 2.0) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.vertex_color_use_as_albedo = true
+	material.roughness = roughness
+	material.metallic = 0.0
+	material.metallic_specular = specular
+
+	if not texture_file.is_empty():
+		var path := "%s/%s" % [TEXTURE_DIR, texture_file]
+		if ResourceLoader.exists(path):
+			material.albedo_texture = load(path)
+			material.uv1_triplanar = true
+			material.uv1_scale = Vector3(tiling, tiling, tiling)
+			material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		else:
+			GameLog.warn("角色贴图缺失，退回纯顶点色", {"path": path})
+	return material
 
 
 func _pivot(node_name: String, position: Vector3) -> Node3D:
@@ -147,6 +355,10 @@ func is_bow_raised() -> bool:
 
 
 func _process(delta: float) -> void:
+	if _skeletal_ready:
+		_update_skeletal()
+		return
+
 	_time += delta
 	_phase += _speed * delta * STRIDE_RATE
 

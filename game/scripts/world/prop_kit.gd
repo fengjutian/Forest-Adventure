@@ -163,6 +163,42 @@ void fragment() {
 ## 直接搬运 surface 数组而不是用 SurfaceTool.append_from——后者的通道格式
 ## 必须与来源网格完全一致，基础图元之间很容易对不上。
 static func merge(parts: Array) -> ArrayMesh:
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _merge_arrays(parts, false))
+	return mesh
+
+
+## 材质分层合并：按材质类别分组，每个类别一个 surface。
+##
+## 为什么分组：低多边形角色只有一张材质时，布料、皮革、皮肤只能靠颜色区分，
+## 高光与粗糙度全是同一个值，看起来像一整块塑料。分组后每种材质有自己的
+## roughness / specular，顶点色仍然负责 albedo。
+##
+## 返回的网格带 meta ``surface_kinds``（与 surface 下标一一对应），
+## 运行时据此给每个 surface 配材质。
+static func merge_surfaces(groups: Dictionary) -> ArrayMesh:
+	var kinds: Array = []
+	var mesh := ArrayMesh.new()
+
+	for kind in groups:
+		var parts: Array = groups[kind]
+		if parts.is_empty():
+			continue
+		mesh.add_surface_from_arrays(
+			Mesh.PRIMITIVE_TRIANGLES, _merge_arrays(parts, true)
+		)
+		kinds.append(StringName(kind))
+
+	mesh.set_meta("surface_kinds", kinds)
+	return mesh
+
+
+## 合并成一份 surface 数组。
+##
+## ``bake_ao`` 为真时按顶点高度压暗：脚踝附近乘 0.72，胸口以上乘 1.0。
+## 这是「假 AO」——没有贴图、没有光照烘焙，但低多边形角色不压暗的话，
+## 靴子和腿会像两根发亮的塑料柱。
+static func _merge_arrays(parts: Array, bake_ao: bool = false) -> Array:
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var uvs := PackedVector2Array()
@@ -202,6 +238,11 @@ static func merge(parts: Array) -> ArrayMesh:
 				for i in source_vertices.size():
 					indices.append(i + offset)
 
+	if bake_ao:
+		for i in colors.size():
+			var ao := lerpf(0.72, 1.0, clampf(vertices[i].y / 1.75, 0.0, 1.0))
+			colors[i] = Color(colors[i].r * ao, colors[i].g * ao, colors[i].b * ao, colors[i].a)
+
 	var result := []
 	result.resize(Mesh.ARRAY_MAX)
 	result[Mesh.ARRAY_VERTEX] = vertices
@@ -209,10 +250,7 @@ static func merge(parts: Array) -> ArrayMesh:
 	result[Mesh.ARRAY_TEX_UV] = uvs
 	result[Mesh.ARRAY_COLOR] = colors
 	result[Mesh.ARRAY_INDEX] = indices
-
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, result)
-	return mesh
+	return result
 
 
 static func _box(size: Vector3, xform: Transform3D, color: Color) -> Array:
@@ -1109,36 +1147,46 @@ static func make_player_torso() -> ArrayMesh:
 	var trouser := Color(0.145, 0.145, 0.115)
 	var leather := Color(0.115, 0.082, 0.055)
 
-	var parts: Array = []
-	parts.append(_box(Vector3(0.32, 0.16, 0.22), _xform(Vector3(0.0, 0.97, 0.0)), coat_dark))
-	parts.append(_box(Vector3(0.29, 0.12, 0.20), _xform(Vector3(0.0, 1.10, 0.0)), trouser))
-	parts.append(_box(Vector3(0.315, 0.05, 0.215), _xform(Vector3(0.0, 1.035, 0.0)), leather))
-	parts.append(_box(Vector3(0.36, 0.13, 0.23), _xform(Vector3(0.0, 1.195, 0.0)), coat))
-	parts.append(_box(Vector3(0.32, 0.10, 0.215), _xform(Vector3(0.0, 1.31, 0.0)), coat))
-	parts.append(_box(Vector3(0.26, 0.08, 0.19), _xform(Vector3(0.0, 1.40, 0.0)), coat))
-	parts.append(_box(Vector3(0.09, 0.11, 0.18), _xform(Vector3(-0.165, 1.375, 0.0)), coat))
-	parts.append(_box(Vector3(0.09, 0.11, 0.18), _xform(Vector3(0.165, 1.375, 0.0)), coat))
-	parts.append(_box(Vector3(0.06, 0.35, 0.02), _xform(Vector3(-0.05, 1.205, 0.116), Vector3(0, 0, 13)), leather))
+	var cloth: Array = []
+	var leather_parts: Array = []
 
-	# 剪影配件：低多边形风格里，「像不像一个人」主要靠外轮廓。
-	# 肩甲（左）、腰带口袋、以及一点下摆，都是 12 面以内的便宜件，但能把方块人救回来。
-	parts.append(_box(Vector3(0.15, 0.09, 0.21), _xform(Vector3(-0.185, 1.425, 0.0)), leather))
-	parts.append(_box(Vector3(0.09, 0.10, 0.06), _xform(Vector3(0.125, 1.00, 0.12)), leather))
-	parts.append(_box(Vector3(0.34, 0.10, 0.24), _xform(Vector3(0.0, 0.90, 0.01)), coat_dark))
-	return merge(parts)
+	cloth.append(_box(Vector3(0.32, 0.16, 0.22), _xform(Vector3(0.0, 0.97, 0.0)), coat_dark))
+	cloth.append(_box(Vector3(0.29, 0.12, 0.20), _xform(Vector3(0.0, 1.10, 0.0)), trouser))
+	cloth.append(_box(Vector3(0.36, 0.13, 0.23), _xform(Vector3(0.0, 1.195, 0.0)), coat))
+	cloth.append(_box(Vector3(0.32, 0.10, 0.215), _xform(Vector3(0.0, 1.31, 0.0)), coat))
+	cloth.append(_box(Vector3(0.26, 0.08, 0.19), _xform(Vector3(0.0, 1.40, 0.0)), coat))
+	cloth.append(_box(Vector3(0.09, 0.11, 0.18), _xform(Vector3(-0.165, 1.375, 0.0)), coat))
+	cloth.append(_box(Vector3(0.09, 0.11, 0.18), _xform(Vector3(0.165, 1.375, 0.0)), coat))
+	# 下摆也是布
+	cloth.append(_box(Vector3(0.34, 0.10, 0.24), _xform(Vector3(0.0, 0.90, 0.01)), coat_dark))
+
+	# 皮革：腰带、斜挎带、左肩甲、腰带口袋
+	leather_parts.append(_box(Vector3(0.315, 0.05, 0.215), _xform(Vector3(0.0, 1.035, 0.0)), leather))
+	leather_parts.append(_box(Vector3(0.06, 0.35, 0.02),
+		_xform(Vector3(-0.05, 1.205, 0.116), Vector3(0, 0, 13)), leather))
+	leather_parts.append(_box(Vector3(0.15, 0.09, 0.21), _xform(Vector3(-0.185, 1.425, 0.0)), leather))
+	leather_parts.append(_box(Vector3(0.09, 0.10, 0.06), _xform(Vector3(0.125, 1.00, 0.12)), leather))
+
+	return merge_surfaces({&"cloth": cloth, &"leather": leather_parts})
 
 
-## 斗篷：三段逐渐加宽的薄板，挂在背后（+Z 是身后）。
+## 斗篷：三段逐渐加宽、逐段后倾的薄板，挂在背后（+Z 是身后）。
+##
+## 一开始写成三段等宽平板，从背后看就是一块比肩还宽的木板。
+## 这里每段收窄、后倾角递增，才有「布往下垂、下摆外张」的轮廓。
 ## 单独成件是为了能随速度轻微后飘，也方便测试断言「剪影件在」。
 static func make_player_cloak() -> ArrayMesh:
 	var cloth := Color(0.155, 0.17, 0.115)
 	var cloth_dark := Color(0.11, 0.125, 0.085)
 
 	var parts: Array = []
-	parts.append(_box(Vector3(0.44, 0.18, 0.045), _xform(Vector3(0.0, 1.34, 0.135)), cloth))
-	parts.append(_box(Vector3(0.52, 0.30, 0.045), _xform(Vector3(0.0, 1.10, 0.175)), cloth))
-	parts.append(_box(Vector3(0.60, 0.36, 0.045), _xform(Vector3(0.0, 0.80, 0.215)), cloth_dark))
-	return merge(parts)
+	parts.append(_box(Vector3(0.36, 0.20, 0.035),
+		_xform(Vector3(0.0, 1.32, 0.13), Vector3(-6, 0, 0)), cloth))
+	parts.append(_box(Vector3(0.42, 0.32, 0.035),
+		_xform(Vector3(0.0, 1.06, 0.19), Vector3(-10, 0, 0)), cloth))
+	parts.append(_box(Vector3(0.48, 0.36, 0.035),
+		_xform(Vector3(0.0, 0.76, 0.28), Vector3(-14, 0, 0)), cloth_dark))
+	return merge_surfaces({&"cloth": parts})
 
 
 ## 箭袋：背后斜插的皮筒 + 三支箭（尾羽朝上）。
@@ -1147,14 +1195,16 @@ static func make_player_quiver() -> ArrayMesh:
 	var wood := Color(0.36, 0.27, 0.16)
 	var feather := Color(0.68, 0.19, 0.14)
 
-	var parts: Array = []
+	var leather_parts: Array = []
+	var cloth_parts: Array = []
 	var tilt := Vector3(0.0, 0.0, 26.0)
-	parts.append(_taper(0.075, 0.06, 0.46, _xform(Vector3(0.17, 1.18, 0.17), tilt), leather, 8))
+	leather_parts.append(_taper(0.075, 0.06, 0.46, _xform(Vector3(0.17, 1.18, 0.17), tilt), leather, 8))
 	for i in 3:
 		var offset := Vector3(0.12 + float(i) * 0.045, 1.44, 0.185)
-		parts.append(_box(Vector3(0.018, 0.32, 0.018), _xform(offset, tilt), wood))
-		parts.append(_box(Vector3(0.052, 0.07, 0.012), _xform(offset + Vector3(0.0, 0.18, 0.0), tilt), feather))
-	return merge(parts)
+		leather_parts.append(_box(Vector3(0.018, 0.32, 0.018), _xform(offset, tilt), wood))
+		cloth_parts.append(_box(Vector3(0.052, 0.07, 0.012),
+			_xform(offset + Vector3(0.0, 0.18, 0.0), tilt), feather))
+	return merge_surfaces({&"leather": leather_parts, &"cloth": cloth_parts})
 
 
 ## 第三人称角色的头与兜帽。原点在世界 0，因此整块网格自带 y≈1.5 的高度。
@@ -1162,14 +1212,15 @@ static func make_player_head() -> ArrayMesh:
 	var coat_dark := Color(0.135, 0.15, 0.095)
 	var skin := Color(0.58, 0.45, 0.35)
 
-	var parts: Array = []
-	parts.append(_box(Vector3(0.19, 0.21, 0.19), _xform(Vector3(0.0, 1.53, 0.01)), skin))
-	parts.append(_box(Vector3(0.215, 0.09, 0.215), _xform(Vector3(0.0, 1.64, -0.005)), coat_dark))
-	parts.append(_box(Vector3(0.06, 0.16, 0.05), _xform(Vector3(0.0, 1.43, 0.10)), skin))
+	var skin_parts: Array = []
+	var cloth_parts: Array = []
+	skin_parts.append(_box(Vector3(0.19, 0.21, 0.19), _xform(Vector3(0.0, 1.53, 0.01)), skin))
+	skin_parts.append(_box(Vector3(0.06, 0.16, 0.05), _xform(Vector3(0.0, 1.43, 0.10)), skin))
+	cloth_parts.append(_box(Vector3(0.215, 0.09, 0.215), _xform(Vector3(0.0, 1.64, -0.005)), coat_dark))
 	# 兜帽后半圈 + 帽檐：从背后看有一个明确「戴着帽子」的轮廓
-	parts.append(_box(Vector3(0.25, 0.21, 0.16), _xform(Vector3(0.0, 1.555, -0.07)), coat_dark))
-	parts.append(_box(Vector3(0.24, 0.06, 0.07), _xform(Vector3(0.0, 1.65, 0.11)), coat_dark))
-	return merge(parts)
+	cloth_parts.append(_box(Vector3(0.25, 0.21, 0.16), _xform(Vector3(0.0, 1.555, -0.07)), coat_dark))
+	cloth_parts.append(_box(Vector3(0.24, 0.06, 0.07), _xform(Vector3(0.0, 1.65, 0.11)), coat_dark))
+	return merge_surfaces({&"skin": skin_parts, &"cloth": cloth_parts})
 
 
 ## 手臂：原点在肩，整条沿 -Y 垂下，方便绕肩摆动。
@@ -1178,13 +1229,17 @@ static func make_player_arm() -> ArrayMesh:
 	var skin := Color(0.58, 0.45, 0.35)
 	var leather := Color(0.115, 0.082, 0.055)
 
-	var parts: Array = []
-	parts.append(_box(Vector3(0.09, 0.30, 0.11), _xform(Vector3(0.0, -0.15, 0.0)), coat))
-	parts.append(_box(Vector3(0.08, 0.27, 0.095), _xform(Vector3(0.0, -0.43, 0.015)), coat))
+	var cloth_parts: Array = []
+	var leather_parts: Array = []
+	var skin_parts: Array = []
+	cloth_parts.append(_box(Vector3(0.09, 0.30, 0.11), _xform(Vector3(0.0, -0.15, 0.0)), coat))
+	cloth_parts.append(_box(Vector3(0.08, 0.27, 0.095), _xform(Vector3(0.0, -0.43, 0.015)), coat))
 	# 护腕：前臂上一圈皮子，剪影上多一个断点
-	parts.append(_box(Vector3(0.095, 0.14, 0.105), _xform(Vector3(0.0, -0.36, 0.01)), leather))
-	parts.append(_box(Vector3(0.075, 0.09, 0.085), _xform(Vector3(0.0, -0.60, 0.02)), skin))
-	return merge(parts)
+	leather_parts.append(_box(Vector3(0.095, 0.14, 0.105), _xform(Vector3(0.0, -0.36, 0.01)), leather))
+	skin_parts.append(_box(Vector3(0.075, 0.09, 0.085), _xform(Vector3(0.0, -0.60, 0.02)), skin))
+	return merge_surfaces({
+		&"cloth": cloth_parts, &"leather": leather_parts, &"skin": skin_parts,
+	})
 
 
 ## 腿：原点在髋，沿 -Y 到靴底（约 -0.95 m）。
@@ -1192,13 +1247,14 @@ static func make_player_leg() -> ArrayMesh:
 	var trouser := Color(0.145, 0.145, 0.115)
 	var leather := Color(0.115, 0.082, 0.055)
 
-	var parts: Array = []
-	parts.append(_box(Vector3(0.155, 0.42, 0.19), _xform(Vector3(0.0, -0.21, 0.0)), trouser))
-	parts.append(_box(Vector3(0.13, 0.36, 0.17), _xform(Vector3(0.0, -0.60, -0.02)), trouser))
+	var cloth_parts: Array = []
+	var leather_parts: Array = []
+	cloth_parts.append(_box(Vector3(0.155, 0.42, 0.19), _xform(Vector3(0.0, -0.21, 0.0)), trouser))
+	cloth_parts.append(_box(Vector3(0.13, 0.36, 0.17), _xform(Vector3(0.0, -0.60, -0.02)), trouser))
 	# 靴口外翻：脚踝处加一圈，腿的剪影才不会是一根直管子
-	parts.append(_box(Vector3(0.185, 0.08, 0.21), _xform(Vector3(0.0, -0.70, -0.03)), leather))
-	parts.append(_box(Vector3(0.15, 0.14, 0.235), _xform(Vector3(0.0, -0.88, -0.04)), leather))
-	return merge(parts)
+	leather_parts.append(_box(Vector3(0.185, 0.08, 0.21), _xform(Vector3(0.0, -0.70, -0.03)), leather))
+	leather_parts.append(_box(Vector3(0.15, 0.14, 0.235), _xform(Vector3(0.0, -0.88, -0.04)), leather))
+	return merge_surfaces({&"cloth": cloth_parts, &"leather": leather_parts})
 
 
 ## 箭矢：细杆 + 箭头 + 尾羽。

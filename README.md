@@ -40,8 +40,22 @@
 - **第三人称视角（默认）**：相机挂在角色后上方的弹簧臂上，玩家看得见自己的角色；
   V 键切换第一 / 第三人称，右键瞄准自动切到第一人称（弓的视图模型与手部只在那时显示）。
   准星只在第一人称出现——第三人称下它正好压在角色后脑勺上
-- **第三人称角色有步态**：拆件网格（躯干 / 头 / 手臂 / 腿），按速度摆四肢、迈步抬脚、转身拧腰、
-  蹲下压缩、离地收腿；蓄力时把弓抬起来
+- **第三人称角色**：拆件网格（躯干 / 头 / 手臂 / 腿 + 斗篷 / 箭袋 / 兜帽 / 护腕 / 靴口），
+  按速度摆四肢、迈步抬脚、转身拧腰、蹲下压缩、离地收腿；蓄力时举弓；脚下有接触阴影。
+  剪影配件让面数从 288 涨到约 540——低多边形风格里，「像不像个人」先看轮廓，不是面数
+- **构图**：相机 3.0 m、右肩后偏 0.45 m；1.8 m 角色在 75° FOV 下占屏约 38%
+  （原来 3.8 m 正后方时约 31%）
+- **角色是 Blender 程序化生成的骨骼模型**：`tools/gen_character.py` 调 Blender 后台构建
+  `ranger.glb`（288 顶点 / 18 骨骼 / 3 材质面 / 5 段动作 idle·walk·run·crouch·aim），
+  运行时按速度、蹲伏、举弓切动画并带 0.2 s 混合；同参数重跑 sha256 一致。
+  没有 GLB 时自动退回程序化拆件角色（`ThirdPersonBody._build_procedural`）
+- **角色材质分层**：布料 / 皮革 / 皮肤三套材质（roughness 0.95 / 0.55 / 0.72，specular 各不相同），
+  网格按材质分 surface、顶点色只负责 albedo，并按高度烘焙了一层假 AO（脚踝 0.72 → 胸口 1.0）。
+  只有一张材质时，袖子到手套会是同一块塑料的高光
+- **程序化细节贴图**：`tools/gen_character_textures.py` 生成 512² 的织纹 / 皮革颗粒+裂纹 / 皮肤贴图，
+  角色材质用 **triplanar** 采样（盒体没有可用 UV，展 UV 不如按世界坐标投影），
+  贴图只做 detail、颜色仍由顶点色决定
+- **轮廓光**：角色专用视觉层 + 一盏只照该层的冷色补光；第三人称下角色边缘不会糊进背景
 - **台阶与镜头**：`_try_step_up()` 让 0.3 m 以下的台阶直接迈上去（`test_move` 三段判定，陡壁不会「爬」）；
   近景与稀疏带（半径 5 圈）的树都有 `camera_blocker` 碰撞层，弹簧臂不会钻进树干；
   着色器按「相机 → 角色」胶囊做**真遮挡淡出**，挡在角色前面的树才变透明
@@ -298,6 +312,12 @@ python tools\forest_generator\main.py --build --build-keys pine_0
 
 # 森林管线：Python 侧测试
 python -m pytest tools\forest_generator\tests -q
+
+# 角色细节贴图（512² 织纹 / 皮革 / 皮肤，triplanar 用）
+python tools\gen_character_textures.py
+
+# 角色骨骼模型（Blender 后台构建 GLB，18 骨骼 / 5 段动作）
+python tools\gen_character.py
 
 # 森林管线：目视对比管线产的 pine_0 与 PropKit 程序化的 pine_1
 & $env:GODOT_EXE --path game res://tests/capture_asset.tscn
