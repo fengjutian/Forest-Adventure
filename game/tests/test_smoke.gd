@@ -43,6 +43,8 @@ func _ready() -> void:
 	_test_mouse_capture()
 	await _test_player_grounding()
 	await _test_chunked_world()
+	await _test_chunk_scatter_ranges()
+	await _test_collision_queue_invariant()
 	await _test_first_person_motion()
 	await _test_view_model_world_isolation()
 	_test_crosshair_centered()
@@ -60,6 +62,7 @@ func _ready() -> void:
 	_test_save_load_round_trip()
 	_test_migration()
 	_test_backup()
+	_test_world_seed_scoping()
 	await _test_m2_content()
 
 	_finish()
@@ -288,6 +291,95 @@ func _test_chunked_world() -> void:
 
 	for enemy in enemies:
 		(enemy as Node).set_physics_process(true)
+
+
+## 植被候选格的归属：相邻区块的格区间不得相交，且每个区间里的格心都落在本块内。
+##
+## 回归用例（world_chunk.gd 的 cell_range）：旧写法是闭区间 `range(floor(org/C),
+## floor((org+size)/C) + 1)`。4.2 m 的格与 64 m 的区块除不尽，`(org+size)/C`
+## 不是整数，末尾那一格的中心其实已经在相邻区块里，两边各生成一次 ——
+## 接缝附近就成对多出树和草。这条断言不依赖渲染，帧率再低也拦得住。
+func _test_chunk_scatter_ranges() -> void:
+	var org := -512.0
+	var size := 64.0
+	for cell: float in [WorldChunk.TREE_CELL, WorldChunk.GRASS_CELL]:
+		var previous_max := -2147483647
+		var outside := 0
+		var covered := 0
+		var expected := 0
+		for step in 32:
+			var origin := org + step * size
+			var span := WorldChunk.cell_range(origin, size, cell)
+			_assert(span.x <= span.y,
+				"格区间非空（%.1f m 格，起点 %.1f）" % [cell, origin])
+			_assert(span.x > previous_max,
+				"相邻区块的格区间不相交（%.1f m 格，起点 %.1f）" % [cell, origin])
+			previous_max = span.y
+
+			for index in range(span.x, span.y + 1):
+				var center := (float(index) + 0.5) * cell
+				covered += 1
+				if center < origin or center >= origin + size:
+					outside += 1
+
+			# 独立枚举：格心落在 [origin, origin + size) 的格一共该有几个
+			var first := int(floor(origin / cell)) - 2
+			var last := int(floor((origin + size) / cell)) + 2
+			for index in range(first, last + 1):
+				var check_center := (float(index) + 0.5) * cell
+				if check_center >= origin and check_center < origin + size:
+					expected += 1
+
+		_assert(outside == 0, "区间内的格心都在本块内（%.1f m 格，越界 %d 个）" % [cell, outside])
+		_assert(covered == expected,
+			"本块内的格一个不漏（%.1f m 格，%d / %d）" % [cell, covered, expected])
+
+
+## 碰撞队列不变量：`collision_pending` 为真的区块，坐标必须仍在碰撞队列里。
+##
+## 回归用例（chunked_world.gd 的 _clear_collision_pending）：`_refresh()` 每次都会
+## 清空三条队列。若清队列时不复位 pending，被排进队列、还没轮到 `_pump()` 取走的区块
+## 就会永久停在 `pending = true`，此后既不会重新入队、也永远不会建碰撞 ——
+## 那块地形走进去就是掉出世界。触发条件是「一次刷新排了 ≥2 块 + 刷新比泵快」，
+## 帧率越低越容易命中，所以必须有一条不靠帧率的断言。
+func _test_collision_queue_invariant() -> void:
+	var world := _find_world()
+	if world == null:
+		_fail("分块世界未加载，无法检查碰撞队列")
+		return
+
+	# 连续刷新两次：第一次把多块排进碰撞队列，第二次在 _pump() 取走之前就把它清空。
+	world._refresh(world.get_player_chunk())
+	world._refresh(world.get_player_chunk())
+
+	var queue: Array = world.get("_collision_queue")
+	var queued := {}
+	for coord in queue:
+		queued[coord] = true
+
+	var orphans := 0
+	for coord in world.get_loaded_chunk_coords():
+		var chunk: WorldChunk = world.get_chunk(coord)
+		if chunk != null and chunk.collision_pending and not queued.has(coord):
+			orphans += 1
+	_assert(orphans == 0, "没有「pending 却不在碰撞队列」的孤儿区块（%d 块）" % orphans)
+
+	# 反向检查：近圈里该有碰撞却没有的区块，必须都还在队列里等着建。
+	# 旧实现里这类区块会带着 pending = true 永远等不到下一次入队，这里就会漏出来。
+	#
+	# 注意不要在这里调 _pump() 把队列跑空：_pump() 同时会同步构建地形与植被区块，
+	# 队列里还排着整个同心环，一次测试能把几十块世界建出来，跑几分钟。
+	var anchor := world.get_player_chunk()
+	var uncovered := 0
+	for coord in world.get_loaded_chunk_coords():
+		var chunk: WorldChunk = world.get_chunk(coord)
+		if chunk == null:
+			continue
+		if world._chebyshev(coord, anchor) > world.collision_radius_chunks:
+			continue
+		if not chunk.has_collision() and not queued.has(coord):
+			uncovered += 1
+	_assert(uncovered == 0, "缺碰撞的近圈区块都在队列里（漏 %d 块）" % uncovered)
 
 
 ## 找到第一人称视图模型的根节点。
@@ -639,6 +731,35 @@ func _test_backup() -> void:
 	SaveManager.save_game(0)
 	_assert(FileAccess.file_exists("user://saves/slot_0.json.bak"), "已生成上一版本备份")
 	_assert(not FileAccess.file_exists("user://saves/slot_0.json.tmp"), "临时文件已清理")
+
+
+## 区块改动的种子归属：换世界不能把旧改动套到新地形上。
+##
+## 改动表是 "x,z" → {no_vegetation: ...} 这样按坐标存的。同样的键在新种子下
+## 指向完全不同的地理特征，沿用旧表等于把 A 世界砍掉的树搬到 B 世界。
+func _test_world_seed_scoping() -> void:
+	var original_seed := GameState.world_seed
+	var key := Vector2i(3, 4)
+
+	GameState.set_world_seed(original_seed + 1)
+	GameState.mark_chunk_modified(key, {"no_vegetation": true})
+	_assert(GameState.has_chunk_modification(key), "同种子下区块改动被记录")
+
+	# 同一个种子再设一次：不应误删
+	GameState.set_world_seed(original_seed + 1)
+	_assert(GameState.has_chunk_modification(key), "同种子重设不清空改动")
+
+	GameState.set_world_seed(original_seed + 2)
+	_assert(not GameState.has_chunk_modification(key), "换种子后旧世界的区块改动被丢弃")
+
+	GameState.mark_chunk_modified(key, {"no_vegetation": true})
+	GameState.clear_chunk_modification(key)
+	_assert(not GameState.has_chunk_modification(key), "单个区块改动可单独撤销")
+
+	# 恢复现场：种子变更会顺手清空改动表，这里再清一次保证不污染后续用例
+	GameState.set_world_seed(original_seed)
+	GameState.clear_chunk_modifications()
+	_assert(GameState.world_seed == original_seed, "世界种子已恢复")
 
 
 ## 战斗闭环：装备 → 射箭 → 命中 → 敌人受伤死亡 → 掉落 → 拾取。

@@ -102,6 +102,29 @@ func clear_chunk_modifications() -> void:
 	chunk_modifications.clear()
 
 
+## 撤销单个区块的改动记录（例如把这块地形恢复成生成器的原始样子）。
+func clear_chunk_modification(coord: Vector2i) -> void:
+	chunk_modifications.erase(chunk_key(coord))
+
+
+## 设置世界种子。
+##
+## 区块改动记录的是「在某个种子生成的地形上做过什么」。换种子 = 换世界：
+## 旧改动必须一起作废，否则 A 世界砍掉的树、清空的植被会被套到 B 世界的新地形上
+## （同样的 "x,z" 键指向完全不同的地理特征）。
+##
+## 读档不走这里：存档里的 `seed` 与 `modifications` 是同一份快照，
+## 由 `from_dict()` 原子写入，两者必然同属一个世界。
+func set_world_seed(value: int) -> void:
+	if value == world_seed:
+		return
+	var dropped := chunk_modifications.size()
+	world_seed = value
+	if dropped > 0:
+		chunk_modifications.clear()
+		GameLog.info("世界种子变更，丢弃旧世界的区块改动", {"seed": value, "dropped": dropped})
+
+
 func chunk_key(coord: Vector2i) -> String:
 	return "%d,%d" % [coord.x, coord.y]
 

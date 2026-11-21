@@ -23,6 +23,7 @@ WORLD_CHUNK = REPO_ROOT / "game" / "scripts" / "world" / "world_chunk.gd"
 PROP_KIT = REPO_ROOT / "game" / "scripts" / "world" / "prop_kit.gd"
 CHUNKED_WORLD = REPO_ROOT / "game" / "scripts" / "world" / "chunked_world.gd"
 CAMP_BUILDER = REPO_ROOT / "game" / "scripts" / "world" / "camp_builder.gd"
+SPEC_DOC = REPO_ROOT / "docs" / "forest-pipeline-spec.md"
 
 
 def _read(path: Path) -> str:
@@ -150,3 +151,77 @@ def test_no_direct_seam_remains() -> None:
     assert set(asset_keys.keys_by_seam(asset_keys.SEAM_MESH_FOR)) | set(
         asset_keys.keys_by_seam(asset_keys.SEAM_MAKE_PROP)
     ) == set(asset_keys.ASSET_KEYS)
+
+
+# ------------------------------------------------------------------ 文档 ↔ 代码契约（§4.1）
+
+
+def _expand_key_cell(cell: str) -> list[str]:
+    """展开表格里的键单元格：``pine_0 … pine_4`` 这样的区间按序号展开。"""
+    tokens = re.findall(r"`([^`]+)`", cell)
+    if len(tokens) == 2 and "…" in cell:
+        first, last = tokens
+        prefix, _, start = first.rpartition("_")
+        last_prefix, _, end = last.rpartition("_")
+        assert prefix == last_prefix, f"区间两端前缀不一致：{cell}"
+        return [f"{prefix}_{index}" for index in range(int(start), int(end) + 1)]
+    return tokens
+
+
+def _spec_key_rows() -> list[dict]:
+    """解析 forest-pipeline-spec.md §4.1「管线必须生产的键」表。
+
+    返回每行 ``{"keys": [...], "seam": str, "variants": int}``；
+    区间行按展开后的键逐个计入，便于与代码键表整体比对。
+    """
+    text = _read(SPEC_DOC)
+    header = "| 键 | 类型 | 接缝 | 变体 |"
+    assert header in text, "§4.1 的键表表头变了，解析器需要同步"
+    lines = text[text.index(header) :].splitlines()
+
+    rows: list[dict] = []
+    for line in lines[2:]:  # 跳过表头与分隔行
+        if not line.startswith("|"):
+            break
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) < 4:
+            continue
+        keys = _expand_key_cell(cells[0])
+        assert keys, f"无法从表格行解析出键：{line}"
+        rows.append(
+            {
+                "keys": keys,
+                "seam": cells[2].strip("`"),
+                "variants": int(cells[3]),
+            }
+        )
+    return rows
+
+
+def test_spec_doc_key_table_matches_code() -> None:
+    """§4.1 表格展开后必须与 ASSET_KEYS 逐个一致（顺序也一致）。
+
+    早先版本把「表格 24 行」当成「24 个键」写进 manifest 示例与 M3-3 退出条件，
+    原因是区间行没展开。这条测试把展开规则钉死在代码里。
+    """
+    rows = _spec_key_rows()
+    flattened = [key for row in rows for key in row["keys"]]
+    assert len(rows) == 24, f"§4.1 应为 24 行，实际 {len(rows)}"
+    assert len(flattened) == 29, f"§4.1 展开后应为 29 个键，实际 {len(flattened)}"
+    assert flattened == asset_keys.ASSET_KEYS
+
+
+def test_spec_doc_seam_column_matches_code() -> None:
+    """文档的「接缝」列必须与 KEY_INFO 的 seam 一致。"""
+    for row in _spec_key_rows():
+        for key in row["keys"]:
+            assert asset_keys.KEY_INFO[key]["seam"] == row["seam"], key
+
+
+def test_spec_doc_variant_counts_match_code() -> None:
+    """文档的「变体」列必须等于该行展开后的键数。"""
+    for row in _spec_key_rows():
+        assert row["variants"] == len(row["keys"]), (
+            f"{row['keys'][0]} 那一行写 {row['variants']} 个变体，"
+            f"实际列了 {len(row['keys'])} 个键"
+        )

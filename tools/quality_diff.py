@@ -1,33 +1,176 @@
-"""量化各画质档位相对基线的像素差异，避免只凭肉眼判断「看起来差不多」。
+"""把当前截图与**已入库的基线**逐像素比对，超阈值即失败。
 
-用法：python tools/quality_diff.py
+原来的用法是「同一批截图里各档位互相比」，那只能回答「档位之间差多少」，
+回答不了「这次改动有没有把画面改坏」——因为基线和当前都是同一次跑出来的。
+
+现在分两个目录：
+
+- ``--reference``：已入库的基线（默认 ``game/tests/baselines/quality``），跟着 Git 走；
+- ``--current``：本次跑 ``tests/capture_quality.tscn`` 的产物（默认 ``build/screenshots/quality``）。
+
+两边按**同名文件**配对（``<档位>_<机位>.png``），所以基线换机器也有效——
+前提是抓图脚本把窗口尺寸钉死（见 ``capture_quality.gd`` 的 ``CAPTURE_SIZE``）。
+
+用法::
+
+    python tools/quality_diff.py                       # 只报告
+    python tools/quality_diff.py --fail-over 1.0       # 超过 1% 像素变化即失败
+    python tools/quality_diff.py --tiers q2_ssao --json
+
+退出码：0 全部在阈值内（或未设阈值）；1 有图超阈值；2 没有可比对的图。
 """
 
+from __future__ import annotations
+
+import argparse
+import json
+import sys
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
-SHOTS = ROOT / "build" / "screenshots" / "quality"
-BASE = "q0_baseline"
-TIERS = ["q1_msaa4", "q2_ssao", "q3_terrain40", "q4_terrain48"]
+DEFAULT_REFERENCE = ROOT / "game" / "tests" / "baselines" / "quality"
+DEFAULT_CURRENT = ROOT / "build" / "screenshots" / "quality"
+
+#: 单像素差异超过这个值才算「变了」，滤掉压缩噪声与一档内的细微抖动
+PIXEL_THRESHOLD = 6
 
 
-def load(tier: str, view: str) -> np.ndarray:
-    return np.asarray(Image.open(SHOTS / f"{tier}_{view}.png").convert("RGB"), dtype=np.int16)
+def _load(directory: Path, name: str) -> np.ndarray:
+    return np.asarray(Image.open(directory / name).convert("RGB"), dtype=np.int16)
 
 
-def main() -> None:
-    for view in ("camp", "path"):
-        base = load(BASE, view)
-        print(f"[{view}]")
-        for tier in TIERS:
-            other = load(tier, view)
-            diff = np.abs(base - other).mean(axis=2)
-            changed = float((diff > 6).mean() * 100.0)
-            print(f"  {tier:16s} mean_abs={diff.mean():5.2f} changed>6={changed:5.2f}%  max={diff.max():3.0f}")
+def _split_name(name: str) -> tuple[str, str]:
+    """``q2_ssao_camp.png`` → ``("q2_ssao", "camp")``。档位名里允许有下划线。"""
+    stem = Path(name).stem
+    tier, _, view = stem.rpartition("_")
+    return tier, view
+
+
+def compare(
+    reference: Path,
+    current: Path,
+    tiers: list[str] | None = None,
+) -> list[dict]:
+    """按同名文件配对比对。缺失或不一致的文件记进 ``skipped``。"""
+    results: list[dict] = []
+    if not reference.is_dir():
+        return [{"file": "-", "skipped": f"基线目录不存在：{reference}"}]
+
+    for path in sorted(reference.glob("*.png")):
+        tier, view = _split_name(path.name)
+        if tiers and tier not in tiers:
+            continue
+        try:
+            base = _load(reference, path.name)
+        except OSError as exc:
+            results.append({"file": path.name, "skipped": f"基线读取失败：{exc}"})
+            continue
+
+        try:
+            other = _load(current, path.name)
+        except FileNotFoundError:
+            results.append({"file": path.name, "skipped": "本次没有这张图"})
+            continue
+        except OSError as exc:
+            results.append({"file": path.name, "skipped": f"当前图读取失败：{exc}"})
+            continue
+
+        if other.shape != base.shape:
+            results.append(
+                {
+                    "file": path.name,
+                    "skipped": f"尺寸不一致 {other.shape} != {base.shape}",
+                }
+            )
+            continue
+
+        diff = np.abs(base - other).mean(axis=2)
+        results.append(
+            {
+                "file": path.name,
+                "tier": tier,
+                "view": view,
+                "mean_abs": float(diff.mean()),
+                "changed_percent": float((diff > PIXEL_THRESHOLD).mean() * 100.0),
+                "max": float(diff.max()),
+            }
+        )
+    return results
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="画质截图与入库基线的像素差异")
+    parser.add_argument(
+        "--reference",
+        metavar="DIR",
+        default=str(DEFAULT_REFERENCE),
+        help="已入库的基线目录（默认 game/tests/baselines/quality）",
+    )
+    parser.add_argument(
+        "--current",
+        metavar="DIR",
+        default=str(DEFAULT_CURRENT),
+        help="本次抓图目录（默认 build/screenshots/quality）",
+    )
+    parser.add_argument(
+        "--tiers",
+        metavar="LIST",
+        default=None,
+        help="只比这些档位，逗号分隔（默认比对基线里出现的全部档位）",
+    )
+    parser.add_argument(
+        "--fail-over",
+        metavar="PCT",
+        type=float,
+        default=None,
+        help="任一图 changed 百分比超过该值即返回 1（不设则只打印）",
+    )
+    parser.add_argument("--json", action="store_true", help="以 JSON 输出结果")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    reference = Path(args.reference)
+    current = Path(args.current)
+    tiers = [t.strip() for t in args.tiers.split(",") if t.strip()] if args.tiers else None
+
+    results = compare(reference, current, tiers)
+    compared = [r for r in results if "skipped" not in r]
+
+    if args.json:
+        print(json.dumps(results, ensure_ascii=False, indent=2))
+    else:
+        for row in results:
+            if "skipped" in row:
+                print(f"  {row['file']:28s} 跳过：{row['skipped']}")
+                continue
+            print(
+                f"  {row['file']:28s} mean_abs={row['mean_abs']:6.2f} "
+                f"changed>{PIXEL_THRESHOLD}={row['changed_percent']:6.2f}%  "
+                f"max={row['max']:3.0f}"
+            )
+
+    if not compared:
+        print(f"[error] {reference} 与 {current} 之间没有可比对的图", file=sys.stderr)
+        return 2
+
+    if args.fail_over is not None:
+        over = [r for r in compared if r["changed_percent"] > args.fail_over]
+        if over:
+            for row in over:
+                print(
+                    f"[error] {row['file']} 变化 {row['changed_percent']:.2f}% "
+                    f"超过阈值 {args.fail_over:.2f}%",
+                    file=sys.stderr,
+                )
+            return 1
+
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

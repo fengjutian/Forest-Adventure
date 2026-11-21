@@ -20,6 +20,8 @@ import sys
 from pathlib import Path
 
 from . import asset_keys, params
+from .budget import check_budget
+from .glb import read_resource_counts
 from .manifest import build_manifest, sha256_file, write_manifest
 from .seed import ALGORITHM_NAME, FORMULA_TEXT, derive_seed
 
@@ -141,6 +143,9 @@ def build_assets(
         tris = {}
         bounds = None
         lod0_params = None
+        # 材质 / 纹理按名字去重：多档 LOD 共用一份材质时只算一个
+        material_names: set[str] = set()
+        texture_names: set[str] = set()
 
         for lod in lods:
             build_spec = params.derive_params(base_seed, key, info, lod)
@@ -167,6 +172,9 @@ def build_assets(
                 }
             )
             tris[f"lod{lod}"] = int(report.get("tris", 0))
+            glb_materials, glb_textures = read_resource_counts(glb_path)
+            material_names |= glb_materials
+            texture_names |= glb_textures
             if lod == 0:
                 bounds = {
                     "min": [round(float(v), 4) for v in report.get("bbox_min", [0, 0, 0])],
@@ -184,13 +192,40 @@ def build_assets(
                     lod0_params or {}, entry.get("collision", "none")
                 ),
                 "tags": list(entry.get("tags") or []),
-                "materials": 0,
-                "textures": 0,
+                "materials": len(material_names),
+                "textures": len(texture_names),
             }
         )
         seed_report_assets.append(
             {"key": key, "seed": derive_seed(base_seed, key), "lods": lods}
         )
+
+    # 预算闸门：在安装之前拦下超预算的批次。
+    #
+    # 位置是刻意的：Blender 已经跑完（花了时间），但产物还没进目标目录，
+    # 所以超预算 = 本次白跑，上一版有效产物与 manifest 原样保留。
+    # §3.3 的口径是「超预算即失败，不静默截断」——不裁 LOD、不丢材质。
+    budget = spec.get("budget")
+    if isinstance(budget, dict):
+        budget_stats = [
+            {
+                "key": entry["key"],
+                "tris": entry.get("tris") or {},
+                "materials": int(entry.get("materials") or 0),
+                "textures": int(entry.get("textures") or 0),
+                "bytes": sum(int(f["bytes"]) for f in entry.get("files") or []),
+            }
+            for entry in manifest_assets
+        ]
+        budget_issues = check_budget(budget, budget_stats)
+        if budget_issues:
+            details = "\n".join(
+                f"  [{issue['level']}] {issue['path']}: {issue['message']}"
+                for issue in budget_issues
+            )
+            raise BuildError(
+                "资产超出资源预算，本次构建不安装任何产物：\n" + details
+            )
 
     manifest = build_manifest(
         spec=spec,

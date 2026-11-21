@@ -507,6 +507,11 @@ game/assets/generated/
 P0 / P1 阻断构建（`development-plan.md` §5：垂直切片发布前必须清除所有 P0/P1 缺陷）。
 P2 记录到日志不阻断。
 
+> **材质 / 纹理计数口径**：`materials` / `textures` 由 `lib/glb.py` 直接读 GLB 的 JSON chunk 统计
+> （按名字去重，多档 LOD 共用材质只算一个），不再写死 0。
+> 当前导出侧是 `export_materials="NONE"`（顶点色 + 运行时共享材质），所以真实产物是 0 / 0 ——
+> 检查项 9 因此恒真，这是**设计结果**，不是接线缺失；接入材料库后数字会自动进预算。
+
 ### 检查器自身的可靠性
 
 检查器必须有一个**已知会失败的夹具**（故意越界的 manifest），

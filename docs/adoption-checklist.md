@@ -1,0 +1,125 @@
+# 可借鉴实践落地清单
+
+- 版本：V1.0
+- 用途：把「这个项目里哪些做法值得学」从评审意见变成**可勾选、可验收、有代码落点**的清单。
+- 适用对象：本仓库（Forest-Adventure），以及任何想复用这些做法的 Godot / 程序化内容项目。
+
+## 0. 怎么用这份清单
+
+1. 每条都有**唯一编号**（`A1`…`D5`）、**做法**、**在本仓库的落点**、**现状**、**验收判据**。
+2. 「现状」只有三种取值：
+   - ✅ 已落地：代码与测试都在，判据可直接跑。
+   - 🟡 部分：有实现但有缺口，缺口写在该行「现状」里。
+   - ⬜ 未落地：只有设计文档或只有代码骨架。
+3. 「验收判据」必须是**能跑的命令**或**能对着代码指认的位置**。
+   写不出判据的做法不进清单——那是个人偏好，不是工程实践。
+4. 改动完成后回填「现状」，并在 §5 追加一条变更记录；**不要**在正文里写「共 257 项」这类会漂移的数字。
+
+判定一条做法值不值得借鉴，只看三条：
+
+| 判据 | 含义 | 反例 |
+|---|---|---|
+| 可验证 | 能给出命令、断言或对照图，而不是「感觉更稳」 | 「加了分层架构所以更好维护」 |
+| 可迁移 | 换引擎、换题材仍成立 | 「Godot 的 `@export` 真好用」 |
+| 失败可见 | 出错时会报错、会非零退出、会留下证据 | 静默截断、静默回退、日志里一句 warning |
+
+## 1. 清单总表
+
+图例：✅ 已落地 · 🟡 部分 · ⬜ 未落地
+
+### A. 架构：把「连续」变成「采样」
+
+| 编号 | 做法 | 落点 | 现状 | 验收判据 |
+|---|---|---|---|---|
+| A1 | **全局高度真相**：整片世界只有一个 `height_at(x,z)`，地形网格、碰撞、植被落地、角色贴地全部采样它；相邻区块在边界取同一世界坐标 ⇒ 接缝结构上不可能裂，不需要缝合算法或边界遮罩 | `game/scripts/world/terrain_field.gd`、`world_chunk.gd:98-102`、`chunked_world.gd:116` | ✅ | 任取相邻两块的公共边界顶点，`height_at` 返回值相同；`test_smoke.gd` 的 `_test_chunked_world` 对区块重建一致性有断言 |
+| A2 | **存档 = 种子 + 稀疏改动**：只存 `{seed, {"x,z": {...}}}`，同种子重建、异种子整图重建 | `game/autoload/game_state.gd` 的 `set_world_seed()`、`chunked_world.gd` 的 `_on_game_loaded()` | ✅ | 换种子会连带作废旧世界的区块改动（同一个 `"x,z"` 在新地形上指向完全不同的地理特征）；`test_smoke.gd` 的 `_test_world_seed_scoping` 断言同种子保留、换种子清空、单块可撤销。旧存档缺 `seed` 字段时按当前种子沿用并记 warning——无法证实归属，但不能扔掉玩家修改 |
+| A3 | **随机与加载顺序解耦**：区块种子 = `world_seed ^ x*73856093 ^ y*19349663`，形态种子用 FNV-1a；重建多少次、从哪个方向走进去，结果一致 | `chunked_world.gd:223-225`、`seed_util.gd` | ✅ | `test_smoke.gd` 比较同区块两次生成的 `signature()`；`python tools/forest_generator/main.py --check-golden` |
+| A4 | **分帧预算 + 优先级队列**：碰撞 > 地形 > 植被，共享每帧 3 ms 软预算；碰撞不进预算队列（脚下必须先能站人） | `chunked_world.gd` 的 `_pump()` / `_clear_collision_pending()` | ✅ | `bench_world` 打印最差帧；`test_smoke.gd` 的 `_test_collision_queue_invariant` 断言「pending ⇒ 仍在队列里」，T1 修复前会漏出 9 块孤儿 |
+| A5 | **全局格点唯一归属**：一个候选格只属于一个区块，密度用跨块共享的低频噪声调制，避免边界密度突变 | `world_chunk.gd` 的 `build_vegetation()` / `_build_ground_cover()` / `cell_range()` | ✅ | `cell_range()` 取半开区间；`test_smoke.gd` 的 `_test_chunk_scatter_ranges` 断言相邻区块格区间不相交、块内格不漏，T2 修复前 128 条边界断言全红 |
+
+### B. 内容管线：把「随机」变成「可复现」
+
+| 编号 | 做法 | 落点 | 现状 | 验收判据 |
+|---|---|---|---|---|
+| B1 | **AI 只产 SceneSpec**：不执行模型给的代码；schema 层（类型/范围）+ 语义层（跨字段规则）两层校验；失败按 0/1/2 分退出码 | `tools/forest_generator/lib/spec.py`、`main.py:13` | ✅ | `python tools/forest_generator/main.py --validate <非法 spec>` 退出码 1；坏 JSON 退出码 2 |
+| B2 | **预算闸门**：超预算即失败，不静默截断 | `lib/budget.py`、`lib/build.py`、`lib/glb.py` | ✅ | 安装前调用 `check_budget`；三角面取构建报告，materials / textures 由 `lib/glb.py` **直接读 GLB 的 JSON chunk** 统计（按名字去重，顶点色流程下实测 0 / 0）。用例覆盖超三角面、超材质、预算内三种情况 |
+| B3 | **按资产键局部重建 + staging + manifest 最后写**：单个资产重做不波及其它产物；失败不覆盖上一版 | `lib/build.py` 的 `build_assets()` / `_install()` | ✅ | `--build-keys pine_0` 只改 `pine_0` 的 GLB；`test_build.py::test_failed_build_keeps_previous_output` 断言失败后旧 manifest 原样保留 |
+| B4 | **逐字节稳定**：时间戳由调用方注入（库内不读时钟）、`sorted()` 遍历、浮点按位 round、`newline=""` 防换行翻译、sha256 分块 | `lib/manifest.py`、`lib/build.py` 的 `build_assets()` | ✅ | `test_build.py::test_same_seed_rebuilds_identical_bytes` 断言同 seed 两次构建的 manifest 全等 |
+| B5 | **黄金向量三方复现**：Python 与 GDScript 各自对同一份独立算出的 fixture 断言，而不是互相比较 | `lib/seed.py:11-12`、`game/tests/fixtures/seed_golden.json` | ✅ | `main.py --check-golden`；`test_seed.py` 断言重建的 fixture 逐字节相等 |
+| B6 | **契约测试反查运行时源码**：测试去读 `world_chunk.gd` / `prop_kit.gd` 的常量与 match 分支，键表与运行时不一致就失败 | `test_asset_keys.py` 的 `test_*_match_*` 系列 | ✅ | `python -m pytest tools -q`；本次追加「文档 §4.1 表格 ↔ 代码键表」契约（T5） |
+| B7 | **零依赖 schema 校验器**：不引第三方库，并用标准库交叉验证 | `lib/jsonschema_mini.py` | ✅ | `test_jsonschema_mini.py` 与 `jsonschema` 包对同一批用例结果一致（无该包时跳过） |
+
+### C. 工程方法：把「做完了」变成「可验收」
+
+| 编号 | 做法 | 落点 | 现状 | 验收判据 |
+|---|---|---|---|---|
+| C1 | **完成定义 + 里程碑退出条件 + P0–P3 缺陷等级**：功能要同时满足行为对、错误路径有处理、关键状态可存读、有测试、不破预算、文档已同步才算完成 | `docs/development-plan.md:144-179` | ✅ | 每个里程碑都有「交付 / 退出条件」两段 |
+| C2 | **决策登记制**：裁决 + 理由 + **被否决的方案** + 否决成本 + 签字；冲突显式登记为「已知待裁决」，不在代码里偷偷裁决 | `docs/forest-pipeline-spec.md` §2、`README.md:309-318` | ✅ | D1 决策表；根 README 的「已知待裁决事项」 |
+| C3 | **零框架冒烟当门禁**：单文件 + `_assert/_fail` + 累计计数 + `quit(0/1)`，构建脚本数 PASS/FAIL 兜底 | `game/tests/test_smoke.gd` 的 `_assert()` / `_finish()` | ✅ | `godot --headless --path game res://tests/test_smoke.tscn` 退出码 0 |
+| C4 | **固定机位视觉门禁**：锁时间天气、冻结玩家、预热 30 帧、窗口钉死 1280×720，同机位抓图；本次截图与**入库基线**逐像素比对 | `game/tests/capture_quality.gd`、`tools/quality_diff.py`、`game/tests/baselines/quality/` | ✅ | `capture_quality.tscn` 产出 5 档 × 2 机位；`python tools/quality_diff.py --fail-over 1.0` 比对基线，超阈值退出码 1。基线是 2 张 `q2_ssao`（项目默认的 MSAA4+SSAO），改画面必须连同基线一起提交 |
+| C5 | **性能基准脚本**：瞬移穿越全图、逐帧计时、打印 avg / worst / 最差 step | `game/tests/bench_world.gd` | ✅ | `godot --headless --path game res://tests/bench_world.tscn` |
+| C6 | **一条命令构建**：自动定位引擎、首次导入兜底、无导出模板时降级 `-SkipExport` | `tools/run.ps1`、`tools/build_windows.ps1` | ✅ | 新克隆仓库 `.\tools\build_windows.ps1 -SkipExport` 可跑通 |
+
+### D. 代码模式：小但好用的四个
+
+| 编号 | 做法 | 落点 | 现状 | 验收判据 |
+|---|---|---|---|---|
+| D1 | **交互契约**：`can_interact / get_prompt / interact` 三方法 + 射线命中后沿父链找组件 + 按键时复验 + 用 `stable_id` 发领域事件 | `game/scripts/interaction/interactable.gd`、`interaction_system.gd:25-77` | ✅ | 拾取/设备/营火三类交互物都只实现这三个方法 |
+| D2 | **存档 provider/loader 注册制**：各模块自带片段，管理器只管组装、迁移、原子写；迁移逐级 + 死循环 guard + 强制版本递增 + 就地回写 | `game/autoload/save_manager.gd:149-232` | ✅ | `test_smoke.gd` 的 `_test_migration` / `_test_backup` |
+| D3 | **任务三分离**：`QuestDefinition` 只读设计数据 / `QuestState` 运行态 / `QuestManager` 监听领域事件按 `event_type + target` 累加进度 | `quest_definition.gd`、`quest_manager.gd:123-190` | ✅ | `camp_comm_radio.tres` 三阶段任务链在冒烟里端到端跑通 |
+| D4 | **强类型信号总线**：用 `signal` 而非字符串事件，IDE 可查发布者与参数 | `game/autoload/event_bus.gd:11-63` | ✅ | 新增事件必须在此声明，消费方 `connect` 有类型检查 |
+| D5 | **敌人基类模板方法**：固定 `_physics_process` 骨架 + `_perceive`(10 Hz 相位错开) / `_decide` / `_act` / `_steer_direction` 钩子 | `enemy_base.gd:95-302`、`wolf_enemy.gd` | ✅ | 林狼只覆写四个钩子即得群嚎、包抄、怕火；**注**：状态层并未独立成类型，物种多了分支会膨胀，别当成「真四层」照抄 |
+
+## 2. 本轮落地（T1–T8，已完成）
+
+| 编号 | 内容 | 对应清单 | 改动位置 | 结果 |
+|---|---|---|---|---|
+| T1 | 修碰撞队列死锁：`_refresh()` 清队列时复位全部 `collision_pending` | A4 | `game/scripts/world/chunked_world.gd` | ✅ 变异验证：移除修复后冒烟报「孤儿区块 9 块」、退出码 1 |
+| T2 | 修接缝重复候选格：候选格按**格心归属**取半开区间，树与地被两处都改 | A5 | `game/scripts/world/world_chunk.gd` | ✅ 变异验证：恢复闭区间后 128 条边界断言全红 |
+| T3 | 预算闸门接线：构建完成、安装之前跑 `check_budget`，超预算抛 `BuildError`，不覆盖旧产物 | B2 | `lib/build.py`、`tests/test_build.py` | ✅ 新增 2 个不依赖 Blender 的用例（超预算 / 预算内） |
+| T4 | 视觉对照加阈值：`quality_diff.py` 支持 `--fail-over` 与 `--baseline`，超阈值退出码 1 | C4 | `tools/quality_diff.py`、`tools/tests/test_quality_diff.py` | ✅ 新增 7 个用例覆盖 0/1/2 出口与尺寸不一致的跳过 |
+| T5 | 契约测试补文档侧：解析 `forest-pipeline-spec.md` §4.1 的键表（含区间展开），与 `ASSET_KEYS` 比对 | B6 | `tests/test_asset_keys.py` | ✅ 新增 3 个用例：键表、接缝列、变体数 |
+| T6 | 区块改动按世界种子归属：`set_world_seed()` 换种子即作废旧世界改动，单块可撤销 | A2 | `game/autoload/game_state.gd`、`chunked_world.gd` | ✅ 新增 `_test_world_seed_scoping`（5 条断言）；变异验证：去掉清理逻辑后只挂「换种子后丢弃」这一条、退出码 1 |
+| T7 | 材质/纹理预算接通：从 GLB 的 JSON chunk 实测统计，不再写死 0 | B2 | `lib/glb.py`、`lib/build.py`、`tests/test_glb.py` | ✅ 新增 8 个 GLB 解析用例 + 3 个构建用例（含「超材质预算即失败」） |
+| T8 | 视觉回归门禁：抓图固定分辨率、基线入库、本次图与基线逐像素比对 | C4 | `capture_quality.gd`、`quality_diff.py`、`game/tests/baselines/quality/` | ✅ 基线 2 张 `q2_ssao`；变异验证：当前图调亮 25% → changed 99.70%、退出码 1，还原后 0.00% / 0 |
+
+**验收命令**（改完必须全部通过）：
+
+```powershell
+# Python 侧：管线权限校验、预算闸门、文档契约、画质 diff 工具
+python -m pytest tools -q
+
+# Godot 侧：无头冒烟（含新增的碰撞队列与候选格断言）
+& $env:GODOT_EXE --headless --path game res://tests/test_smoke.tscn
+
+# 分块世界流式基准（最差帧仍应在预算内）
+& $env:GODOT_EXE --headless --path game res://tests/bench_world.tscn
+```
+
+本轮实测：`pytest tools -q` → **381 passed**；冒烟 → **412 项 / 0 失败 / 退出码 0**；视觉门禁自比 **0.00%**。
+
+## 3. 明确不采纳
+
+| 不采纳 | 理由 |
+|---|---|
+| 把冒烟项数写进 README / 文档 / 注释 | 一定会漂移：同一仓库里已同时存在 155 / 207 / 234 / 257 / 273 五个数字。以运行输出为准 |
+| 「文档先行到 9 篇」当模板 | 文档规模要匹配团队；真正可复用只有「决策登记」「退出条件」「已知待裁决」三类段落 |
+| 把截图 diff 直接叫「视觉回归测试」 | 基线不入库、无阈值、不返非零时，它只是人工验证。要当回归就必须有基线 + 阈值 + 失败退出 |
+| 把一次性探针脚本留在仓库根目录 | `build/*.py` 里有个人绝对路径；这类脚本要么删，要么移到 `tools/probes/` 并参数化 |
+| 认为「有测试」等于「已生效」 | `budget.py` 就是反例：实现与单测都在，`--build` 却从未调用它 |
+| 把文档当现状读 | 本仓库已有 6 处 P0/P1 级文档–代码矛盾（见 `analysis-report.html` §04）。文档是设计意图，现状以代码与测试为准 |
+
+## 4. 回填与维护约定
+
+- 新增做法：先写判据，再写实现；判据写不出来就先别进清单。
+- 改动代码导致某条判据失效：同一次提交里把该条状态改回 🟡 或 ⬜，并在 §6 记一行。
+- §1 的表格是**唯一索引**，其它文档不再重复维护同类清单。
+
+## 5. 变更记录
+
+| 日期 | 变更 | 结果（当时实测，仅作记录） |
+|---|---|---|
+| 2026-11-21 | 建立清单，登记 T1–T5 | `pytest tools -q` 354 passed；冒烟 273 项 / 0 失败 |
+| 2026-11-21 | 完成 T1–T5：碰撞队列复位、候选格半开区间、预算闸门、视觉阈值、文档表契约 | `pytest tools -q` 368 passed；冒烟 407 项 / 0 失败 / 退出码 0；bench avg 7.61 ms、worst 14.71 ms |
+| 2026-11-21 | 完成 T6–T7：区块改动按种子归属、材质/纹理预算从 GLB 实测 | `pytest tools -q` 379 passed；冒烟 412 项 / 0 失败 / 退出码 0 |
+| 2026-11-21 | 完成 T8：视觉回归门禁（固定 1280×720 抓图 + 基线入库 + 逐像素比对） | 基线自比 0.00%；调亮 25% 后 changed 99.70%、退出码 1 |

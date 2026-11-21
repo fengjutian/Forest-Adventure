@@ -8,7 +8,7 @@
 
 **M0 工程基础已完成，M1 灰盒任务链可玩，M2 战斗垂直切片（弓箭 + 林狼 + 异常守护者）已跑通，世界已扩到 1 km × 1 km 分块流式加载。**
 
-- 9 篇设计文档（见 `docs/`）
+- 设计文档与落地清单（见 [`docs/`](./docs/README.md)）
 - Godot 4 工程：输入映射、第一人称控制器、统一交互接口、背包、任务系统、版本化存档
 - **1 km × 1 km 分块世界**：全局高度场保证跨块无缝，16 × 16 个 64 m 区块按玩家位置流式加载 / 卸载，植被按块确定性生成
 - 灰盒营地场景 + 三阶段任务链（拾取保险丝 → 修复无线电 → 返回营火）
@@ -22,7 +22,7 @@
 - **隐藏地点**：松木林深处的猎人营地遗址（世界坐标 142, -168），进去即发现，发猎人笔记与护身符
 - **两个世界事件**：夜间发光植物带（引导到涌泉方向）、雨后涨水（踩石过河点被淹，东岸捷径断掉）
 - 第一人称有**完整的身体**：双手 + 两条小臂（挂在弓的视图模型上）+ 躯干与双腿（玩家本体网格），低头看得到自己的胸口和腿
-- 无头冒烟测试 257 项
+- 无头冒烟测试全绿（检查项数以运行输出为准，不在文档里写死）
 
 > **M2 代码已收尾，M3 管线的 M3-1（规格与骨架）与 M3-2（单资产端到端）都已完成。**
 > - [`docs/vertical-slice-completion.md`](./docs/vertical-slice-completion.md)
@@ -103,7 +103,12 @@
 再往上就要动物件本身：树冠加段、地形换贴图、建筑换正式资产，属于 M3/M4 的内容替换。
 
 > 对比工具：`godot --disable-vsync --path game res://tests/capture_quality.tscn` 按档位抓同机位截图
-> 并打印帧时间，`tools/quality_compare.py` 把两档裁 1:1 拼成对照图。
+> 并打印帧时间（窗口钉死 1280 × 720，否则基线换机器就对不上），
+> `tools/quality_compare.py` 把两档裁 1:1 拼成对照图。
+>
+> **视觉回归**：`python tools/quality_diff.py --fail-over 1.0` 拿本次截图和入库基线
+> `game/tests/baselines/quality/` 逐像素比，超阈值退出码 1。改了画面就要连同基线一起提交，
+> 并在提交信息里说明为什么画面该变——否则下次别人跑门禁会看到一片红。
 
 ### 战斗系统
 
@@ -159,7 +164,7 @@
 
 ```
 Forest-Adventure/
-├── docs/                    设计文档（9 篇）
+├── docs/                    设计文档 + 可借鉴实践落地清单
 ├── game/                    Godot 4 工程
 │   ├── autoload/            EventBus / GameState / SettingsManager / SaveManager
 │   ├── scenes/
@@ -217,7 +222,7 @@ Forest-Adventure/
 # 导入资源（新克隆后必须先跑一次，生成全局类缓存）
 & $env:GODOT_EXE --headless --path game --import
 
-# 无头冒烟测试（257 项检查）
+# 无头冒烟测试（退出码 0 即通过）
 & $env:GODOT_EXE --headless --path game res://tests/test_smoke.tscn
 
 # 分块世界压力测试（无头，瞬移穿越全图，打印最差帧时间）
@@ -238,8 +243,11 @@ Forest-Adventure/
 # 抓取玩家本体（略低头看胸口 / 深度低头看腿 / 蹲下三张）
 & $env:GODOT_EXE --path game res://tests/capture_body.tscn
 
-# 画质档位对比（同机位、锁时间与天气，逐档打印帧时间）
+# 画质档位对比（同机位、锁时间与天气，窗口锁 1280×720，逐档打印帧时间）
 & $env:GODOT_EXE --disable-vsync --path game res://tests/capture_quality.tscn
+
+# 视觉回归：本次截图 vs 入库基线，超 1% 像素变化即失败
+python tools\quality_diff.py --fail-over 1.0
 
 # 完整构建（导入 → 测试 → 导出）；无导出模板时用 -SkipExport
 .\tools\build_windows.ps1

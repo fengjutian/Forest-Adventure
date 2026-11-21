@@ -78,7 +78,8 @@ func _ready() -> void:
 	_painted_mat = PropKit.painted_material()
 	_sway_mat = PropKit.swaying_material()
 
-	GameState.world_seed = field.world_seed
+	# 种子变更会连带丢弃旧世界的区块改动（见 GameState.set_world_seed）
+	GameState.set_world_seed(field.world_seed)
 
 	_build_initial_chunks()
 	EventBus.game_loaded.connect(_on_game_loaded)
@@ -231,6 +232,8 @@ func _refresh(anchor_chunk: Vector2i) -> void:
 	_anchor_chunk = anchor_chunk
 	_queue.clear()
 	_veg_queue.clear()
+	# 清队列必须连带复位 pending，否则会留下没人认领的「排队中」状态（见 _clear_collision_pending）
+	_clear_collision_pending()
 	_collision_queue.clear()
 
 	# 1. 卸载走远的区块
@@ -263,6 +266,22 @@ func _refresh(anchor_chunk: Vector2i) -> void:
 		for coord in _ring_coords(anchor_chunk, ring):
 			if not _chunks.has(coord):
 				_queue.append(coord)
+
+
+## 复位所有区块的「碰撞排队中」标记。
+##
+## 只清队列不复位会留下这种区块：它被排进过碰撞队列，但还没轮到 _pump 取走，
+## 下一次 _refresh 就把队列清空了。此后它永远带着 collision_pending = true，
+## 而 `_refresh()` 只在 `not pending` 时才重新入队 —— 于是这块地形直到卸载
+## 都不会有碰撞，玩家走进去直接掉出世界。帧率越低、一次刷新排进越多块，越容易命中。
+##
+## 复位是安全的：`_refresh()` 每次都会按当前距离重新计算该谁排队，
+## 不变量因此变成「pending 为真 ⇒ 坐标仍在 _collision_queue 里」。
+func _clear_collision_pending() -> void:
+	for key in _chunks.keys():
+		var chunk: WorldChunk = _chunks[key]
+		if chunk.collision_pending:
+			chunk.collision_pending = false
 
 
 func _pump() -> void:
@@ -416,8 +435,17 @@ func _refresh_vegetation_for(chunk: WorldChunk) -> void:
 func _on_game_loaded(_slot: int) -> void:
 	var saved_seed := int(GameState.world_seed)
 	if saved_seed <= 0:
-		# 旧存档没有种子：沿用当前世界，并把它写回存档
+		# 旧存档没有种子：沿用当前世界，并把它写回存档。
+		#
+		# 这里刻意不进 set_world_seed()：那个 API 会清空区块改动，而旧存档的改动
+		# 恰恰是唯一线索——它产生时场景种子就是现在这个。只能沿用并记一条警告，
+		# 不能因为「无法证实归属」就把玩家的修改扔掉。
 		GameState.world_seed = field.world_seed
+		if not GameState.chunk_modifications.is_empty():
+			GameLog.warn("旧存档缺少世界种子，区块改动按当前种子沿用", {
+				"seed": field.world_seed,
+				"count": GameState.chunk_modifications.size(),
+			})
 	elif saved_seed != field.world_seed:
 		# 存档来自另一张地图：换种子并整世界重建
 		field.set_seed(saved_seed)

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import sys
 from pathlib import Path
@@ -175,6 +176,131 @@ def test_failed_build_keeps_previous_output(tmp_path, preset, monkeypatch):
         build_lib.build_assets(
             spec=preset, keys=["pine_0"], blender=blender, staging=staging,
             target=target, generated_at="2026-01-01T00:00:00Z",
+        )
+
+    assert read_manifest(target / "manifest.json") == {"keep": True}
+
+
+# ------------------------------------------------------------------ 预算闸门（§3.3）
+
+
+def _fake_blender(monkeypatch, tris: int, glb_bytes: bytes = b"glTF-fake") -> None:
+    """把 Blender 换成「写一个假 GLB 并返回统计」的桩，让预算逻辑可脱离 Blender 测试。
+
+    Blender 每次只构建**一个** LOD，因此 ``BUILD_JSON`` 里的 ``tris`` 是标量，
+    不是按 LOD 分组的字典——桩必须返回同样的形状。
+    """
+
+    def fake_run(_blender, _spec_path, glb_path):
+        glb_path.parent.mkdir(parents=True, exist_ok=True)
+        glb_path.write_bytes(glb_bytes)
+        return {
+            "tris": tris,
+            "bbox_min": [0.0, 0.0, 0.0],
+            "bbox_max": [0.0, 6.0, 0.0],
+        }
+
+    monkeypatch.setattr(build_lib, "_run_blender", fake_run)
+    monkeypatch.setattr(build_lib, "blender_version", lambda _blender: "5.3.0")
+
+
+def _synthetic_glb(document: dict) -> bytes:
+    """拼一个只带 JSON chunk 的最小 GLB，用来验证材质 / 纹理统计。"""
+    payload = json.dumps(document).encode("utf-8")
+    payload += b" " * ((4 - len(payload) % 4) % 4)
+    total = 12 + 8 + len(payload)
+    return (
+        b"glTF" + (2).to_bytes(4, "little") + total.to_bytes(4, "little")
+        + len(payload).to_bytes(4, "little") + b"JSON" + payload
+    )
+
+
+def test_budget_exceeded_blocks_install(tmp_path, preset, monkeypatch):
+    """超预算必须在**安装之前**失败，且不覆盖上一版产物。
+
+    budget.py 自 M3-1 起就有实现与单测，但 `--build` 从未调用它，
+    超预算的批次照样会被装进 game/assets/generated/。这个用例锁住接线。
+    """
+    spec = copy.deepcopy(preset)
+    spec["budget"]["max_tris_lod0_per_asset"] = 1
+    _fake_blender(monkeypatch, 500)
+
+    target = tmp_path / "out"
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "manifest.json").write_text('{"keep": true}\n', encoding="utf-8")
+
+    with pytest.raises(build_lib.BuildError, match="预算"):
+        build_lib.build_assets(
+            spec=spec, keys=["pine_0"], blender=tmp_path / "blender.exe",
+            staging=tmp_path / "staging", target=target,
+            generated_at="2026-01-01T00:00:00Z",
+        )
+
+    assert read_manifest(target / "manifest.json") == {"keep": True}
+    assert not (target / "meshes").exists(), "超预算时不应安装任何网格"
+
+
+def test_budget_within_limit_installs(tmp_path, preset, monkeypatch):
+    """预算内正常安装：闸门不能把合法构建也拦掉。"""
+    _fake_blender(monkeypatch, 100)
+
+    target = tmp_path / "out"
+    manifest = build_lib.build_assets(
+        spec=preset, keys=["pine_0"], blender=tmp_path / "blender.exe",
+        staging=tmp_path / "staging", target=target,
+        generated_at="2026-01-01T00:00:00Z",
+    )
+
+    assert manifest["totals"]["assets"] == 1
+    installed = read_manifest(target / "manifest.json")
+    assert installed["assets"][0]["key"] == "pine_0"
+    assert (target / "meshes" / asset_keys.glb_filename("pine_0", 0)).exists()
+
+
+def test_materials_counted_from_glb(tmp_path, preset, monkeypatch):
+    """材质 / 纹理计数必须来自 GLB 实际内容，而不是写死的 0。
+
+    这两个数字以前恒为 0，对应的两条预算因此永远不会触发。
+    """
+    payload = _synthetic_glb(
+        {
+            "materials": [{"name": "mat_a"}, {"name": "mat_b"}],
+            "textures": [{"name": "tex_a"}],
+        }
+    )
+    _fake_blender(monkeypatch, 100, payload)
+
+    manifest = build_lib.build_assets(
+        spec=preset, keys=["pine_0"], blender=tmp_path / "blender.exe",
+        staging=tmp_path / "staging", target=tmp_path / "out",
+        generated_at="2026-01-01T00:00:00Z",
+    )
+
+    entry = manifest["assets"][0]
+    assert entry["materials"] == 2
+    assert entry["textures"] == 1
+    assert manifest["totals"]["materials"] == 2
+    assert manifest["totals"]["textures"] == 1
+
+
+def test_material_budget_blocks_build(tmp_path, preset, monkeypatch):
+    """材质预算从「空转」变成真闸门：超了就在安装前失败。"""
+    spec = copy.deepcopy(preset)
+    spec["budget"]["max_materials"] = 1
+    payload = _synthetic_glb(
+        {"materials": [{"name": "mat_a"}, {"name": "mat_b"}]}
+    )
+    _fake_blender(monkeypatch, 100, payload)
+
+    target = tmp_path / "out"
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "manifest.json").write_text('{"keep": true}\n', encoding="utf-8")
+
+    with pytest.raises(build_lib.BuildError, match="预算"):
+        build_lib.build_assets(
+            spec=spec, keys=["pine_0"], blender=tmp_path / "blender.exe",
+            staging=tmp_path / "staging", target=target,
+            generated_at="2026-01-01T00:00:00Z",
         )
 
     assert read_manifest(target / "manifest.json") == {"keep": True}

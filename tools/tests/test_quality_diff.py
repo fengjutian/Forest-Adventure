@@ -1,0 +1,112 @@
+"""tools/quality_diff.py 的门禁行为测试。
+
+这个脚本的职责是「当前截图 vs 已入库基线」，必须能失败：
+一致时 0、超阈值时 1、没有可比对的图时 2。
+
+跑法：python -m pytest tools -q
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import quality_diff  # noqa: E402
+
+
+def _write(path: Path, value: int, size: tuple[int, int] = (8, 8)) -> None:
+    """写一张纯色小图；颜色值就是像素差异的来源。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(np.full((size[1], size[0], 3), value, dtype=np.uint8)).save(path)
+
+
+def _pair(tmp_path: Path, ref: int, cur: int) -> tuple[Path, Path]:
+    reference = tmp_path / "reference"
+    current = tmp_path / "current"
+    _write(reference / "q2_ssao_camp.png", ref)
+    _write(current / "q2_ssao_camp.png", cur)
+    return reference, current
+
+
+def _args(reference: Path, current: Path, *extra: str) -> list[str]:
+    return ["--reference", str(reference), "--current", str(current), *extra]
+
+
+def test_identical_images_pass(tmp_path: Path) -> None:
+    reference, current = _pair(tmp_path, 128, 128)
+    assert quality_diff.main(_args(reference, current, "--fail-over", "0")) == 0
+
+
+def test_changed_image_exceeds_threshold(tmp_path: Path) -> None:
+    reference, current = _pair(tmp_path, 10, 200)
+    assert quality_diff.main(_args(reference, current, "--fail-over", "1")) == 1
+
+
+def test_without_threshold_only_reports(tmp_path: Path) -> None:
+    """不设阈值时保持只报告，不因差异返回失败。"""
+    reference, current = _pair(tmp_path, 10, 200)
+    assert quality_diff.main(_args(reference, current)) == 0
+
+
+def test_missing_reference_dir_returns_2(tmp_path: Path) -> None:
+    assert quality_diff.main(
+        _args(tmp_path / "nope", tmp_path / "cur")
+    ) == 2
+
+
+def test_missing_current_shot_is_skipped(tmp_path: Path) -> None:
+    """基线里有、本次没跑到的图只跳过，不让整次检查失败。"""
+    reference, current = _pair(tmp_path, 128, 128)
+    (current / "q2_ssao_path.png").unlink(missing_ok=True)
+    _write(reference / "q2_ssao_path.png", 128)
+    assert quality_diff.main(_args(reference, current)) == 0
+
+
+def test_all_missing_returns_2(tmp_path: Path) -> None:
+    reference, current = _pair(tmp_path, 128, 128)
+    (current / "q2_ssao_camp.png").unlink()
+    assert quality_diff.main(_args(reference, current)) == 2
+
+
+def test_shape_mismatch_is_skipped(tmp_path: Path) -> None:
+    """尺寸不一致（换了窗口大小 / 分辨率）跳过该图，而不是拿错图硬比。"""
+    reference, current = _pair(tmp_path, 128, 128)
+    _write(current / "q2_ssao_camp.png", 128, size=(9, 8))
+    _write(current / "q2_ssao_path.png", 128)
+    _write(reference / "q2_ssao_path.png", 128)
+    assert quality_diff.main(_args(reference, current)) == 0
+
+
+def test_tier_filter(tmp_path: Path) -> None:
+    """--tiers 只比指定档位；过滤后没有可比对象应返回 2。"""
+    reference, current = _pair(tmp_path, 128, 128)
+    assert quality_diff.main(_args(reference, current, "--tiers", "q9")) == 2
+    assert quality_diff.main(_args(reference, current, "--tiers", "q2_ssao")) == 0
+
+
+@pytest.mark.parametrize("value", [0, 255])
+def test_extremes_do_not_wrap(tmp_path: Path, value: int) -> None:
+    """差值用 int16 计算，0 与 255 的差异不能因 uint8 回绕变成 1。"""
+    reference, current = _pair(tmp_path, 0, 255)
+    results = quality_diff.compare(reference, current)
+    assert results[0]["changed_percent"] == pytest.approx(100.0)
+    assert results[0]["mean_abs"] == pytest.approx(255.0)
+
+
+def test_tier_names_with_underscores_are_split_at_last_underscore(
+    tmp_path: Path,
+) -> None:
+    """档位名里有下划线（q2_ssao）也要能正确拆出机位。"""
+    reference, current = _pair(tmp_path, 128, 128)
+    (reference / "q2_ssao_path.png").unlink(missing_ok=True)
+    _write(reference / "q2_ssao_path.png", 128)
+    _write(current / "q2_ssao_path.png", 128)
+    results = quality_diff.compare(reference, current)
+    assert {r["tier"] for r in results} == {"q2_ssao"}
+    assert {r["view"] for r in results} == {"camp", "path"}

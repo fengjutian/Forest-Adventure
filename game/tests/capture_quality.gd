@@ -10,6 +10,13 @@ extends Node
 
 const OUT_DIR := "res://../build/screenshots/quality"
 
+## 固定抓图分辨率。
+##
+## 基线要进 Git，就必须与窗口大小无关：截图的分辨率由窗口决定，
+## 同一台机器改个窗口大小，像素差就会全红，看起来像「画面坏了」。
+## 这里把窗口钉死，基线才可跨会话、跨机器比对。
+const CAPTURE_SIZE := Vector2i(1280, 720)
+
 ## 取样用的两个机位：营地（建筑 + 阴影 + 近景）与林道（大量树冠边缘，最吃抗锯齿）。
 const VIEWS := [
 	{"name": "camp", "position": Vector3(0.0, 0.0, 7.5), "yaw": 0.0, "pitch": -4.0},
@@ -44,6 +51,11 @@ var _current_tier: String = ""
 
 
 func _ready() -> void:
+	# 先钉窗口尺寸，再等几帧让 viewport 按新尺寸重建
+	get_window().size = CAPTURE_SIZE
+	await get_tree().process_frame
+	get_window().size = CAPTURE_SIZE
+
 	for i in 3:
 		await get_tree().process_frame
 

@@ -237,6 +237,21 @@ func clear_vegetation() -> void:
 	vegetation_band = -1
 
 
+## 候选格按**格心归属**取半开区间：格心落在 [org, org + size) 才算本区块的格。
+##
+## 旧写法是闭区间 `range(floor(org/C), floor((org + size)/C) + 1)`。4.2 m 的格与
+## 64 m 的区块必然除不尽，`(org + size)/C` 不是整数，于是末尾那一格的中心其实
+## 已经在区块外、属于相邻区块，两边各生成一次 —— 接缝附近就成对多出树和草，
+## 与注释里的「一个格只归属一个区块」正好相反。
+##
+## 半开区间保证：同一格只在格心所属的那一块里被消费，相邻块的区间彼此不相交。
+static func cell_range(org: float, size: float, cell: float) -> Vector2i:
+	return Vector2i(
+		int(ceil(org / cell - 0.5)),
+		int(ceil((org + size) / cell - 0.5)) - 1
+	)
+
+
 ## 重建整块植被。band 只影响「摆出去多少」，不影响随机序列，
 ## 因此同一块在远景（BAND_SPARSE）和近景（BAND_FULL）看到的树是同一批。
 func build_vegetation(band: int) -> void:
@@ -265,13 +280,11 @@ func build_vegetation(band: int) -> void:
 	var rocks: Array = []
 	var shrubs: Array = []
 
-	var x0 := int(floor(org.x / TREE_CELL))
-	var z0 := int(floor(org.y / TREE_CELL))
-	var x1 := int(floor((org.x + chunk_size) / TREE_CELL))
-	var z1 := int(floor((org.y + chunk_size) / TREE_CELL))
+	var xs := cell_range(org.x, chunk_size, TREE_CELL)
+	var zs := cell_range(org.y, chunk_size, TREE_CELL)
 
-	for iz in range(z0, z1 + 1):
-		for ix in range(x0, x1 + 1):
+	for iz in range(zs.x, zs.y + 1):
+		for ix in range(xs.x, xs.y + 1):
 			var base := Vector2((float(ix) + 0.5) * TREE_CELL, (float(iz) + 0.5) * TREE_CELL)
 			var pos := base + Vector2(
 				rng.randf_range(-TREE_CELL * 0.48, TREE_CELL * 0.48),
@@ -325,13 +338,11 @@ func build_vegetation(band: int) -> void:
 
 func _build_ground_cover(rng: RandomNumberGenerator, org: Vector2) -> void:
 	var placements: Array = []
-	var x0 := int(floor(org.x / GRASS_CELL))
-	var z0 := int(floor(org.y / GRASS_CELL))
-	var x1 := int(floor((org.x + chunk_size) / GRASS_CELL))
-	var z1 := int(floor((org.y + chunk_size) / GRASS_CELL))
+	var xs := cell_range(org.x, chunk_size, GRASS_CELL)
+	var zs := cell_range(org.y, chunk_size, GRASS_CELL)
 
-	for iz in range(z0, z1 + 1):
-		for ix in range(x0, x1 + 1):
+	for iz in range(zs.x, zs.y + 1):
+		for ix in range(xs.x, xs.y + 1):
 			var base := Vector2((float(ix) + 0.5) * GRASS_CELL, (float(iz) + 0.5) * GRASS_CELL)
 			var pos := base + Vector2(
 				rng.randf_range(-GRASS_CELL * 0.48, GRASS_CELL * 0.48),
