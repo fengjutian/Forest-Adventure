@@ -44,6 +44,7 @@ func _ready() -> void:
 	await _test_player_grounding()
 	await _test_chunked_world()
 	await _test_first_person_motion()
+	await _test_view_model_world_isolation()
 	_test_hud_key_hints()
 	_test_quest_definition()
 	_test_quest_chain()
@@ -288,6 +289,22 @@ func _test_chunked_world() -> void:
 		(enemy as Node).set_physics_process(true)
 
 
+## 找到第一人称视图模型的根节点。
+##
+## 视图模型现在搬进了子视口自己的 World3D（为了让弓的零件之间能互相投影，
+## 同时绝不往游戏世界里投影），所以它不再是主相机的直接子节点，
+## "相机/BowViewModel" 这条路径已经取不到它了。
+## 优先问弓本身要（旧路径留着兜底）。
+func _view_root(bow: Bow, camera: Camera3D) -> Node3D:
+	if bow != null:
+		var root := bow.get_view_root()
+		if root != null:
+			return root
+	if camera != null:
+		return camera.get_node_or_null("BowViewModel") as Node3D
+	return null
+
+
 ## 第一人称表现：手、手臂、拉弦与走路起伏必须真的在动，而不是一把浮空的弓。
 func _test_first_person_motion() -> void:
 	var bow := _player.get_node_or_null("Bow") as Bow
@@ -299,8 +316,8 @@ func _test_first_person_motion() -> void:
 	_assert(camera != null, "玩家有第一人称相机")
 	if camera == null:
 		return
-	var view := camera.get_node_or_null("BowViewModel") as Node3D
-	_assert(view != null, "第一人称持弓挂在相机下")
+	var view := _view_root(bow, camera)
+	_assert(view != null, "第一人称持弓节点存在")
 	if view == null:
 		return
 	var pivot := view.get_node_or_null("BowPivot") as Node3D
@@ -320,8 +337,16 @@ func _test_first_person_motion() -> void:
 	# 用 charge 而不是帧数等待：无头模式帧率不稳定，按帧等会等不够。
 	_player.capture_mouse()
 	Input.action_press("aim")
-	for i in 3:
+	# 必须等举弓动作**做完**再取基准点。
+	#
+	# 举弓是有明确时长的（bow.gd 的 RAISE_TIME），举起的过程中
+	# 右手从「垂在弓把下方」一路移到弦心，那段移动和拉弦无关。
+	# 之前基准点是在举起途中取的（举起只用了 3 帧就 lerp 到大半），
+	# 断言「弦心后移」其实是拿举起途中的位置在比，语义是错的。
+	var raise_guard := 0
+	while bow.get_raise() < 0.999 and raise_guard < 600:
 		await get_tree().process_frame
+		raise_guard += 1
 	var rest := right_hand.position
 	Input.action_press("fire")
 	var guard := 0
@@ -334,7 +359,7 @@ func _test_first_person_motion() -> void:
 	_player.release_mouse()
 	_assert(drawn.distance_to(rest) > 0.003,
 		"蓄力时右手把弦拉开（位移 %.3f）" % drawn.distance_to(rest))
-	_assert(drawn.z > rest.z, "拉弦方向朝向后（弦心后移）")
+	_assert(drawn.z > rest.z, "拉弦方向朝向后（弦心后移 %.3f m）" % (drawn.z - rest.z))
 
 	# 蓄到一半松手会真的射出一支箭：等它生成后清掉，别干扰后面的射击断言
 	await get_tree().process_frame
@@ -354,6 +379,47 @@ func _test_first_person_motion() -> void:
 		max_offset = maxf(max_offset, camera.position.length())
 	Input.action_release("move_forward")
 	_assert(max_offset > 0.002, "走路时镜头有起伏（峰值 %.3f m）" % max_offset)
+
+
+## 视图模型必须活在**另一个 World3D** 里。
+##
+## 这是「弓有真自投影」和「弓绝不往游戏世界投影」能同时成立的前提：
+## Godot 4 的灯光**不按 light_cull_mask 过滤阴影投射者**（实测见 bow.gd 的注释），
+## 所以只要弓还在主世界里开着 cast_shadow，就会在地上投出弓的影子。
+##
+## 光靠截图看不出这件事（得把机位摆到特定角度才拍得到），
+## 所以在这里直接断言场景图：弓的世界 ≠ 主世界。
+func _test_view_model_world_isolation() -> void:
+	var bow := _player.get_node_or_null("Bow") as Bow
+	_assert(bow != null, "玩家身上挂着弓节点（世界隔离检查）")
+	if bow == null:
+		return
+	var camera := _player.camera
+	if camera == null:
+		return
+	var view := _view_root(bow, camera)
+	_assert(view != null, "视图模型根节点存在（世界隔离检查）")
+	if view == null:
+		return
+
+	# 弓必须渲染在独立的子视口里
+	var view_viewport := view.get_viewport()
+	_assert(view_viewport is SubViewport
+		and view_viewport != camera.get_viewport(),
+		"视图模型渲染在独立的子视口里")
+
+	# 世界必须是两个不同的 World3D
+	var main_world := camera.get_world_3d()
+	var view_world := view.get_world_3d()
+	_assert(main_world != null and view_world != null and main_world != view_world,
+		"视图模型活在独立的 World3D 里（不与游戏世界共享）")
+
+	# 合成面片必须在主世界里，否则弓的画面根本显示不出来
+	var quad := camera.get_node_or_null("BowViewQuad") as MeshInstance3D
+	_assert(quad != null, "子视口合成面片挂在主相机下")
+	if quad != null:
+		_assert(quad.get_world_3d() == main_world,
+			"合成面片在主世界里（弓的画面显示在游戏画面上）")
 
 
 ## HUD 按键提示：面板、H 开关、交互提示带按键。
@@ -570,7 +636,9 @@ func _test_combat() -> void:
 				"箭矢出膛点在射手手边（离相机 %.2f m）" % to_arrow.length())
 			_assert(to_arrow.dot(forward) > 0.5,
 				"箭矢出膛点在射手前方（前方投影 %.2f m）" % to_arrow.dot(forward))
-			var nocked := camera.get_node_or_null("BowViewModel/NockedArrow") as Node3D
+			var nocked := _view_root(bow, camera)
+			if nocked != null:
+				nocked = nocked.get_node_or_null("NockedArrow") as Node3D
 			if nocked != null:
 				var nock_gap := spawned.global_position.distance_to(nocked.global_position)
 				_assert(nock_gap < 0.3, "箭从弦上射出（距弦心 %.2f m）" % nock_gap)

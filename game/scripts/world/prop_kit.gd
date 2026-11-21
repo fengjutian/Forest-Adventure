@@ -31,6 +31,33 @@ static func shared_painted_material() -> StandardMaterial3D:
 	return _shared_painted
 
 
+## 视图模型专用材质：第一人称手里的东西单独一份。
+##
+## 全场共用的 painted_material() 把高光整个关掉了（SPECULAR_DISABLED），
+## 那是为了让几百个道具互不反射、渲染也便宜；
+## 但对手里这把弓来说，没有高光就没有「上了油的木头」和「金属镞」——
+## 弓臂、箭镞、弓弦全渲染成平涂色块，读起来像贴在屏幕上的纸。
+##
+## 这里只把高光放回来一点点：粗糙度 0.88 → 0.74，镜面强度压到 0.35。
+## 再多就变塑料，再少看不出差别。
+static func view_model_material() -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.roughness = 0.74
+	mat.metallic = 0.0
+	mat.metallic_specular = 0.35
+	return mat
+
+
+## 视图模型共用一份材质（同 shared_painted_material 的理由）。
+static var _shared_view_model: StandardMaterial3D = null
+
+static func shared_view_model_material() -> StandardMaterial3D:
+	if _shared_view_model == null:
+		_shared_view_model = view_model_material()
+	return _shared_view_model
+
+
 ## 全场共用的箭矢网格。
 ##
 ## 箭每射一支就是一个新节点；每支都重新拼一遍网格，实测在带渲染后端时
@@ -371,33 +398,141 @@ static func make_arrow_bundle() -> ArrayMesh:
 
 ## 猎弓：握把 + 上下弓臂 + 弓弦 + 搭在弦上的箭。
 ##
-## 造型按「从弓手视角看过去」设计：弓臂在 XY 平面内弯成一条弧，
-## 弓弦是一条竖直线并落在弦心 x=0，举弓瞄准时弦正好压在屏幕中心，
-## 弓身向左侧张开。弓臂上下各四段，倾角沿曲线切线递增。
+## 地上的弓道具：一把弓 + 一根弦 + 一支箭。
+##
+## 弦的长度跟着弓梢走：上下弓臂不等长（上短下长），
+## 所以弦心不在弓臂中点上，弦要往短的那边偏一点。
 static func make_bow() -> ArrayMesh:
 	var parts: Array = _bow_frame_parts()
-	parts.append(_box(Vector3(0.009, 1.32, 0.009), _xform(Vector3.ZERO), Color(0.8, 0.78, 0.72)))
+	var tip_up := bow_limb_tip_upper()
+	var tip_low := bow_limb_tip_lower()
+	var string_len := tip_up.y - tip_low.y
+	var string_mid := (tip_up.y + tip_low.y) * 0.5
+	parts.append(_box(
+		Vector3(0.009, string_len, 0.009),
+		_xform(Vector3(0.0, string_mid, 0.010)),
+		Color(0.8, 0.78, 0.72)
+	))
 	parts.append_array(_bow_arrow_parts())
 	return merge(parts)
 
 
+## 弓臂弧线（弓把 → 弓梢），画在弓的本地 **YZ 平面**上。
+##
+## 这套坐标是整个弓的基准，四样东西必须共用：
+##   - 弓臂弧线在这里（YZ 平面，z 是沿射击轴的深度，y 是高度）
+##   - 弓弦的两个端点也在这个平面上（见 bow.gd 的弓梢位置）
+##   - 箭沿本地 -Z 射出，也就是**躺在弓臂平面里**
+##
+## 为什么必须是 YZ 平面而不是原来的 XY：
+## 真弓的弓臂是朝目标方向弯的，所以「弓臂弧线 + 弓弦 + 箭轴」三者共面。
+## 之前弓臂弧线画在 XY 平面、箭却沿 Z 射出，
+## 结果箭变成一根从弓侧面横穿出来的棍子——那不是弓，是矛。
+##
+## 坐标含义：Vector2(z, y)
+##   z = 沿射击轴的深度（负值 = 更靠近目标），y = 高度
+##
+## 形状是按真弓的侧影调的：弓臂从弓把出发朝**目标方向**鼓出去，
+## 到顶端再往回勾一小段（反曲），弓梢正好落回弓弦那条线上。
+## 反曲那一段不能勾太狠——勾太长在屏幕上就是一个突兀的钩子，
+## 整把弓会读成一把折尺；0.05 m 的回勾刚好是个「反曲」的暗示。
+const BOW_LIMB_SHAPE: Array[Vector2] = [
+	Vector2(0.160, 0.072),
+	Vector2(0.124, 0.136),
+	Vector2(0.068, 0.194),
+	Vector2(0.004, 0.242),
+	Vector2(-0.048, 0.278),
+	Vector2(0.010, 0.298),
+]
+
+## 上弓臂比下弓臂短 12%。
+##
+## 真弓的上下弓臂**不等长**（上短下长），对称的弓臂在屏幕上
+## 就是一张「弓」形的贴图，看不出是件能拿的东西。
+## 顺带把弦心从弓臂的中点挪开：拉出来的 V 形弦因此不对称，
+## 那才是真弦的样子——完全对称的弦读起来像用尺子画的。
+const BOW_UPPER_LIMB_SCALE := 0.88
+
+## 弓臂的肩：弓臂绕着它转 = 弓臂被拉弯（docs/archery-and-realism.md §P2-2）。
+##
+## 网格外原点就放在肩的位置，旋转轴心才和几何对得上；
+## 放在世界原点的话转起来整条弓臂会绕着弓把甩出去。
+const BOW_SHOULDER_UPPER := Vector3(0.0, 0.068, 0.158)
+const BOW_SHOULDER_LOWER := Vector3(0.0, -0.068, 0.158)
+
+
+## 上弓梢在弓本地坐标里的位置。弓弦的上端接在这里。
+static func bow_limb_tip_upper() -> Vector3:
+	var scaled := _scale_limb_shape(BOW_LIMB_SHAPE, BOW_UPPER_LIMB_SCALE, BOW_SHOULDER_UPPER.y)
+	var tip: Vector2 = scaled.back()
+	return Vector3(0.0, tip.y, tip.x)
+
+
+## 下弓梢在弓本地坐标里的位置。弓弦的下端接在这里。
+static func bow_limb_tip_lower() -> Vector3:
+	var scaled := _scale_limb_shape(_mirror_shape(BOW_LIMB_SHAPE), 1.0, BOW_SHOULDER_LOWER.y)
+	var tip: Vector2 = scaled.back()
+	return Vector3(0.0, tip.y, tip.x)
+
+
 ## 第一人称弓：弓身（弓把 + 上下弓臂），不含弓弦和箭。
 ##
-## 第一人称持弓时，弓弦和箭要随蓄力单独移动，
-## 所以把「静态的弓」拆成一张网格，弦和箭各自成节点。
-##
-## 尺寸刻意做得比现实中的长弓小：视图模型挂在相机前方约 0.9 m，
-## 1.4 m 的真长弓在那个距离会占满整屏高度，读起来就是一根黑棍。
-## 0.58 m 的短弓加上左手真人尺寸的手，比例才对得上。
+## 合成成一张网格的旧版本还在（给地上的弓道具用）；
+## 第一人称视图模型要用拆开的三件，见下面。
 static func make_bow_frame() -> ArrayMesh:
 	return merge(_bow_frame_parts())
+
+
+## 弓把（含皮缠、箭台）。
+##
+## 单独成件是因为弓臂要能绕肩转：弓臂和弓把必须分开，
+## 否则「弓臂受力弯曲」只能靠整把弓一起歪，
+## 读起来是弓被旋转，不是弓臂被拉弯。
+static func make_bow_grip() -> ArrayMesh:
+	return merge(_bow_grip_parts())
+
+
+## 上弓臂。网格外原点在**上肩**，转它就是上弓臂被拉弯。
+static func make_bow_limb_upper() -> ArrayMesh:
+	return merge(_bow_limb_parts(
+		BOW_LIMB_SHAPE, BOW_UPPER_LIMB_SCALE, BOW_SHOULDER_UPPER
+	))
+
+
+## 下弓臂。网格外原点在**下肩**。
+static func make_bow_limb_lower() -> ArrayMesh:
+	return merge(_bow_limb_parts(
+		_mirror_shape(BOW_LIMB_SHAPE), 1.0, BOW_SHOULDER_LOWER
+	))
+
+
+## 把弓臂折线绕肩的高度缩短。
+##
+## 只缩 y（高度），z（沿射击轴的深度）不动：
+## 缩 z 会把弓梢从弦线（z = 0.010）上挪走，弓弦就接不上弓梢了。
+static func _scale_limb_shape(shape: Array[Vector2], scale: float, pivot_y: float) -> Array[Vector2]:
+	var out: Array[Vector2] = []
+	for p in shape:
+		out.append(Vector2(p.x, pivot_y + (p.y - pivot_y) * scale))
+	return out
+
+
+## 下弓臂 = 上弓臂折线关于 y = 0 的镜像。
+static func _mirror_shape(shape: Array[Vector2]) -> Array[Vector2]:
+	var out: Array[Vector2] = []
+	for p in shape:
+		out.append(Vector2(p.x, -p.y))
+	return out
 
 
 ## 弓弦：一段沿 +Y 的细方柱，运行时按「弓梢 → 弦心」摆位。
 ##
 ## 上下两段各自摆位，拉弦时折成 V 形，静止时接成一条直线。
 static func make_bow_string() -> ArrayMesh:
-	return make_limb_mesh(Color(0.38, 0.355, 0.29))
+	# 弦要暗：视图模型自带主光 + 轮廓光，
+	# 之前 0.38 的亮度在屏幕上是一条刺眼的白色电线，
+	# 比弓本身还抢眼。压到 0.11 才像一根浸过油的弦。
+	return make_limb_mesh(Color(0.11, 0.10, 0.075))
 
 
 ## 搭在弦上的箭：箭尾在原点，沿 -Z 伸出。
@@ -407,23 +542,21 @@ static func make_bow_nocked_arrow() -> ArrayMesh:
 	return merge(_bow_arrow_parts())
 
 
-## 上半支弓臂的折线（弓把 → 弓梢）。
-##
-## 弓臂先向外弯，到最宽处再向内回勾出一个弓梢——
-## 没有回勾的话，弓在屏幕上就是一根直棍，完全看不出是弓。
-const BOW_LIMB_UPPER: Array[Vector2] = [
-	Vector2(-0.115, 0.082),
-	Vector2(-0.100, 0.124),
-	Vector2(-0.074, 0.164),
-	Vector2(-0.042, 0.198),
-	Vector2(-0.006, 0.228),
-	Vector2(0.012, 0.256),
-	Vector2(-0.004, 0.280),
-	Vector2(-0.030, 0.296),
-]
-
-
+## 弓身三件（弓把 + 上下弓臂）合成一张网格：给地上的弓道具用。
 static func _bow_frame_parts() -> Array:
+	var parts: Array = []
+	parts.append_array(_bow_grip_parts())
+	parts.append_array(_bow_limb_parts(
+		BOW_LIMB_SHAPE, BOW_UPPER_LIMB_SCALE, BOW_SHOULDER_UPPER
+	))
+	parts.append_array(_bow_limb_parts(
+		_mirror_shape(BOW_LIMB_SHAPE), 1.0, BOW_SHOULDER_LOWER
+	))
+	return parts
+
+
+## 弓把（含皮缠、箭台）的几何。
+static func _bow_grip_parts() -> Array:
 	# 配色跟着场景走：森林是明亮的薄荷绿与雪白，
 	# 深棕色的弓落在这套画面里就是一根黑棍，
 	# 太浅又会被光照顶成奶白。
@@ -434,65 +567,193 @@ static func _bow_frame_parts() -> Array:
 	# 落到屏幕上才是暖木色而不是灰白塑料。
 	var wood := Color(0.26, 0.125, 0.052)
 	var wood_light := Color(0.35, 0.185, 0.082)
-	var grip := Color(0.115, 0.075, 0.048)
+	# 握把的皮缠得比木头深很多：
+	# 手套也是棕色，握把再是棕色的话手和弓就糊成一块。
+	var grip := Color(0.070, 0.048, 0.034)
+	# 皮条缠筋比皮面亮一档：暗底上的浅线条才看得出是缠上去的。
+	var strap := Color(0.145, 0.090, 0.052)
 
 	var parts: Array = []
 
-	# 弓把：竖直的一段，外面缠一圈皮条
-	parts.append(_box(Vector3(0.038, 0.15, 0.05), _xform(Vector3(-0.115, 0.0, 0.0)), wood))
-	parts.append(_box(Vector3(0.05, 0.10, 0.062), _xform(Vector3(-0.115, 0.0, 0.0)), grip))
+	# 弓把：竖直的一根柱，外面缠一圈皮条
+	# 位置在 z = 0.16（射手一侧），比弓弦那条线靠后 0.15 m
+	#
+	# 弓把整体压低：上沿只到 y = 0.075，
+	# 箭要从弓把上方掠过（箭轴在 y = 0.095），
+	# 箭杆才不会从弓把中间穿过去、在一段距离里被吞掉。
+	#
+	# 握把做成圆柱而不是方柱，理由是**手要能贴上去**：
+	# 手模里四根手指是绕着一段圆弧长的，内表面半径 0.0225 m；
+	# 握把原来是一根 52×40 mm 的方柱，角点半径 0.0304，
+	# 无论怎么转，手和杆之间都差着两三毫米——
+	# 屏幕上就是「手浮在弓旁边的一团棕色」，怎么调姿态都读不出握持。
+	# 现在皮套半径正好取 0.0225，手指内表面与它严丝合缝。
+	#
+	# 圆柱用 10 边形：低多边形风格不至于太糙，
+	# 而多边形与真圆的误差（±1.2 mm）落在 1~2 px，肉眼看不出来。
+	parts.append(_cylinder(0.0205, 0.165, _xform(Vector3(0.0, -0.0075, 0.160)), wood, 10))
+	parts.append(_cylinder(0.0225, 0.100, _xform(Vector3(0.0, -0.030, 0.160)), grip, 10))
 	# 弓把上下的「肩」：弓臂从这里长出去
-	parts.append(_box(Vector3(0.052, 0.03, 0.066), _xform(Vector3(-0.108, 0.078, 0.0)), wood_light))
-	parts.append(_box(Vector3(0.052, 0.03, 0.066), _xform(Vector3(-0.108, -0.078, 0.0)), wood_light))
+	#
+	# 用圆柱而不是方块：用方块时它比握把粗，又朝目标方向多出 12 mm，
+	# 屏幕上就是握把侧面贴着一块浅色斑，像掉上去的碎片。
+	# 圆柱的直径和皮套一致，弓臂自然地从圆肩里长出来。
+	parts.append(_cylinder(0.0225, 0.030, _xform(Vector3(0.0, 0.068, 0.158)), wood, 10))
+	parts.append(_cylinder(0.0225, 0.030, _xform(Vector3(0.0, -0.068, 0.158)), wood, 10))
 
-	# 上下弓臂：同一组折线，镜像一份
-	for i in BOW_LIMB_UPPER.size() - 1:
-		var a := BOW_LIMB_UPPER[i]
-		var b := BOW_LIMB_UPPER[i + 1]
-		parts.append(_bow_limb_piece(a, b, wood))
-		parts.append(_bow_limb_piece(Vector2(a.x, -a.y), Vector2(b.x, -b.y), wood))
+	# 皮条上的横向缠筋：弓把不能是一根光溜溜的木头。
+	# 四道浅色细箍贴着皮缠绕一圈，屏幕上是几道横线，
+	# 弓把立刻从「一根方木」变成「一只缠了皮子的握把」。
+	# 箍是圆柱套：半径比皮套粗 2 mm，才看得出是「缠上去的一圈」。
+	for i in 4:
+		var strap_y := -0.066 + float(i) * 0.024
+		parts.append(_cylinder(0.0245, 0.010, _xform(Vector3(0.0, strap_y, 0.160)), strap, 10))
 
-	# 弓梢上的弦扣
-	parts.append(_box(Vector3(0.022, 0.016, 0.032), _xform(Vector3(-0.030, 0.292, 0.0)), wood_light))
-	parts.append(_box(Vector3(0.022, 0.016, 0.032), _xform(Vector3(-0.030, -0.292, 0.0)), wood_light))
+	# 箭台：弓把上沿伸出的一小块平台，箭就搭在它上面。
+	#
+	# 这一块不是装饰：箭轴在 y = 0.095，箭杆底面落在 0.089，
+	# 箭台的顶面放在 0.086 —— 差 3 mm 是故意的，
+	# 严丝合缝地贴着会在同一张面上打架、闪出一片噪点。
+	# 箭确实是「搁」在箭台上，而不是凭空浮在弓把上方 13 cm；
+	# 画面上箭和弓也就此连成一体。
+	parts.append(_box(Vector3(0.030, 0.014, 0.020), _xform(Vector3(0.0, 0.079, 0.150)), wood_light))
 
 	return parts
 
 
-## 弓臂的一段：从 a 连到 b 的方柱，靠绕 Z 的旋转贴合曲线。
+## 一条弓臂的几何。
 ##
-## 方柱的 +Y 要指向 b - a，所以角度是 atan2(-dx, dy)。
-static func _bow_limb_piece(a: Vector2, b: Vector2, color: Color) -> Array:
-	var delta := b - a
-	var length := maxf(delta.length(), 0.001)
-	var angle := rad_to_deg(atan2(-delta.x, delta.y))
-	var mid := (a + b) * 0.5
-	return _box(
-		Vector3(0.032, length + 0.005, 0.034),
-		_xform(Vector3(mid.x, mid.y, 0.0), Vector3(0.0, 0.0, angle)),
-		color
-	)
+## origin 是这条弓臂的**肩**，所有顶点都相对它摆放，
+## 这样弓臂节点可以直接绕这个原点旋转（= 弓臂被拉弯）。
+static func _bow_limb_parts(shape: Array[Vector2], scale: float, origin: Vector3) -> Array:
+	var wood := Color(0.26, 0.125, 0.052)
+	var wood_light := Color(0.35, 0.185, 0.082)
+	var scaled := _scale_limb_shape(shape, scale, origin.y)
+
+	# 弓臂沿弧长逐渐变细：脸的宽（X）从 32 mm 收到 11 mm，
+	# 厚度（Z）从 20 mm 收到 9 mm。
+	# 等宽的弓臂在屏幕上就是一根粗板子——锥度才让它像一根弓臂。
+	#
+	# 起点 32 mm 是按真弓定的（短弓的弓臂根部约 30~35 mm 宽）。
+	# 之前取 46 mm，加上弓臂近端离相机只有 0.8 m 的透视放大，
+	# 屏幕上就是横穿半幅画面的一块木板——那不是弓臂，是一块椴木。
+	var parts: Array = []
+	var limb_total := 0.0
+	for i in scaled.size() - 1:
+		limb_total += scaled[i].distance_to(scaled[i + 1])
+	var limb_acc := 0.0
+	for i in scaled.size() - 1:
+		var a := scaled[i]
+		var b := scaled[i + 1]
+		var t0 := limb_acc / limb_total
+		limb_acc += a.distance_to(b)
+		var t1 := limb_acc / limb_total
+		var w0 := lerpf(0.032, 0.011, t0)
+		var w1 := lerpf(0.032, 0.011, t1)
+		var d0 := lerpf(0.020, 0.009, t0)
+		var d1 := lerpf(0.020, 0.009, t1)
+		parts.append_array(_bow_limb_piece(a, b, wood, w0, d0, w1, d1, origin))
+
+	# 弓梢上的弦扣（弓梢落在 z = 0.010，正好在弓弦那条线上）
+	var tip: Vector2 = scaled.back()
+	parts.append(_box(
+		Vector3(0.032, 0.016, 0.022),
+		_xform(Vector3(0.0, tip.y - origin.y, tip.x - origin.z)),
+		wood_light
+	))
+	return parts
+
+
+## 弓臂的一段：从 a 连到 b 的方柱，靠绕 X 的旋转贴合曲线。
+##
+## 弓臂弧线在 YZ 平面上，所以方柱绕 **X** 转：
+## 方柱的 +Y 要指向 b - a，所以角度是 atan2(dz, dy)。
+##
+## 一段拆成两个错开的子段：宽度 w（X 方向的脸宽）和厚度 d（Z 方向）
+## 从 a 端到 b 端线性收细，子段之间留 12% 重叠——
+## 台阶就藏在重叠里，屏幕上看到的是一条连续的锥形弓臂。
+static func _bow_limb_piece(
+	a: Vector2, b: Vector2, color: Color,
+	w0: float, d0: float, w1: float, d1: float,
+	origin: Vector3
+) -> Array:
+	var parts: Array = []
+	var steps := 2
+	for i in steps:
+		var t0 := float(i) / float(steps)
+		var t1 := float(i + 1) / float(steps)
+		# 子段向两侧各多出 6%，接缝处互相咬住
+		var pa := a.lerp(b, maxf(t0 - 0.06, 0.0))
+		var pb := a.lerp(b, minf(t1 + 0.06, 1.0))
+		var delta := pb - pa
+		var length := maxf(delta.length(), 0.001)
+		var angle := rad_to_deg(atan2(delta.x, delta.y))
+		var mid := (pa + pb) * 0.5
+		var tm := (t0 + t1) * 0.5
+		parts.append(_box(
+			Vector3(lerpf(w0, w1, tm), length + 0.004, lerpf(d0, d1, tm)),
+			_xform(
+				Vector3(0.0, mid.y - origin.y, mid.x - origin.z),
+				Vector3(angle, 0.0, 0.0)
+			),
+			color
+		))
+	return parts
 
 
 static func _bow_arrow_parts() -> Array:
-	var shaft := Color(0.26, 0.13, 0.055)
-	var head := Color(0.42, 0.45, 0.50)
-	var feather := Color(0.66, 0.145, 0.075)
-	var feather_alt := Color(0.55, 0.52, 0.44)
+	var shaft := Color(0.235, 0.115, 0.050)
+	var head := Color(0.33, 0.35, 0.39)
+	var head_dark := Color(0.225, 0.240, 0.270)
+	var nock_color := Color(0.195, 0.170, 0.140)
+	var crest := Color(0.130, 0.230, 0.220)
+	var feather := Color(0.170, 0.072, 0.052)
+	var feather_alt := Color(0.150, 0.135, 0.092)
 
 	var parts: Array = []
 	# 箭杆：箭尾在原点，沿 -Z 伸出
-	parts.append(_cylinder(0.013, 0.52, _xform(Vector3(0.0, 0.0, -0.26), Vector3(90, 0, 0)), shaft, 6))
-	# 箭头
-	parts.append(_cone(0.024, 0.07, _xform(Vector3(0.0, 0.0, -0.555), Vector3(-90, 0, 0)), head, 6))
-	# 尾羽：三片扇形排开，颜色比箭杆亮
 	#
-	# 第一人称里箭是朝前指着的，正对镜头时几乎只剩一个点；
-	# 全靠这圈又宽又亮的尾羽才认得出「这是一支箭」。
+	# 半径 0.006：之前是 0.013，
+	# 投影到屏幕上是一根 20 px 粗的棕色棍子，
+	# 斜着穿过整个画面时读起来就是一根棍，不是一支箭。
+	parts.append(_cylinder(0.0060, 0.46, _xform(Vector3(0.0, 0.0, -0.23), Vector3(90, 0, 0)), shaft, 6))
+
+	# 箭箍：套在箭尾上的一小截套筒（角骨质）。
+	# 拉弦时手指捏的就是它，箭尾本身是个断口。
+	# 没有它，箭在屏幕上就是一根齐平的棍子头。
+	parts.append(_cylinder(0.0088, 0.030, _xform(Vector3(0.0, 0.0, -0.012), Vector3(90, 0, 0)), nock_color, 6))
+
+	# 杆上的一道彩环：给箭一点身份，
+	# 也让箭杆在屏幕上多一处横向节奏，不是一根从头到尾一样的棍子。
+	parts.append(_cylinder(0.0072, 0.022, _xform(Vector3(0.0, 0.0, -0.200), Vector3(90, 0, 0)), crest, 6))
+
+	# 箭头：箭镞分两截——套在杆上的镞座 + 尖出来的镞刃。
+	#
+	# 之前只有一个锥子，锥子的底座比杆粗一大圈，
+	# 箭尖看起来是「棍子上插了个冰激凌」。拆成两截之后，
+	# 镞座刚好套住杆，镞刃才从杆上长出来。
+	#
+	# 镞尖仍然落在 z = -0.5145（箭的总长没变），构图解算不用重做。
+	parts.append(_cylinder(0.0080, 0.020, _xform(Vector3(0.0, 0.0, -0.4545), Vector3(90, 0, 0)), head_dark, 6))
+	parts.append(_cone(0.0115, 0.050, _xform(Vector3(0.0, 0.0, -0.4895), Vector3(-90, 0, 0)), head, 6))
+
+	# 尾羽：三片薄羽片，绕着箭杆轴排开
+	#
+	# 之前是 0.013 × 0.078 × 0.115 的平板，
+	# 屏幕上读成一块竖着的白橙色卡片（像张书签），
+	# 而且是绕 Y 轴转的——箭杆沿 Z，转 Y 轴等于把羽片朝侧面掀开。
+	# 羽片必须绕箭杆轴（Z）转：绕 Z 转 i × 120°，羽片才是绕着杆排一圈。
+	#
+	# 羽片也要窄：0.016 宽的板子在屏幕上就是一块红色贴纸，
+	# 贴着箭杆收成 0.012、颜色压暗，才像三根插在箭上的小羽毛。
 	for i in 3:
+		var a := deg_to_rad(90.0 + float(i) * 120.0)
 		parts.append(_box(
-			Vector3(0.013, 0.078, 0.115),
-			_xform(Vector3(0.0, 0.0, -0.06), Vector3(0.0, float(i) * 60.0, 0.0)),
+			Vector3(0.0030, 0.012, 0.072),
+			_xform(
+				Vector3(0.010 * cos(a), 0.010 * sin(a), -0.115),
+				Vector3(0.0, 0.0, rad_to_deg(a) - 90.0)
+			),
 			feather if i != 1 else feather_alt
 		))
 	return parts
@@ -531,74 +792,219 @@ static func make_arm_mesh(color: Color) -> ArrayMesh:
 ## 手指自然就包住了杆，不需要再单独调「手往哪儿放」。
 ##
 ## 不做手指分节——低多边形下细长的指节会变成一叠纸片，
-## 比不画手指更怪。每根手指只留三段粗块，读起来是拳头就够了。
+## 比不画手指更怪。每根手指只留四段粗块，读起来是拳头就够了。
+##
+## 但这四段**必须逐段收细**：等大的方块沿弧排开，
+## 屏幕上就是一叠横板（第一版弓手就是这么变成「一摞木条」的）。
+## 收细之后才有「指根粗、指尖细」的锥度，拳头才立得住。
 ##
 ## 配色一律用「乘系数」而不是 Color.lightened()：
 ## lightened() 是往白色混，混完之后饱和度被冲掉，
 ## 深棕手套立刻变成一块灰砖——这正是第一版弓手看起来像贴图的原因。
 static func make_player_hand(skin: Color) -> ArrayMesh:
 	var parts: Array = []
-	# 手背与掌根：贴在杆的 +Z 一侧
-	parts.append(_box(Vector3(0.062, 0.058, 0.030), _xform(Vector3(0.0, 0.002, 0.036)), skin))
-	# 指关节：让手背不是一块死方块
-	parts.append(_box(Vector3(0.058, 0.014, 0.030), _xform(Vector3(0.0, 0.026, 0.020)), skin * 1.26))
+	# 手背与掌根：贴在杆的 +Z 一侧，两段叠出厚度与收窄
+	#
+	# 掌背不能太大：它的 70×46 mm 大面几乎正对镜头，
+	# 一整块平板贴在画面上，读起来像一张卡片。
+	# 收小之后让指关节那一片成为主体，手才有「关节」的读感。
+	parts.append(_box(Vector3(0.062, 0.040, 0.028), _xform(Vector3(0.0, -0.012, 0.036)), skin))
+	parts.append(_box(Vector3(0.054, 0.030, 0.018), _xform(Vector3(0.0, -0.016, 0.050)), skin * 0.92))
 	# 四根手指：从掌根的边缘绕到杆的另一侧
 	#
-	# 弧线半径 0.033 m：手指的内表面刚好贴住半径 0.022 m 的握把。
+	# 弧线半径 0.033 m：手指的内表面刚好贴住半径 0.0225 m 的握把。
+	#
+	# 指根那一圈必须凸出手背的上沿，四个指头之间也要留缝：
+	# 整只手如果是一块方砖，屏幕上就是一块揉皱的纸团，
+	# 完全读不出「握拳」。凸起的指节 + 分开的指缝才有手的样子。
+	#
+	# 逐段收细的两个数是配套的：
+	#   半径 r 递减 1.5 mm、厚度 t 递减 3 mm，
+	#   于是内表面 (r - t/2) 一直停在 0.0225 m——
+	#   指尖是「绕得更紧」而不是「离开握杆」，
+	#   手指贴着杆卷过来，弧才是一条光滑的锥形螺旋。
 	for i in 4:
-		var x := -0.0235 + float(i) * 0.0157
+		# 四指沿杆轴排开，间隔 18 mm、指宽 17 mm：
+		# 之前间隔 20 mm，每根手指之间留 3 mm 的缝，
+		# 侧视时四道缝把手指拆成四根独立的栅栏条；
+		# 现在只留 1 mm，四个指节连成「一排指关节」的样子。
+		var x := -0.027 + float(i) * 0.018
 		for s in 3:
-			var a := deg_to_rad(28.0 - float(s) * 58.0)
+			# 三段而不是四段：
+			# 握杆时相机几乎与杆轴垂直，手指卷成的弧是**侧对**镜头的，
+			# 四段盒子于是被投影成「四列薄板」的网格——
+			# 屏幕上就是一摞错开的纸片，完全读不出手。
+			# 三段（每段更长、互相重叠更多）把指背压成一条连贯的弧线。
+			var a := deg_to_rad(45.0 - float(s) * 45.0)
+			# 收细的两个数必须配套（半径退 0.75 mm、厚度退 1.5 mm）：
+			#   内表面 (r - t/2) 恒为 0.0225 m，指尖是「绕得更紧」
+			#   而不是离开握杆悬空；
+			#   外表面 (r + t/2) 每段只掉 1.5 mm，指节的起伏是连贯的。
+			#
+			# 之前外表面每段掉 3 mm，四个盒子在指背侧各留一道台阶，
+			# 指节就成了一摞错开的薄板（读起来像叠起来的纸片）。
+			var r := 0.033 - float(s) * 0.00075
+			var thick := 0.021 - float(s) * 0.0015
 			parts.append(_box(
-				Vector3(0.0145, 0.034, 0.017),
+				Vector3(0.017 - float(s) * 0.0012, 0.040 - float(s) * 0.002, thick),
 				_xform(
-					Vector3(x, 0.033 * cos(a), 0.033 * sin(a)),
+					Vector3(x, r * cos(a), r * sin(a)),
 					Vector3(rad_to_deg(a) + 90.0, 0.0, 0.0)
 				),
 				skin * 1.12
 			))
-	# 拇指：横在手指外侧
+	# 拇指：横在手指外侧，压在杆的另一面
+	#
+	# 拇指必须**压过**手指组，不然它就是一块飘在旁边的碎片：
+	# 指根那一块架在手指组下缘（y = 0.032，贴着指节背面），
+	# 指尖那一块再往杆的方向收、往镜头这一侧挪（z = 0.034），
+	# 横着盖住最边上那根手指。指尖贴着杆，才像「扣住了」。
 	parts.append(_box(
-		Vector3(0.024, 0.030, 0.026),
-		_xform(Vector3(-0.029, 0.012, 0.026), Vector3(0.0, 0.0, 22.0)),
+		Vector3(0.026, 0.028, 0.024),
+		_xform(Vector3(-0.040, 0.032, 0.016), Vector3(0.0, 0.0, 28.0)),
 		skin * 0.90
 	))
 	parts.append(_box(
-		Vector3(0.021, 0.026, 0.022),
-		_xform(Vector3(-0.036, -0.010, 0.004), Vector3(0.0, 0.0, -34.0)),
+		Vector3(0.019, 0.022, 0.018),
+		_xform(Vector3(-0.030, 0.026, 0.032), Vector3(0.0, 0.0, -26.0)),
 		skin * 0.86
 	))
 	return merge(parts)
 
 
-## 第一人称小臂：手腕在原点，沿 -Y 伸出去的一截袖子。
+## 第一人称「拉弦手」：捏弦的姿势，不是握拳。
 ##
-## 单独成件，不塞进手模——手臂要能单独摆方向。
-## 现实里手离眼睛 1 m 以上就够不到肩膀了（弓挂在视线前方 1.15 m），
-## 第一人称游戏都是这么「作弊」的：小臂从画面底边斜插进来，
-## 让手有个锚点，看起来才像「人举着弓」而不是「弓浮在半空」。
+## 和握弓手共用同一副骨架（手模约定见 make_player_hand：
+## X = 被握的杆的轴向，Z = 手腕朝向，+Y = 手指蜷过去的那一侧），
+## 但手指的卷曲程度不一样：
+##   - **食指**单独伸出去勾住弦：从掌根伸出来、绕过弦，
+##     指尖几乎碰到弦心那根线；
+##   - **中指 / 无名指 / 小指**收成一个松拳头，缩在掌心，
+##     完全不碰弦——这一圈弧最短，才读得出「捏」而不是「抓」；
+##   - **拇指**压在食指的对侧，和食指一起把弦夹住。
 ##
-## 形状刻意做成「两头细、中间粗」而不是一根等粗圆柱：
-## 等粗圆柱在低多边形下只会读成一根管子，
-## 有肌肉隆起和收窄的肘弯才像手臂。
+## 之前拉弦手直接复用了握弓手的网格，屏幕上就是四根一样长的
+## 指头绕着一根细线，读起来像「抓住了一根铁丝」，不是捏弦。
 ##
-## 长度（0.88 m）远超真人小臂，这是故意的：
-## 弓挂在视线前 1.15 m 处，按比例伸到肩膀会超出臂长，
-## 所以袖子必须一直延伸到画面外才不会被看到断口——
-## 半空中断掉的管子比没有手臂更假。
-static func make_player_forearm(sleeve_color: Color, cuff_color: Color) -> ArrayMesh:
+## 手的局部 -X 那一侧是拇指侧（拇指在 x = -0.040），
+## 所以**食指是 x = -0.027 的那根**。
+static func make_player_draw_hand(skin: Color) -> ArrayMesh:
+	var parts: Array = []
+	# 掌背与掌根：捏弦时手掌更方一点（手指收进拳头，掌根占的比重更大）
+	parts.append(_box(Vector3(0.060, 0.038, 0.026), _xform(Vector3(0.0, -0.014, 0.034)), skin))
+	parts.append(_box(Vector3(0.050, 0.028, 0.016), _xform(Vector3(0.0, -0.018, 0.046)), skin * 0.92))
+
+	# 食指：伸出去勾弦
+	#
+	# 三段，弧线一路往里收（半径 0.040 → 0.013）：
+	# 指尖那段的半径必须收到能碰到弦（弦半径 0.0038），
+	# 否则读起来还是「手指从弦旁边绕过去」，不是「勾住」。
+	var index_x := -0.027
+	parts.append(_box(
+		Vector3(0.017, 0.036, 0.019),
+		_xform(
+			Vector3(index_x, 0.040 * cos(deg_to_rad(38.0)), 0.040 * sin(deg_to_rad(38.0))),
+			Vector3(128.0, 0.0, 0.0)
+		),
+		skin * 1.12
+	))
+	parts.append(_box(
+		Vector3(0.016, 0.034, 0.017),
+		_xform(
+			Vector3(index_x, 0.026 * cos(deg_to_rad(4.0)), 0.026 * sin(deg_to_rad(4.0))),
+			Vector3(94.0, 0.0, 0.0)
+		),
+		skin * 1.12
+	))
+	parts.append(_box(
+		Vector3(0.015, 0.032, 0.015),
+		_xform(
+			Vector3(index_x, 0.013 * cos(deg_to_rad(-30.0)), 0.013 * sin(deg_to_rad(-30.0))),
+			Vector3(60.0, 0.0, 0.0)
+		),
+		skin * 1.12
+	))
+
+	# 中指 / 无名指 / 小指：收成松拳头
+	#
+	# 弧线半径只有 0.028 → 0.020，比握弓手（0.033 → 0.030）短得多，
+	# 指尖的内表面（r - t/2 ≈ 0.010）离弦还有 6 mm，
+	# 屏幕上就是三根贴着掌心的短指节，不会和食指混成一团。
+	for i in 3:
+		var x := -0.009 + float(i) * 0.018
+		for s in 2:
+			var a := deg_to_rad(66.0 - float(s) * 46.0)
+			var r := 0.028 - float(s) * 0.004
+			var thick := 0.019 - float(s) * 0.002
+			parts.append(_box(
+				Vector3(0.016 - float(s) * 0.0012, 0.034 - float(s) * 0.002, thick),
+				_xform(
+					Vector3(x, r * cos(a), r * sin(a)),
+					Vector3(rad_to_deg(a) + 90.0, 0.0, 0.0)
+				),
+				skin * 1.10
+			))
+
+	# 拇指：压在食指对侧，和食指一起夹住弦
+	#
+	# 位置从握弓手的 (-0.040, 0.032, 0.016) 往杆的方向挪：
+	# 捏弦时拇指要顶在弦上，而不是横搭在最外侧那根手指上。
+	parts.append(_box(
+		Vector3(0.024, 0.026, 0.022),
+		_xform(Vector3(-0.038, 0.020, 0.006), Vector3(0.0, 0.0, 44.0)),
+		skin * 0.90
+	))
+	parts.append(_box(
+		Vector3(0.018, 0.020, 0.017),
+		_xform(Vector3(-0.028, 0.014, 0.022), Vector3(0.0, 0.0, -18.0)),
+		skin * 0.86
+	))
+	return merge(parts)
+
+
+## 第一人称小臂：手腕在原点，沿 +Z 伸出去的一截袖子。
+##
+## 方向约定必须和手模一致：手模的 +Z 就是手腕朝向，
+## 所以小臂也沿 +Z 伸，两者共用同一个基就能严丝合缝接上。
+##
+## length 决定袖子的长度。两只手要的长度不一样：
+## 握弓手的手臂是向前伸直的，手在视线前方 1 m 处，
+## 整条小臂只会变成一根横穿画面的柱子——所以只留一截护腕，
+## 让它朝镜头背后伸，藏在手后面（手臂本来就在镜头后面）。
+## 拉弦手才是该看见整条手臂的：它从画面底边斜插出去，给手一个锚点。
+##
+## 粗细按真人小臂给（腕口 2.4 cm、肘侧 3.0 cm）并再压一档：
+## 细圆柱在低多边形下只会读成一根管子，
+## 而太粗的圆柱在 1 m 处就是一根 70 px 粗的绿柱，比没有手臂更抢眼。
+static func make_player_forearm(sleeve_color: Color, cuff_color: Color, length: float = 0.40) -> ArrayMesh:
 	var parts: Array = []
 
-	# 靠手腕的一小段：细
-	parts.append(_taper(0.0135, 0.021, 0.22, _xform(Vector3(0.0, -0.11, 0.0)), sleeve_color))
-	# 肘部一段：最粗，然后一路收细伸向画面外
-	parts.append(_taper(0.021, 0.015, 0.66, _xform(Vector3(0.0, -0.55, 0.0)), sleeve_color))
+	# 袖子：从手腕往外伸 +Z，朝肘部逐渐变粗
+	#
+	# 截面压扁成椭圆（局部 X 方向收窄到 0.72）：
+	# 真人的小臂是侧扁的，正对镜头时是个竖长的椭圆；
+	# 用正圆柱的话它就是一截塑料水管——这是「手看起来很奇怪」最显眼的一处。
+	# 缩放加在 _xform 的 scale 上，作用在旋转之后的局部轴上，
+	# 所以 X 收窄的是截面的宽，臂长（局部 Y → 世界 Z）不受影响。
+	#
+	# 半径也一并收小（肘侧 26 mm、腕侧 21 mm）：
+	# 真人小臂其实有 7 cm 粗，但第一人称里它离镜头只有 0.8 m，
+	# 6 cm 的袖子就是屏幕上 78 px 粗的一根柱子，横穿整个弓身，
+	# 比弓和手都抢眼。视觉上宁可信 5 cm。
+	parts.append(_taper(0.026, 0.021, length,
+		_xform(Vector3(0.0, 0.0, length * 0.5), Vector3(90, 0, 0), Vector3(0.72, 1.0, 1.0)),
+		sleeve_color))
 
 	# 皮护腕：手腕处一圈，把手和袖子连成一件
-	parts.append(_box(Vector3(0.046, 0.038, 0.046), _xform(Vector3(0.0, -0.020, 0.0)), cuff_color))
-	parts.append(_box(Vector3(0.040, 0.011, 0.040), _xform(Vector3(0.0, -0.045, 0.0)), cuff_color * 0.80))
+	#
+	# 护腕必须和袖子一样是扁的，否则套上去的那一圈会是个方箍，
+	# 反而把「扁手臂」这件事说没了。
+	# 尺寸要比袖子的手腕粗一点点：完全一样大会在同一张面上打架，
+	# 屏幕上就是两块碎片叠在袖子表面。
+	parts.append(_box(Vector3(0.034, 0.046, 0.028), _xform(Vector3(0.0, 0.0, 0.013)), cuff_color))
+	parts.append(_box(Vector3(0.032, 0.044, 0.012), _xform(Vector3(0.0, 0.0, 0.033)), cuff_color * 0.80))
 	# 袖口的第二道绑带：给手臂一个「这是布」而不是「这是管子」的读感
-	parts.append(_box(Vector3(0.036, 0.010, 0.036), _xform(Vector3(0.0, -0.105, 0.0)), cuff_color * 0.62))
+	parts.append(_box(Vector3(0.030, 0.042, 0.010), _xform(Vector3(0.0, 0.0, 0.082)), cuff_color * 0.62))
 
 	return merge(parts)
 
