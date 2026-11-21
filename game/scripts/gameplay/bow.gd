@@ -731,6 +731,11 @@ func is_view_model_enabled() -> bool:
 	return _view_model_enabled
 
 
+## 是否正在蓄力。第三人称用它把持弓手抬起来。
+func is_charging() -> bool:
+	return _charging
+
+
 func _charge_up(delta: float) -> void:
 	_charging = true
 	# 重新扣扳机 = 搭一支新箭。

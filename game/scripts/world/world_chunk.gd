@@ -348,7 +348,10 @@ func build_vegetation(band: int) -> void:
 		_add_instances("Rocks", _world.mesh_for("rock"), rocks, false, false)
 		_add_instances("Shrubs", _world.mesh_for("shrub"), shrubs, false, false)
 		_build_ground_cover(rng, org)
-		_build_camera_blockers(pine_lists, birch_lists, snags)
+
+	# 相机碰撞覆盖到**稀疏带**（半径 5 圈），不只是满配带：
+	# 跑得快时新加载的区块如果只画树不建碰撞，镜头会有一小段直接穿进树干。
+	_build_camera_blockers(pine_lists, birch_lists, snags)
 
 
 func _build_ground_cover(rng: RandomNumberGenerator, org: Vector2) -> void:

@@ -50,6 +50,8 @@ var is_dead: bool = false
 var view_mode: ViewMode = ViewMode.THIRD_PERSON
 ## 这次第一人称是「瞄准自动切的」还是玩家自己按 V 切的。
 var _auto_first_person: bool = false
+## 上一帧朝向，用来算转身速率（第三人称的拧身过渡要用）。
+var _last_yaw: float = 0.0
 
 var _capsule: CapsuleShape3D
 var _crouching: bool = false
@@ -111,6 +113,7 @@ func _ready() -> void:
 
 	# 记录相机初始局部位置：走路起伏都叠加在它上面，不重置蹲伏改的高度。
 	_camera_rest_position = camera.position
+	_last_yaw = rotation.y
 
 	_apply_view_settings()
 	# 必须无条件应用一次：view_mode 的初始值就是 THIRD_PERSON，
@@ -249,9 +252,41 @@ func _physics_process(delta: float) -> void:
 	_update_fall()
 	_apply_gravity(delta)
 	_update_movement(delta)
+	_try_step_up()
 	move_and_slide()
 	_update_landing()
 	_update_state()
+
+
+## 低矮台阶直接迈上去。
+##
+## CharacterBody3D 不会自动抬脚：0.25 m 的台阶也会把人顶住，读起来像「撞墙」。
+## 判定分三步，任何一步不满足就老实当墙处理：
+##   1) 水平方向确实被挡住；
+##   2) 抬高 0.33 m 后水平方向畅通；
+##   3) 抬高的位置脚下仍有可站的地面（否则会沿着陡壁一路「爬」上去）。
+func _try_step_up() -> void:
+	if not is_on_floor():
+		return
+	var horizontal := Vector3(velocity.x, 0.0, velocity.z)
+	if horizontal.length() < 0.5:
+		return
+
+	var probe := horizontal.normalized() * 0.18
+	var xform := global_transform
+	if not test_move(xform, probe):
+		return
+
+	var step := 0.33
+	var lifted_origin := xform.origin + Vector3(0.0, step, 0.0)
+	var lifted := Transform3D(xform.basis, lifted_origin)
+	if test_move(lifted, probe):
+		return
+	var at_step := Transform3D(xform.basis, lifted_origin + probe)
+	if not test_move(at_step, Vector3(0.0, -(step + 0.02), 0.0)):
+		return
+
+	global_position += Vector3(0.0, step, 0.0)
 
 
 ## 第一人称镜头的呼吸感：只在视角层动，物理与碰撞体不受影响。
@@ -269,7 +304,14 @@ func _update_third_person_locomotion() -> void:
 	if tp_body == null or not tp_body.has_method("set_locomotion"):
 		return
 	var horizontal := Vector2(velocity.x, velocity.z).length()
-	tp_body.call("set_locomotion", horizontal, _crouching, is_on_floor())
+	var yaw := rotation.y
+	var turn := wrapf(yaw - _last_yaw, -PI, PI) * 60.0
+	_last_yaw = yaw
+	tp_body.call("set_locomotion", horizontal, _crouching, is_on_floor(), turn)
+
+	var bow := get_node_or_null("Bow") as Bow
+	if bow != null:
+		tp_body.call("set_bow_raised", bow.is_charging() or bow.is_aiming())
 
 
 ## 掉出世界的兜底。见 VOID_CHECK_INTERVAL 的说明。

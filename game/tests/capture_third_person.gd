@@ -63,6 +63,16 @@ func _ready() -> void:
 	for i in 10:
 		await get_tree().process_frame
 
+	# 蓄力举弓：第三人称下弓应该抬起来，而不是永远垂在身侧
+	_player.capture_mouse()
+	Input.action_press("fire")
+	for i in 24:
+		await get_tree().process_frame
+	await _capture("tp_bow_raised.png")
+	Input.action_release("fire")
+	for i in 12:
+		await get_tree().process_frame
+
 	# 守林站机位：这附近树密，用来确认弹簧臂不再穿树干
 	_player.global_position = Vector3(40.0, _world.height_at(40.0, -222.0) + 0.1, -222.0)
 	_player.rotation.y = 0.0

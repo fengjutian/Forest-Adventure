@@ -101,6 +101,11 @@ func _process(delta: float) -> void:
 	var anchor := Vector3.ZERO
 	if _player != null:
 		anchor = _player.global_position
+		# 遮挡淡出要知道角色在哪：着色器用「相机→角色」这条线段判断谁真的挡住视线
+		if _sway_mat != null:
+			_sway_mat.set_shader_parameter(
+				"player_pos", _player.global_position + Vector3(0.0, 1.2, 0.0)
+			)
 
 	_refresh_timer -= delta
 	var anchor_chunk := world_to_chunk(anchor)

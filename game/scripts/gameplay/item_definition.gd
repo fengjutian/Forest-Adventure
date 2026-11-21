@@ -12,7 +12,10 @@ extends Resource
 @export var tags: Array[StringName] = []
 
 ## 使用效果。空 = 不可使用（工具、材料、线索）。
-## 目前支持：``heal``（生命）、``stamina``（体力）、``battery``（手电电量）。
+## 目前支持：``heal``（生命）、``stamina``（体力）、``battery``（手电电量）、
+## ``read``（打开可读文本，见 readable_text）。
 @export var use_effect: StringName = &""
-## 一次使用的效果量（点数）。use_effect 非空时必须 > 0。
+## 一次使用的效果量（点数）。消耗类效果必须 > 0；``read`` 不需要。
 @export var use_amount: float = 0.0
+## 可读文本（线索 / 录音）。``use_effect = &"read"`` 时打开阅读界面，不消耗物品。
+@export_multiline var readable_text: String = ""

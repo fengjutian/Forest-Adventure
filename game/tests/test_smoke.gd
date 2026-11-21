@@ -49,6 +49,8 @@ func _ready() -> void:
 	await _test_first_person_motion()
 	await _test_view_model_world_isolation()
 	_test_third_person_camera()
+	await _test_bow_raise()
+	await _test_step_up()
 	_test_crosshair_centered()
 	_test_hud_key_hints()
 	_test_quest_definition()
@@ -70,6 +72,7 @@ func _ready() -> void:
 	_test_navigation_panels()
 	_test_pause_and_settings()
 	_test_ranger_station()
+	_test_clue_documents()
 	_test_death_loop()
 
 	_finish()
@@ -1734,6 +1737,122 @@ func _test_third_person_camera() -> void:
 		_assert(bow.is_view_model_enabled(), "第一人称重新启用视图模型")
 
 	_player.set_view_mode(Player.ViewMode.THIRD_PERSON)
+
+
+## 线索可读：守林日志（交互物）与录音（物品）。
+##
+## 两条路径都汇到同一个 EventBus.document_opened：交互物不认识 UI，
+## 背包也不认识 UI——阅读界面只由 HUD 订阅。
+func _test_clue_documents() -> void:
+	var hud := _main.get_node_or_null("UI") as HUD
+	_assert(hud != null, "HUD 存在（阅读界面挂在它上面）")
+	if hud == null:
+		return
+
+	var log_node: ClueInteractable = null
+	for node in get_tree().get_nodes_in_group(&"interactable"):
+		var clue := node as ClueInteractable
+		if clue != null and clue.stable_id == &"ranger_log":
+			log_node = clue
+			break
+	_assert(log_node != null, "守林站有可阅读的日志")
+	if log_node == null:
+		return
+
+	log_node.interact(_player)
+	_assert(hud.is_document_open(), "阅读日志打开阅读界面")
+	_assert(hud.get_document_title() == "守林日志", "阅读界面标题正确")
+	_assert(hud.get_document_body().contains("反射板"), "日志正文包含线索内容")
+	_assert(GameState.has_changed(&"ranger_log"), "阅读记录写入 GameState（稳定 ID）")
+	hud.close_document()
+	_assert(not hud.is_document_open(), "可关闭阅读界面")
+
+	# 录音走物品路径：可读、且不消耗
+	_inventory.add_item(&"ranger_recording", 1)
+	var before := _inventory.count_item(&"ranger_recording")
+	_assert(_inventory.can_use(&"ranger_recording"), "录音可阅读")
+	_assert(_inventory.use_item(&"ranger_recording"), "使用录音打开文本")
+	_assert(hud.is_document_open(), "录音打开了阅读界面")
+	_assert(hud.get_document_body().contains("雾"), "录音正文包含文本")
+	_assert(_inventory.count_item(&"ranger_recording") == before, "阅读不消耗物品")
+	hud.close_document()
+
+
+## 第三人称蓄力时，角色手里的弓要抬起来（否则弓永远垂在身侧）。
+func _test_bow_raise() -> void:
+	var tp_body := _player.get_node_or_null("ThirdPersonBody")
+	_assert(tp_body != null, "第三人称角色存在")
+	if tp_body == null:
+		return
+
+	_player.set_view_mode(Player.ViewMode.THIRD_PERSON)
+	_player.capture_mouse()
+	Input.action_press("fire")
+	for i in 8:
+		await get_tree().process_frame
+	_assert(tp_body.call("is_bow_raised"), "蓄力时第三人称抬起弓")
+
+	Input.action_release("fire")
+	for i in 6:
+		await get_tree().process_frame
+	_assert(not tp_body.call("is_bow_raised"), "松手后放下弓")
+
+	# 蓄力会真的射出一支箭，清掉别干扰后面的射击断言
+	var parent := _player.get_parent()
+	if parent != null:
+		for child in parent.get_children():
+			if child is ArrowProjectile:
+				child.queue_free()
+	await get_tree().process_frame
+
+
+## 低矮台阶：走过去应该被迈上去，而不是顶住。
+##
+## 灰盒世界里没有专门建模的台阶，这里在空地上放一块 0.3 m 高的板子当测试台。
+func _test_step_up() -> void:
+	var world := get_tree().get_first_node_in_group(&"chunked_world") as ChunkedWorld
+	if world == null:
+		_fail("缺少分块世界，无法测试台阶")
+		return
+
+	var spot := Vector3(0.0, 0.0, 22.0)
+	var ground := world.height_at(spot.x, spot.z)
+
+	var platform := StaticBody3D.new()
+	platform.collision_layer = 1
+	platform.collision_mask = 0
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(1.4, 0.3, 1.4)
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	platform.add_child(collision)
+	_main.add_child(platform)
+	platform.global_position = Vector3(spot.x, ground + 0.15, spot.z - 1.2)
+
+	var saved := _player.global_position
+	var saved_yaw := _player.rotation.y
+	_player.global_position = Vector3(spot.x, ground + 0.1, spot.z)
+	_player.rotation.y = 0.0
+	_player.velocity = Vector3.ZERO
+	for i in 4:
+		await get_tree().physics_frame
+
+	Input.action_press("move_forward")
+	for i in 14:
+		await get_tree().physics_frame
+	Input.action_release("move_forward")
+
+	var climbed := _player.global_position.y
+	# 站上台子时脚底应比原地地面高一个台阶还多；走过头掉到低处则不算通过
+	_assert(climbed > ground + 0.18,
+		"0.3 m 台阶被迈上去（脚底 %.2f，原地地面 %.2f）" % [climbed, ground])
+
+	platform.queue_free()
+	_player.global_position = saved
+	_player.rotation.y = saved_yaw
+	_player.velocity = Vector3.ZERO
+	for i in 4:
+		await get_tree().physics_frame
 
 
 func _assert(condition: bool, message: String) -> void:

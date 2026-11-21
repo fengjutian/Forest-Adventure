@@ -57,6 +57,14 @@ func _ready() -> void:
 	await _capture("ui_settings.png")
 	_hud.close_pause_menu()
 
+	# 阅读界面（线索文本）
+	_hud.show_document("守林日志", "【守林日志 · 最后几页】\n\n"
+		+ "第二天：北面的雾比往年早了六周。山脊的反射板被挪过，基座上有新的撬痕。\n\n"
+		+ "第四天：无线电能收到回话，但呼号不是我们的人。\n\n"
+		+ "第七天：我不打算再往北走了。日志留在这里——谁找到它，谁就替我把三处地标记下来。")
+	await _capture("ui_document.png")
+	_hud.close_document()
+
 	# 死亡界面
 	_hud.show_death_screen()
 	await _capture("ui_death.png")

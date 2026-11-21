@@ -13,6 +13,8 @@ signal item_consumed(item_id: StringName, amount: int)
 ## 物品被使用。``effect`` 是 ItemDefinition.use_effect（heal / stamina / battery），
 ## 背包不认识玩家：它只扣物品、发事件，谁来接由订阅方决定。
 signal item_used(item_id: StringName, effect: StringName, amount: float)
+## 打开一段可读文本（线索、日志、录音）。HUD 负责显示，不消耗物品。
+signal document_opened(title: String, body: String)
 signal inventory_changed()
 
 # ---------------------------------------------------------------- 交互

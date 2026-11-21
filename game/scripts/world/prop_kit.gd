@@ -108,6 +108,9 @@ uniform float sway_amount : hint_range(0.0, 0.3) = 0.055;
 uniform float sway_speed : hint_range(0.0, 4.0) = 1.15;
 uniform float sway_height = 9.0;
 uniform float sway_falloff : hint_range(1.0, 4.0) = 2.2;
+// 相机到角色这条线段附近的树要淡出（真正的遮挡判定，不是「离相机近」）
+uniform vec3 player_pos = vec3(0.0, 1.4, 0.0);
+uniform float occlude_radius : hint_range(0.2, 2.0) = 0.6;
 
 void vertex() {
 	float h = clamp(VERTEX.y / sway_height, 0.0, 1.0);
@@ -127,16 +130,24 @@ void fragment() {
 	ALBEDO = COLOR.rgb;
 	ROUGHNESS = 0.88;
 	SPECULAR = 0.0;
-	// 相机贴得太近的树淡出。
-	//
-	// 第三人称的弹簧臂会在树干前停下来，而不是穿过去——于是树干会贴着镜头，
-	// 一根就能糊掉三分之一个画面。原神的做法也是在镜头附近做遮挡淡出。
-	// 片段着色器里的 VERTEX 是视图空间坐标，length() 即到相机的距离。
-	// 只处理「贴脸」的情况：树干本身有相机碰撞层，弹簧臂不会钻进树里；
-	// 这里的淡出兜住擦身而过的边缘。范围刻意保守——放宽到 6 m 会把
-	// 角色前方 3 m 的正常景物一起淡掉。
-	float fade = smoothstep(0.8, 2.6, length(VERTEX));
-	ALPHA = fade;
+
+	// 1) 贴脸淡出：树干本身有相机碰撞层，弹簧臂不会钻进去，
+	//    这一层兜住擦着镜头边缘过去的树。
+	float near_fade = smoothstep(0.6, 1.6, length(VERTEX));
+
+	// 2) 遮挡淡出：视图空间里的 VERTEX 换算回世界坐标，判断它是否落在
+	//    「相机 → 角色」这条胶囊内。落在里面的树真的挡住了角色，才淡出。
+	//    只按「离相机近」判断会把角色前方 3 m 的正常景物也吃掉。
+	vec3 world_pos = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	vec3 seg = player_pos - CAMERA_POSITION_WORLD;
+	float seg_len2 = max(dot(seg, seg), 0.0001);
+	float t = clamp(dot(world_pos - CAMERA_POSITION_WORLD, seg) / seg_len2, 0.0, 1.0);
+	float line_dist = distance(world_pos, CAMERA_POSITION_WORLD + seg * t);
+	float occlusion = 1.0 - smoothstep(occlude_radius * 0.5, occlude_radius, line_dist);
+	// 角色身后（t≈1 之后）不淡：那里不挡视线
+	float behind = smoothstep(0.92, 1.0, t);
+
+	ALPHA = clamp(min(near_fade, 1.0 - 0.92 * occlusion * (1.0 - behind)), 0.0, 1.0);
 	ALPHA_SCISSOR_THRESHOLD = 0.05;
 }
 """

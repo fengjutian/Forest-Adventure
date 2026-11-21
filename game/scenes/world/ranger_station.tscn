@@ -1,10 +1,11 @@
-[gd_scene load_steps=10 format=3]
+[gd_scene load_steps=11 format=3]
 
 [ext_resource type="Script" path="res://scripts/world/ranger_station.gd" id="1_station"]
 [ext_resource type="Script" path="res://scripts/world/ranger_station_builder.gd" id="2_builder"]
 [ext_resource type="Script" path="res://scripts/interaction/survey_marker.gd" id="3_marker"]
 [ext_resource type="Script" path="res://scripts/interaction/device_interactable.gd" id="4_device"]
 [ext_resource type="Script" path="res://scripts/world/location_trigger.gd" id="5_trigger"]
+[ext_resource type="Script" path="res://scripts/interaction/clue_interactable.gd" id="6_clue"]
 
 [sub_resource type="CylinderShape3D" id="CylinderShape3D_trigger"]
 radius = 12.0
@@ -61,6 +62,20 @@ collision_mask = 0
 [node name="CollisionShape3D" type="CollisionShape3D" parent="Interactables/Radio/Body"]
 position = Vector3(0, 0.25, 0)
 shape = SubResource("BoxShape3D_radio")
+
+[node name="Log" type="Node3D" parent="Interactables"]
+position = Vector3(2.0, 0.95, 0.9)
+script = ExtResource("6_clue")
+stable_id = &"ranger_log"
+title = "守林日志"
+prompt_text = "翻阅守林日志"
+body = "【守林日志 · 最后几页】
+
+第二天：北面的雾比往年早了六周。山脊的反射板被挪过，基座上有新的撬痕。
+
+第四天：无线电能收到回话，但呼号不是我们的人。
+
+第七天：我不打算再往北走了。日志留在这里——谁找到它，谁就替我把三处地标记下来。站里的无线电要方向才能校准。"
 
 [node name="LocationTrigger" type="Area3D" parent="."]
 collision_layer = 0

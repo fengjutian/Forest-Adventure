@@ -99,6 +99,15 @@ var _volume_slider: HSlider
 var _invert_check: CheckButton
 var _third_person_check: CheckButton
 
+## ---------------------------------------------------------------- 阅读界面
+##
+## 线索 / 日志 / 录音的文字由交互物或背包通过 EventBus.document_opened 送来，
+## HUD 只负责显示。只有 Esc 能关：交互键是打开它的同一个键，用它关会「开了立刻关」。
+var _document_panel: Control
+var _document_title: Label
+var _document_body: Label
+var _document_open: bool = false
+
 
 func _ready() -> void:
 	# 暂停菜单要能在 SceneTree 暂停时继续跑：否则 Esc 之后再无响应
@@ -113,6 +122,7 @@ func _ready() -> void:
 	EventBus.hit_confirmed.connect(_on_hit_confirmed)
 	EventBus.enemy_health_changed.connect(_on_enemy_health_changed)
 	EventBus.player_view_changed.connect(_on_player_view_changed)
+	EventBus.document_opened.connect(show_document)
 
 	_player = get_tree().get_first_node_in_group(&"player") as Player
 	_quest_manager = get_tree().get_first_node_in_group(&"quest_manager") as QuestManager
@@ -142,6 +152,7 @@ func _ready() -> void:
 	_build_compass()
 	_build_map()
 	_build_pause_menu()
+	_build_document_panel()
 	if _inventory != null:
 		_inventory.changed.connect(_refresh_inventory)
 
@@ -227,6 +238,13 @@ func _unhandled_input(event: InputEvent) -> void:
 	# 死亡界面优先吃掉按键：此时玩家已经被禁用操作，只剩三个选择
 	if _death_open:
 		_handle_death_input(event)
+		return
+
+	# 阅读界面只吃 Esc：交互键 E 是打开它的键，用它关会开了立刻关
+	if _document_open:
+		if event.is_action_pressed("pause"):
+			close_document()
+			get_viewport().set_input_as_handled()
 		return
 
 	if event.is_action_pressed(TOGGLE_HELP_ACTION):
@@ -751,6 +769,7 @@ func _build_death_screen() -> void:
 func show_death_screen() -> void:
 	if _pause_open:
 		close_pause_menu()
+	close_document()
 	_death_open = true
 	# 死亡时收起所有其它面板，避免叠在死亡界面上
 	_inventory_open = false
@@ -827,7 +846,7 @@ func update_compass() -> void:
 	_compass_bar.set_bearing(_player_bearing())
 	var held := Input.is_action_pressed(COMPASS_ACTION)
 	_compass_bar.visible = (held or _compass_forced) and not _map_open \
-		and not _death_open and not _inventory_open and not _pause_open
+		and not _death_open and not _inventory_open and not _pause_open and not _document_open
 
 
 ## 玩家朝向 → 方位角（0 = 北，顺时针）。
@@ -1073,6 +1092,7 @@ func _build_pause_menu() -> void:
 func open_pause_menu() -> void:
 	if _death_open or _pause_open:
 		return
+	close_document()
 	_pause_open = true
 	# 其它面板一律收起，避免叠在菜单上
 	_inventory_open = false
@@ -1149,3 +1169,86 @@ func _on_save_pressed() -> void:
 
 func _on_quit_pressed() -> void:
 	quit_requested.emit()
+
+
+# ------------------------------------------------------------------ 阅读界面
+
+
+func _build_document_panel() -> void:
+	var root := Control.new()
+	root.name = "DocumentRoot"
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.visible = false
+	add_child(root)
+	_document_panel = root
+
+	var dim := ColorRect.new()
+	dim.color = Color(0.02, 0.02, 0.03, 0.62)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(dim)
+
+	var panel := _make_center_panel()
+	panel.custom_minimum_size = Vector2(540.0, 0.0)
+	root.add_child(panel)
+	var box := _make_panel_box(panel)
+
+	_document_title = Label.new()
+	_document_title.name = "DocumentTitle"
+	_document_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_document_title.add_theme_font_size_override("font_size", 19)
+	_document_title.add_theme_color_override("font_color", Color(0.95, 0.88, 0.72))
+	box.add_child(_document_title)
+
+	_document_body = Label.new()
+	_document_body.name = "DocumentBody"
+	_document_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_document_body.custom_minimum_size = Vector2(480.0, 0.0)
+	_document_body.add_theme_font_size_override("font_size", 13)
+	_document_body.add_theme_color_override("font_color", Color(0.88, 0.9, 0.86))
+	box.add_child(_document_body)
+
+	var hint := Label.new()
+	hint.text = "%s 收起" % _binding_text(&"pause")
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	hint.add_theme_font_size_override("font_size", 11)
+	hint.add_theme_color_override("font_color", Color(0.7, 0.73, 0.7))
+	box.add_child(hint)
+
+
+## 显示一段文本。交互物与背包都通过 EventBus.document_opened 调到这里。
+func show_document(title: String, body: String) -> void:
+	_document_open = true
+	if _document_title != null:
+		_document_title.text = title
+	if _document_body != null:
+		_document_body.text = body
+	# 阅读时收起其它面板，避免叠字
+	_inventory_open = false
+	if _inventory_panel != null:
+		_inventory_panel.visible = false
+	_map_open = false
+	if _map_panel != null:
+		_map_panel.visible = false
+	if _document_panel != null:
+		_document_panel.visible = true
+	update_compass()
+
+
+func close_document() -> void:
+	_document_open = false
+	if _document_panel != null:
+		_document_panel.visible = false
+
+
+func is_document_open() -> bool:
+	return _document_open
+
+
+func get_document_title() -> String:
+	return _document_title.text if _document_title != null else ""
+
+
+func get_document_body() -> String:
+	return _document_body.text if _document_body != null else ""

@@ -33,6 +33,10 @@ var _time: float = 0.0
 var _speed: float = 0.0
 var _crouching: bool = false
 var _grounded: bool = true
+## 转身速度（度/秒，带符号）：用来让躯干比腿慢半拍，读起来像「转身」而不是整体旋钮。
+var _turn: float = 0.0
+## 蓄力/瞄准时把持弓手抬起来，别让弓一直垂在身侧。
+var _bow_raised: bool = false
 
 
 func _ready() -> void:
@@ -82,10 +86,20 @@ func _pivot(node_name: String, position: Vector3) -> Node3D:
 
 
 ## 每帧由 Player 喂当前运动状态。
-func set_locomotion(speed: float, crouching: bool, grounded: bool) -> void:
+func set_locomotion(speed: float, crouching: bool, grounded: bool, turn: float = 0.0) -> void:
 	_speed = speed
 	_crouching = crouching
 	_grounded = grounded
+	_turn = turn
+
+
+## 蓄力时抬弓：第三人称下左臂举起、右臂跟到弦的位置。
+func set_bow_raised(raised: bool) -> void:
+	_bow_raised = raised
+
+
+func is_bow_raised() -> bool:
+	return _bow_raised
 
 
 func _process(delta: float) -> void:
@@ -103,8 +117,23 @@ func _process(delta: float) -> void:
 		_hip_l.rotation.x = swing
 		_hip_r.rotation.x = -swing
 
-	_shoulder_l.rotation.x = -swing * ARM_RATIO
-	_shoulder_r.rotation.x = swing * ARM_RATIO
+	# 迈步时抬脚：腿绕髋摆动是「摆」，脚离地那一下才是「迈」。
+	# 幅度很小（5 cm），但能明显减少滑行感。
+	var lift := maxf(0.0, sin(_phase)) * 0.05 * moving
+	_hip_l.position.y = HIP_HEIGHT + lift
+	_hip_r.position.y = HIP_HEIGHT + maxf(0.0, -sin(_phase)) * 0.05 * moving
+
+	if _bow_raised:
+		# 举弓：左臂抬到肩前，右臂收到弦侧；此时不走步态摆臂
+		_shoulder_l.rotation.x = lerpf(_shoulder_l.rotation.x, -1.25, 0.22)
+		_shoulder_r.rotation.x = lerpf(_shoulder_r.rotation.x, -1.05, 0.22)
+	else:
+		_shoulder_l.rotation.x = -swing * ARM_RATIO
+		_shoulder_r.rotation.x = swing * ARM_RATIO
+
+	# 转身过渡：躯干比朝向慢半拍，快速转向时会有一点拧身
+	var lean := clampf(-_turn * 0.004, -0.28, 0.28)
+	_torso.rotation.y = lerpf(_torso.rotation.y, lean, 0.12)
 
 	# 站立时的呼吸：幅度很小，但能让角色不像是钉在地上的
 	var breath := sin(_time * 1.7) * 0.006 * (1.0 - moving)
