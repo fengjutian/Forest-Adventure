@@ -51,6 +51,7 @@ func _ready() -> void:
 	_test_third_person_camera()
 	_test_character_materials()
 	await _test_skeletal_animations()
+	await _test_stride_calibration()
 	await _test_foot_planting()
 	await _test_bow_raise()
 	await _test_step_up()
@@ -2023,6 +2024,56 @@ func _test_skeletal_animations() -> void:
 	await get_tree().process_frame
 	_assert(body.call("get_current_clip") == &"idle",
 		"静止播 idle（实际 %s）" % body.call("get_current_clip"))
+
+	_player.set_process(true)
+	await get_tree().process_frame
+
+
+## 步幅校准：manifest 里的动画速度 × 播放速率应该等于实际移动速度。
+##
+## 之前 speed_scale 是硬编码的 2.6 / 5.5，动画改过一次就全错；
+## 现在用 Blender 量出的支撑期脚速当分母。
+func _test_stride_calibration() -> void:
+	var body := _player.get_node_or_null("ThirdPersonBody")
+	if body == null or not body.call("is_skeletal"):
+		return
+
+	var path := "res://assets/generated/character/ranger.manifest.json"
+	_assert(FileAccess.file_exists(path), "角色 manifest 存在")
+	if not FileAccess.file_exists(path):
+		return
+
+	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
+	_assert(data is Dictionary and data.has("animation_speeds"),
+		"manifest 含动画速度标定")
+	if not (data is Dictionary) or not data.has("animation_speeds"):
+		return
+
+	var speeds: Dictionary = data["animation_speeds"]
+	_assert(speeds.has("walk") and speeds.has("run"), "walk / run 都有标定")
+	var walk_speed := float(speeds.get("walk", 0.0))
+	var run_speed := float(speeds.get("run", 0.0))
+	_assert(walk_speed > 0.5 and run_speed > walk_speed,
+		"标定速度合理（walk %.2f / run %.2f m/s）" % [walk_speed, run_speed])
+
+	_player.set_process(false)
+
+	# 按标定速度移动：播放速率应回到 1.0，脚掌正好不打滑
+	body.call("set_locomotion", walk_speed, false, true, 0.0)
+	for i in 30:
+		await get_tree().process_frame
+	var matched: float = body.call("get_animation_speed_scale")
+	_assert(absf(matched - 1.0) < 0.15,
+		"按 walk 标定速度移动时播放速率≈1（%.2f×）" % matched)
+
+	# 4.5 m/s 的走路速度远快于动画设计速度，应当切 run 并加速播放
+	body.call("set_locomotion", 4.5, false, true, 0.0)
+	for i in 30:
+		await get_tree().process_frame
+	_assert(body.call("get_current_clip") == &"run",
+		"4.5 m/s 播 run（实际 %s）" % body.call("get_current_clip"))
+	var fast: float = body.call("get_animation_speed_scale")
+	_assert(fast > 1.2 and fast < 2.45, "4.5 m/s 时动画加速到 %.2f×" % fast)
 
 	_player.set_process(true)
 	await get_tree().process_frame

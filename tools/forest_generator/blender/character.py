@@ -32,6 +32,9 @@ from mathutils import Euler, Vector
 MATERIALS = ("cloth", "leather", "skin")
 CLOTH, LEATHER, SKIN = 0, 1, 2
 
+#: 动作按 24 fps 烘焙，支撑期时长要按它换算
+FPS = 24
+
 #: 每个材质槽的顶点色（运行时 albedo 仍然由顶点色决定）
 VERTEX_COLORS = {
     CLOTH: (0.185, 0.205, 0.135, 1.0),
@@ -563,25 +566,25 @@ def _build_actions(rig: bpy.types.Object) -> list[str]:
     })
     names.append("idle")
 
-    _key_action(rig, "walk", 32, {
-        "thigh.L": [(1, (26, 0, 0)), (16, (-26, 0, 0)), (32, (26, 0, 0))],
-        "thigh.R": [(1, (-26, 0, 0)), (16, (26, 0, 0)), (32, (-26, 0, 0))],
-        "shin.L": [(1, (-8, 0, 0)), (16, (12, 0, 0)), (32, (-8, 0, 0))],
-        "shin.R": [(1, (12, 0, 0)), (16, (-8, 0, 0)), (32, (12, 0, 0))],
-        "upper_arm.L": [(1, (-20, 0, 0)), (16, (20, 0, 0)), (32, (-20, 0, 0))],
-        "upper_arm.R": [(1, (20, 0, 0)), (16, (-20, 0, 0)), (32, (20, 0, 0))],
-        "hips": [(1, (0, 0, 0)), (8, (0, 0, 1.5)), (16, (0, 0, 0)), (24, (0, 0, -1.5)), (32, (0, 0, 0))],
+    _key_action(rig, "walk", 24, {
+        "thigh.L": [(1, (32, 0, 0)), (12, (-32, 0, 0)), (24, (32, 0, 0))],
+        "thigh.R": [(1, (-32, 0, 0)), (12, (32, 0, 0)), (24, (-32, 0, 0))],
+        "shin.L": [(1, (-10, 0, 0)), (12, (14, 0, 0)), (24, (-10, 0, 0))],
+        "shin.R": [(1, (14, 0, 0)), (12, (-10, 0, 0)), (24, (14, 0, 0))],
+        "upper_arm.L": [(1, (-24, 0, 0)), (12, (24, 0, 0)), (24, (-24, 0, 0))],
+        "upper_arm.R": [(1, (24, 0, 0)), (12, (-24, 0, 0)), (24, (24, 0, 0))],
+        "hips": [(1, (0, 0, 0)), (6, (0, 0, 1.5)), (12, (0, 0, 0)), (18, (0, 0, -1.5)), (24, (0, 0, 0))],
     })
     names.append("walk")
 
-    _key_action(rig, "run", 24, {
-        "thigh.L": [(1, (40, 0, 0)), (12, (-40, 0, 0)), (24, (40, 0, 0))],
-        "thigh.R": [(1, (-40, 0, 0)), (12, (40, 0, 0)), (24, (-40, 0, 0))],
-        "shin.L": [(1, (-16, 0, 0)), (12, (24, 0, 0)), (24, (-16, 0, 0))],
-        "shin.R": [(1, (24, 0, 0)), (12, (-16, 0, 0)), (24, (24, 0, 0))],
-        "upper_arm.L": [(1, (-32, 0, 0)), (12, (32, 0, 0)), (24, (-32, 0, 0))],
-        "upper_arm.R": [(1, (32, 0, 0)), (12, (-32, 0, 0)), (24, (32, 0, 0))],
-        "chest": [(1, (8, 0, 0)), (24, (8, 0, 0))],
+    _key_action(rig, "run", 12, {
+        "thigh.L": [(1, (60, 0, 0)), (6, (-60, 0, 0)), (12, (60, 0, 0))],
+        "thigh.R": [(1, (-60, 0, 0)), (6, (60, 0, 0)), (12, (-60, 0, 0))],
+        "shin.L": [(1, (-26, 0, 0)), (6, (30, 0, 0)), (12, (-26, 0, 0))],
+        "shin.R": [(1, (30, 0, 0)), (6, (-26, 0, 0)), (12, (30, 0, 0))],
+        "upper_arm.L": [(1, (-42, 0, 0)), (6, (42, 0, 0)), (12, (-42, 0, 0))],
+        "upper_arm.R": [(1, (42, 0, 0)), (6, (-42, 0, 0)), (12, (42, 0, 0))],
+        "chest": [(1, (12, 0, 0)), (12, (12, 0, 0))],
     })
     names.append("run")
 
@@ -618,6 +621,52 @@ def _build_actions(rig: bpy.types.Object) -> list[str]:
     return names
 
 
+def _measure_speeds(rig: bpy.types.Object) -> dict:
+    """量出每段移动动画的「设计速度」（米/秒）。
+
+    做法：逐帧读 ``foot.L`` 在骨架空间里的位置，取最低的那批帧作为
+    **支撑期**（脚贴地），算这段时间里脚相对身体后退的距离。
+    动画是原地循环的，后退距离 ÷ 支撑时长 就是剧情里身体该走的速度。
+
+    运行时拿它当分母：``speed_scale = 实际速度 / 设计速度``，
+    脚才不会一边播动画一边在地上滑。
+    """
+    scene = bpy.context.scene
+    scene.render.fps = FPS
+    speeds: dict[str, float] = {}
+
+    for name in ("walk", "run"):
+        action = bpy.data.actions.get(name)
+        if action is None:
+            continue
+        rig.animation_data.action = action
+
+        samples: list[tuple[float, float]] = []
+        start, end = (int(value) for value in action.frame_range)
+        for frame in range(start, end + 1):
+            scene.frame_set(frame)
+            bpy.context.view_layer.update()
+            foot = rig.pose.bones.get("foot.L")
+            if foot is None:
+                break
+            samples.append((foot.head.y, foot.head.z))
+        if len(samples) < 8:
+            continue
+
+        lowest = min(z for _, z in samples)
+        stance = [y for y, z in samples if z <= lowest + 0.03]
+        if len(stance) < 2:
+            continue
+        travel = max(stance) - min(stance)
+        duration = len(stance) / FPS
+        if duration > 0.0:
+            speeds[name] = round(travel / duration, 3)
+
+    rig.animation_data.action = None
+    scene.frame_set(1)
+    return speeds
+
+
 def main() -> int:
     args = _argv()
     if len(args) < 1:
@@ -647,6 +696,7 @@ def main() -> int:
     bpy.ops.object.parent_set(type="ARMATURE_NAME")
 
     actions = _build_actions(rig)
+    speeds = _measure_speeds(rig)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.export_scene.gltf(
@@ -675,6 +725,7 @@ def main() -> int:
         "tris": triangles,
         "blended_vertices": blended_vertices,
         "animations": actions,
+        "animation_speeds": speeds,
     }
     print("BUILD_JSON:" + json.dumps(report, ensure_ascii=False))
     return 0

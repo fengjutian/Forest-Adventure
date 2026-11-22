@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -68,6 +69,23 @@ def main(argv: list[str] | None = None) -> int:
     for line in (proc.stdout or "").splitlines():
         if line.startswith("BUILD_JSON:"):
             print(line)
+            payload = json.loads(line[len("BUILD_JSON:") :])
+            manifest_path = args.out.with_suffix(".manifest.json")
+            manifest = {
+                "source": "tools/forest_generator/blender/character.py",
+                "bytes": payload.get("bytes"),
+                "vertices": payload.get("vertices"),
+                "tris": payload.get("tris"),
+                "bones": payload.get("bones"),
+                "blended_vertices": payload.get("blended_vertices"),
+                "animations": payload.get("animations"),
+                "animation_speeds": payload.get("animation_speeds"),
+            }
+            manifest_path.write_text(
+                json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            print(f"manifest={manifest_path}")
             if args.out.exists():
                 print(f"sha256={sha256(args.out)}")
             return 0

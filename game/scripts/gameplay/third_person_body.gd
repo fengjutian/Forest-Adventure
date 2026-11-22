@@ -63,6 +63,14 @@ const SKELETAL_PATH := "res://assets/generated/character/ranger.glb"
 ## 脚踝骨骼原点到靴底的垂直距离（Blender 里脚骨 head=0.16，靴底≈0.012）。
 const SOLE_DROP := 0.148
 
+## 动画标定：tools/gen_character.py 会把 Blender 量出的「动画设计速度」写进 manifest。
+## 运行时拿它当分母算 playback 速率，脚才不会一边播动画一边在地上滑。
+const ANIM_SPEEDS_PATH := "res://assets/generated/character/ranger.manifest.json"
+## manifest 缺失时的兜底（与当前 GLB 一致，改动画后应更新）
+const FALLBACK_ANIM_SPEEDS := {"walk": 0.96, "run": 2.27}
+
+var _anim_speeds: Dictionary = FALLBACK_ANIM_SPEEDS.duplicate()
+
 var _skeletal: Node3D
 var _anim: AnimationPlayer
 var _skeleton: Skeleton3D
@@ -155,6 +163,7 @@ func _build_skeletal() -> bool:
 				animation.loop_mode = Animation.LOOP_LINEAR
 		_play(&"idle", 0.0)
 
+	_load_animation_speeds()
 	_attach_held_bow()
 	GameLog.info("使用管线角色资产", {
 		"path": SKELETAL_PATH,
@@ -192,8 +201,21 @@ func _attach_held_bow() -> void:
 	attachment.add_child(_held_bow)
 
 
-func _find_child_of_type(root: Node, class_name_text: String) -> Node:
-	for child in root.get_children():
+## 读 manifest 里的动画标定速度；缺失或损坏时用兜底值。
+func _load_animation_speeds() -> void:
+	if not FileAccess.file_exists(ANIM_SPEEDS_PATH):
+		return
+	var data = JSON.parse_string(FileAccess.get_file_as_string(ANIM_SPEEDS_PATH))
+	if not (data is Dictionary) or not data.has("animation_speeds"):
+		return
+	var speeds: Dictionary = data["animation_speeds"]
+	for key in speeds:
+		var value := float(speeds[key])
+		if value > 0.01:
+			_anim_speeds[String(key)] = value
+
+
+func _find_child_of_type(root: Node, class_name_text: String) -> Node:	for child in root.get_children():
 		if child.is_class(class_name_text):
 			return child
 		var found := _find_child_of_type(child, class_name_text)
@@ -217,18 +239,20 @@ func _update_skeletal() -> void:
 		clip = &"aim"
 	elif _crouching and _speed < 0.4:
 		clip = &"crouch"
-	elif _speed > 4.6:
+	elif _speed > 3.4:
 		clip = &"run"
 	elif _speed > 0.35:
 		clip = &"walk"
 	_play(clip)
 
 	if _anim != null:
+		# 播放速率 = 实际速度 / 动画设计速度：脚掌的线速度与移动速度对齐，
+		# 滑步就不再取决于硬编码常数。上限 2.4 是「腿别抽筋」的观感限制。
 		var target_speed := 1.0
-		if clip == &"walk":
-			target_speed = clampf(_speed / 2.6, 0.7, 1.6)
-		elif clip == &"run":
-			target_speed = clampf(_speed / 5.5, 0.8, 1.4)
+		if clip == &"walk" or clip == &"run":
+			var designed: float = _anim_speeds.get(String(clip), 0.0)
+			if designed > 0.01:
+				target_speed = clampf(_speed / designed, 0.6, 2.4)
 		_anim.speed_scale = lerpf(_anim.speed_scale, target_speed, 0.2)
 
 	if _shadow != null:
@@ -295,6 +319,10 @@ func _world_node() -> ChunkedWorld:
 	if _world == null or not is_instance_valid(_world):
 		_world = get_tree().get_first_node_in_group(&"chunked_world") as ChunkedWorld
 	return _world
+
+
+func get_animation_speed_scale() -> float:
+	return _anim.speed_scale if _anim != null else 1.0
 
 
 func is_skeletal() -> bool:

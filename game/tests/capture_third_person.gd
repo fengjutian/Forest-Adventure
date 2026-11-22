@@ -94,6 +94,26 @@ func _ready() -> void:
 		await get_tree().process_frame
 	await _capture("tp_station.png")
 
+	# 斜坡上的脚部贴地：找一处横向落差明显的坡，站上去看脚有没有悬空 / 陷地
+	var best := Vector3.ZERO
+	var best_drop := 0.0
+	for index in 80:
+		var x := -160.0 + float(index) * 4.0
+		for z in [40.0, 80.0, -60.0]:
+			var drop := absf(_world.height_at(x + 2.0, z) - _world.height_at(x - 2.0, z))
+			if drop > best_drop:
+				best_drop = drop
+				best = Vector3(x, 0.0, z)
+	if best_drop > 0.25:
+		_player.global_position = Vector3(
+			best.x, _world.height_at(best.x, best.z) + 0.1, best.z
+		)
+		_player.rotation.y = deg_to_rad(26.0)
+		_player.velocity = Vector3.ZERO
+		for i in 45:
+			await get_tree().process_frame
+		await _capture("tp_slope.png")
+
 	get_tree().quit(0)
 
 

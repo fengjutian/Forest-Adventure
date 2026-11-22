@@ -1,0 +1,19 @@
+{
+  "source": "tools/forest_generator/blender/character.py",
+  "bytes": 219864,
+  "vertices": 830,
+  "tris": 1508,
+  "bones": 18,
+  "blended_vertices": 104,
+  "animations": [
+    "idle",
+    "walk",
+    "run",
+    "crouch",
+    "aim"
+  ],
+  "animation_speeds": {
+    "walk": 0.961,
+    "run": 2.272
+  }
+}
