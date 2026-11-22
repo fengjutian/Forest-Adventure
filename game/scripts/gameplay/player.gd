@@ -88,6 +88,10 @@ var _bob_phase: float = 0.0
 var _bob_weight: float = 0.0
 var _land_dip: float = 0.0
 var _was_airborne: bool = false
+## 上一物理帧是否站在地上：下坡吸附只在「刚离开地面」时生效
+var _was_grounded: bool = false
+## 本帧是否靠吸附贴回地面（move_and_collide 之后 is_on_floor 还没刷新）
+var _snapped_this_frame: bool = false
 var _prev_velocity_y: float = 0.0
 
 
@@ -259,8 +263,36 @@ func _physics_process(delta: float) -> void:
 	_update_movement(delta)
 	_try_step_up()
 	move_and_slide()
+	_snap_to_slope(delta)
+	_was_grounded = is_on_floor() or _snapped_this_frame
 	_update_landing()
 	_update_state()
+
+
+## 高速下坡吸附。
+##
+## 冲刺下坡时地形下降比重力快，胶囊会离地一小段，看起来像在「蹦」。
+## 只在「上一帧还在地上、正在下落、速度够快」时向下探测并贴回地面；
+## 探测不到支撑（台阶 / 悬崖）就正常下落，不会把人吸下去。
+func _snap_to_slope(delta: float) -> void:
+	_snapped_this_frame = false
+	if is_on_floor() or not _was_grounded or velocity.y > 0.0:
+		return
+	var speed := Vector2(velocity.x, velocity.z).length()
+	if speed < 2.5:
+		return
+
+	var distance := clampf(speed * delta * 3.0, 0.2, 0.7)
+	var motion := Vector3(0.0, -distance, 0.0)
+	if not test_move(global_transform, motion):
+		return
+
+	if move_and_collide(motion) != null:
+		velocity.y = 0.0
+		_land_dip = 0.0
+		# move_and_collide 不会刷新 is_on_floor；手动贴地，否则下一帧又按「空中」处理
+		apply_floor_snap()
+		_snapped_this_frame = true
 
 
 ## 低矮台阶直接迈上去。

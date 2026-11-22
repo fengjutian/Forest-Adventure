@@ -64,6 +64,13 @@ func _ready() -> void:
 	for i in 6:
 		await get_tree().process_frame
 	await _capture("tp_walk_b.png")
+
+	# 冲刺：按住 sprint，速度到 7 m/s，抓 sprint 循环
+	Input.action_press("sprint")
+	for i in 30:
+		await get_tree().process_frame
+	await _capture("tp_sprint.png")
+	Input.action_release("sprint")
 	Input.action_release("move_forward")
 	for i in 20:
 		await get_tree().process_frame

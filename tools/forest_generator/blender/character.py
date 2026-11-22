@@ -588,6 +588,29 @@ def _build_actions(rig: bpy.types.Object) -> list[str]:
     })
     names.append("run")
 
+    _key_action(rig, "sprint", 10, {
+        "thigh.L": [(1, (72, 0, 0)), (5, (-72, 0, 0)), (10, (72, 0, 0))],
+        "thigh.R": [(1, (-72, 0, 0)), (5, (72, 0, 0)), (10, (-72, 0, 0))],
+        "shin.L": [(1, (-28, 0, 0)), (5, (34, 0, 0)), (10, (-28, 0, 0))],
+        "shin.R": [(1, (34, 0, 0)), (5, (-28, 0, 0)), (10, (34, 0, 0))],
+        "upper_arm.L": [(1, (-58, 0, 0)), (5, (58, 0, 0)), (10, (-58, 0, 0))],
+        "upper_arm.R": [(1, (58, 0, 0)), (5, (-58, 0, 0)), (10, (58, 0, 0))],
+        "chest": [(1, (18, 0, 0)), (10, (18, 0, 0))],
+    })
+    names.append("sprint")
+
+    _key_action(rig, "crouch_walk", 8, {
+        "hips": [(1, (14, 0, 0)), (8, (14, 0, 0))],
+        "thigh.L": [(1, (66, 0, 0)), (4, (30, 0, 0)), (8, (66, 0, 0))],
+        "thigh.R": [(1, (30, 0, 0)), (4, (66, 0, 0)), (8, (30, 0, 0))],
+        "shin.L": [(1, (-58, 0, 0)), (4, (-86, 0, 0)), (8, (-58, 0, 0))],
+        "shin.R": [(1, (-86, 0, 0)), (4, (-58, 0, 0)), (8, (-86, 0, 0))],
+        "upper_arm.L": [(1, (-16, 0, 0)), (4, (12, 0, 0)), (8, (-16, 0, 0))],
+        "upper_arm.R": [(1, (12, 0, 0)), (4, (-16, 0, 0)), (8, (12, 0, 0))],
+        "chest": [(1, (14, 0, 0)), (8, (14, 0, 0))],
+    }, locations={"hips": [(1, (0, -0.16, 0)), (8, (0, -0.16, 0))]})
+    names.append("crouch_walk")
+
     _key_action(rig, "crouch", 32, {
         "hips": [(1, (0, 0, 0)), (16, (14, 0, 0)), (32, (0, 0, 0))],
         # 角度按腿长解算，保证脚踝落回地面：
@@ -635,7 +658,7 @@ def _measure_speeds(rig: bpy.types.Object) -> dict:
     scene.render.fps = FPS
     speeds: dict[str, float] = {}
 
-    for name in ("walk", "run"):
+    for name in ("walk", "run", "sprint", "crouch_walk"):
         action = bpy.data.actions.get(name)
         if action is None:
             continue

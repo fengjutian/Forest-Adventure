@@ -67,9 +67,16 @@ const SOLE_DROP := 0.148
 ## 运行时拿它当分母算 playback 速率，脚才不会一边播动画一边在地上滑。
 const ANIM_SPEEDS_PATH := "res://assets/generated/character/ranger.manifest.json"
 ## manifest 缺失时的兜底（与当前 GLB 一致，改动画后应更新）
-const FALLBACK_ANIM_SPEEDS := {"walk": 0.96, "run": 2.27}
+const FALLBACK_ANIM_SPEEDS := {
+	"walk": 0.961,
+	"run": 2.272,
+	"sprint": 2.772,
+	"crouch_walk": 1.097,
+}
 
 var _anim_speeds: Dictionary = FALLBACK_ANIM_SPEEDS.duplicate()
+## 当前脚骨被倾斜到的角度（度）：0 表示平地，测试用
+var _foot_tilt_degrees: float = 0.0
 
 var _skeletal: Node3D
 var _anim: AnimationPlayer
@@ -157,7 +164,7 @@ func _build_skeletal() -> bool:
 		_char_mesh.layers = 1 | CHARACTER_LAYER
 
 	if _anim != null:
-		for clip in ["idle", "walk", "run", "crouch", "aim"]:
+		for clip in ["idle", "walk", "run", "sprint", "crouch_walk", "crouch", "aim"]:
 			var animation := _anim.get_animation(clip)
 			if animation != null:
 				animation.loop_mode = Animation.LOOP_LINEAR
@@ -215,7 +222,8 @@ func _load_animation_speeds() -> void:
 			_anim_speeds[String(key)] = value
 
 
-func _find_child_of_type(root: Node, class_name_text: String) -> Node:	for child in root.get_children():
+func _find_child_of_type(root: Node, class_name_text: String) -> Node:
+	for child in root.get_children():
 		if child.is_class(class_name_text):
 			return child
 		var found := _find_child_of_type(child, class_name_text)
@@ -237,9 +245,13 @@ func _update_skeletal() -> void:
 	var clip := &"idle"
 	if _bow_raised:
 		clip = &"aim"
-	elif _crouching and _speed < 0.4:
+	elif _crouching and _speed > 0.4:
+		clip = &"crouch_walk"
+	elif _crouching:
 		clip = &"crouch"
-	elif _speed > 3.4:
+	elif _speed > 5.6:
+		clip = &"sprint"
+	elif _speed > 3.65:
 		clip = &"run"
 	elif _speed > 0.35:
 		clip = &"walk"
@@ -247,18 +259,87 @@ func _update_skeletal() -> void:
 
 	if _anim != null:
 		# 播放速率 = 实际速度 / 动画设计速度：脚掌的线速度与移动速度对齐，
-		# 滑步就不再取决于硬编码常数。上限 2.4 是「腿别抽筋」的观感限制。
+		# 滑步就不再取决于硬编码常数。上限 2.6 是「腿别抽筋」的观感限制。
 		var target_speed := 1.0
-		if clip == &"walk" or clip == &"run":
+		if clip in [&"walk", &"run", &"sprint", &"crouch_walk"]:
 			var designed: float = _anim_speeds.get(String(clip), 0.0)
 			if designed > 0.01:
-				target_speed = clampf(_speed / designed, 0.6, 2.4)
+				target_speed = clampf(_speed / designed, 0.6, 2.6)
 		_anim.speed_scale = lerpf(_anim.speed_scale, target_speed, 0.2)
 
 	if _shadow != null:
 		_shadow.visible = _grounded
 
 	_plant_feet()
+	_align_feet_to_slope()
+
+
+## 脚随坡度：把两只脚骨的世界旋转对齐到地形法线。
+##
+## 整体 Y 补偿只保证脚踝贴地，靴底在斜坡上仍是水平的（会插进坡里或翘起）。
+## 这里对每只脚做一次「世界空间倾斜」并把结果写回骨骼覆盖：
+## 先按骨架全局旋转把倾斜共轭进骨架空间，再乘到动画姿态上，最后只覆盖旋转、
+## 保留动画给的位置。
+##
+## 倾斜角夹到 30°：再陡的坡也不该把脚拧成垂直的。
+func _align_feet_to_slope() -> void:
+	if _skeleton == null:
+		return
+	var world := _world_node()
+	if world == null:
+		return
+
+	if not _grounded:
+		for bone_name in ["foot.L", "foot.R"]:
+			var index := _skeleton.find_bone(bone_name)
+			if index >= 0:
+				_skeleton.set_bone_global_pose_override(index, Transform3D(), 0.0, false)
+		_foot_tilt_degrees = 0.0
+		return
+
+	var skeleton_basis := _skeleton.global_transform.basis
+	var max_tilt := 0.0
+
+	for bone_name in ["foot.L", "foot.R"]:
+		var index := _skeleton.find_bone(bone_name)
+		if index < 0:
+			continue
+		var pose := _skeleton.get_bone_global_pose(index)
+		var foot := _skeleton.global_transform * pose.origin
+		var normal := _ground_normal(world, foot.x, foot.z)
+
+		var angle := Vector3.UP.angle_to(normal)
+		angle = minf(angle, deg_to_rad(30.0))
+		max_tilt = maxf(max_tilt, rad_to_deg(angle))
+		if angle < 0.005:
+			_skeleton.set_bone_global_pose_override(index, Transform3D(), 0.0, false)
+			continue
+
+		# 只转「让 up 对齐 normal」的最小旋转，再共轭到骨架空间
+		var axis := Vector3.UP.cross(normal)
+		if axis.length() < 0.001:
+			axis = Vector3.RIGHT
+		var world_tilt := Basis(Quaternion(axis.normalized(), angle))
+		var local_tilt := skeleton_basis.inverse() * world_tilt * skeleton_basis
+
+		_skeleton.set_bone_global_pose_override(
+			index, Transform3D(local_tilt * pose.basis, pose.origin), 1.0, false
+		)
+
+	_foot_tilt_degrees = max_tilt
+
+
+## 地形法线：中心差分。e 取 0.5 m，比单点采样稳。
+func _ground_normal(world: ChunkedWorld, x: float, z: float) -> Vector3:
+	var e := 0.5
+	var hx := world.height_at(x + e, z) - world.height_at(x - e, z)
+	var hz := world.height_at(x, z + e) - world.height_at(x, z - e)
+	return Vector3(-hx / (2.0 * e), 1.0, -hz / (2.0 * e)).normalized()
+
+
+## 脚骨当前倾斜角（度），测试用。
+func get_foot_tilt_degrees() -> float:
+	return _foot_tilt_degrees
 
 
 ## 脚部贴地：让「最低的那只脚」正好踩在地形上。

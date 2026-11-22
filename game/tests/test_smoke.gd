@@ -53,6 +53,7 @@ func _ready() -> void:
 	await _test_skeletal_animations()
 	await _test_stride_calibration()
 	await _test_foot_planting()
+	await _test_ground_snap()
 	await _test_bow_raise()
 	await _test_step_up()
 	_test_crosshair_centered()
@@ -1947,7 +1948,7 @@ func _test_skeletal_character(tp_body: Node) -> void:
 
 	_assert(skeleton.get_bone_count() >= 18,
 		"骨骼数 %d" % skeleton.get_bone_count())
-	for clip in ["idle", "walk", "run", "crouch", "aim"]:
+	for clip in ["idle", "walk", "run", "sprint", "crouch_walk", "crouch", "aim"]:
 		_assert(anim.has_animation(clip), "有动画 %s" % clip)
 
 	_assert(mesh_instance.mesh.get_surface_count() == 3, "三个材质面（布料/皮革/皮肤）")
@@ -2012,13 +2013,18 @@ func _test_skeletal_animations() -> void:
 
 	body.call("set_locomotion", 6.0, false, true, 0.0)
 	await get_tree().process_frame
-	_assert(body.call("get_current_clip") == &"run",
-		"6 m/s 播 run（实际 %s）" % body.call("get_current_clip"))
+	_assert(body.call("get_current_clip") == &"sprint",
+		"6 m/s 播 sprint（实际 %s）" % body.call("get_current_clip"))
 
 	body.call("set_locomotion", 0.0, true, true, 0.0)
 	await get_tree().process_frame
 	_assert(body.call("get_current_clip") == &"crouch",
 		"静止蹲下播 crouch（实际 %s）" % body.call("get_current_clip"))
+
+	body.call("set_locomotion", 1.4, true, true, 0.0)
+	await get_tree().process_frame
+	_assert(body.call("get_current_clip") == &"crouch_walk",
+		"蹲着移动播 crouch_walk（实际 %s）" % body.call("get_current_clip"))
 
 	body.call("set_locomotion", 0.0, false, true, 0.0)
 	await get_tree().process_frame
@@ -2050,7 +2056,10 @@ func _test_stride_calibration() -> void:
 		return
 
 	var speeds: Dictionary = data["animation_speeds"]
-	_assert(speeds.has("walk") and speeds.has("run"), "walk / run 都有标定")
+	for key in ["walk", "run", "sprint", "crouch_walk"]:
+		_assert(speeds.has(key), "有 %s 的速度标定" % key)
+		if not speeds.has(key):
+			return
 	var walk_speed := float(speeds.get("walk", 0.0))
 	var run_speed := float(speeds.get("run", 0.0))
 	_assert(walk_speed > 0.5 and run_speed > walk_speed,
@@ -2074,6 +2083,26 @@ func _test_stride_calibration() -> void:
 		"4.5 m/s 播 run（实际 %s）" % body.call("get_current_clip"))
 	var fast: float = body.call("get_animation_speed_scale")
 	_assert(fast > 1.2 and fast < 2.45, "4.5 m/s 时动画加速到 %.2f×" % fast)
+
+	# 冲刺：7 m/s 应切 sprint，播放速率仍在上限内
+	body.call("set_locomotion", 7.0, false, true, 0.0)
+	for i in 30:
+		await get_tree().process_frame
+	_assert(body.call("get_current_clip") == &"sprint",
+		"7 m/s 播 sprint（实际 %s）" % body.call("get_current_clip"))
+	var sprint_scale: float = body.call("get_animation_speed_scale")
+	_assert(sprint_scale > 2.2 and sprint_scale < 2.65,
+		"7 m/s 时 sprint 播放 %.2f×（上限 2.6）" % sprint_scale)
+
+	# 蹲行：2.2 m/s 应切 crouch_walk
+	body.call("set_locomotion", 2.2, true, true, 0.0)
+	for i in 30:
+		await get_tree().process_frame
+	_assert(body.call("get_current_clip") == &"crouch_walk",
+		"蹲着 2.2 m/s 播 crouch_walk（实际 %s）" % body.call("get_current_clip"))
+	var crouch_scale: float = body.call("get_animation_speed_scale")
+	_assert(crouch_scale > 1.5 and crouch_scale < 2.6,
+		"蹲行播放 %.2f×" % crouch_scale)
 
 	_player.set_process(true)
 	await get_tree().process_frame
@@ -2115,9 +2144,82 @@ func _test_foot_planting() -> void:
 	_assert(absf(clearance) < 0.1,
 		"斜坡上脚贴地（间隙 %.3f m，坡度落差 %.2f m）" % [clearance, best_drop])
 
+	# 脚还应随坡度倾斜：法线不为竖直时，脚骨被覆盖成倾斜姿态
+	var tilt: float = body.call("get_foot_tilt_degrees")
+	_assert(tilt > 2.0, "斜坡上脚随坡度倾斜（%.1f°）" % tilt)
+
+	# 回到平地后倾斜应收回
+	_player.global_position = saved
+	_player.velocity = Vector3.ZERO
+	for i in 20:
+		await get_tree().physics_frame
+	var flat_tilt: float = body.call("get_foot_tilt_degrees")
+	_assert(flat_tilt < 2.0, "平地脚不倾斜（%.1f°）" % flat_tilt)
+
 	_player.global_position = saved
 	_player.velocity = Vector3.ZERO
 	for i in 10:
+		await get_tree().physics_frame
+
+
+## 冲刺下坡吸附：高速下坡时胶囊不应反复离地「蹦」。
+##
+## 在空地上搭一条 25° 的斜坡，并把 floor_snap_length 压到 0.02——
+## 引擎自带的贴地吸附在这种坡度和 7 m/s 下不够用，正好逼出 Player._snap_to_slope。
+func _test_ground_snap() -> void:
+	var world := get_tree().get_first_node_in_group(&"chunked_world") as ChunkedWorld
+	if world == null:
+		return
+
+	var spot := Vector3(0.0, 0.0, 40.0)
+	var ground := world.height_at(spot.x, spot.z)
+
+	var ramp := StaticBody3D.new()
+	ramp.name = "SnapTestRamp"
+	ramp.collision_layer = 1
+	ramp.collision_mask = 0
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(5.0, 0.4, 14.0)
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	ramp.add_child(collision)
+	_main.add_child(ramp)
+	ramp.global_position = Vector3(spot.x, ground + 1.6, spot.z)
+	# 绕 X 轴 -25°：+Z 一端高，向 -Z 下坡（玩家 yaw=0 正好朝 -Z）
+	ramp.rotation_degrees = Vector3(-25.0, 0.0, 0.0)
+	await get_tree().physics_frame
+
+	var saved := _player.global_position
+	var saved_yaw := _player.rotation.y
+	var saved_snap := _player.floor_snap_length
+	_player.floor_snap_length = 0.02
+	_player.global_position = ramp.global_transform * Vector3(0.0, 0.25, 5.5)
+	_player.rotation.y = 0.0
+	_player.velocity = Vector3.ZERO
+	for i in 20:
+		await get_tree().physics_frame
+
+	Input.action_press("move_forward")
+	Input.action_press("sprint")
+	var airborne := 0
+	var top_speed := 0.0
+	for i in 45:
+		await get_tree().physics_frame
+		if not _player.is_on_floor():
+			airborne += 1
+		top_speed = maxf(top_speed, Vector2(_player.velocity.x, _player.velocity.z).length())
+	Input.action_release("sprint")
+	Input.action_release("move_forward")
+
+	_assert(top_speed > 5.0, "斜坡上达到冲刺速度（%.1f m/s）" % top_speed)
+	_assert(airborne <= 3, "冲刺下坡不脱地（离地 %d / 45 帧）" % airborne)
+
+	_player.global_position = saved
+	_player.rotation.y = saved_yaw
+	_player.floor_snap_length = saved_snap
+	_player.velocity = Vector3.ZERO
+	ramp.queue_free()
+	for i in 12:
 		await get_tree().physics_frame
 
 
