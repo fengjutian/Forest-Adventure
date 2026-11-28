@@ -1445,6 +1445,75 @@ func _test_generated_assets() -> void:
 		_assert(not all_white, "生成资产的顶点色不是全白")
 
 	_test_generated_vegetation(world)
+	_test_generated_props()
+
+
+## M3-3 的退出条件（道具部分）：§4.1 的 16 个道具键**全部**由管线产出并被运行时装载。
+##
+## 逐键检查四件事：
+## 1. manifest 登记了；
+## 2. `PropKit.make_prop()` 取得到网格；
+## 3. 取到的**就是**管线产的 GLB；
+## 4. 原点符合 §4.2 的接触面约定（允许键表声明的埋入深度）。
+##
+## 第 3 条最要紧：`make_prop()` 是**两级**取网格——查不到 `AssetLibrary` 就回退
+## 程序化网格。所以「取得到」本身证明不了管线接管了，
+## 回退能取到恰恰是接缝没接上的表现。
+func _test_generated_props() -> void:
+	var keys: Array[String] = ["cabin", "cabin_windows", "supply_shed", "generator",
+		"target", "signpost", "tent", "lantern_post", "lantern_glass", "woodpile",
+		"barrel", "crate", "radio", "campfire_stones", "campfire_logs", "grass_tuft"]
+	var missing: Array[String] = []
+	var no_mesh: Array[String] = []
+	var not_generated: Array[String] = []
+	var bad_origin: Array[String] = []
+
+	var sinks := _ground_sink_map()
+	for key in keys:
+		if not AssetLibrary.has_asset(StringName(key)):
+			missing.append(key)
+			continue
+		var generated := AssetLibrary.mesh_for(StringName(key))
+		var mesh := PropKit.make_prop(StringName(key))
+		if mesh == null:
+			no_mesh.append(key)
+			continue
+		if generated != null and mesh != generated:
+			not_generated.append(key)
+			continue
+		var aabb := mesh.get_aabb()
+		var allowed: float = maxf(0.05, float(sinks.get(key, 0.0)))
+		if aabb.position.y < -allowed:
+			bad_origin.append("%s(min.y=%.3f)" % [key, aabb.position.y])
+
+	_assert(missing.is_empty(),
+		"16 个道具键都已进 manifest（缺：%s）" % ", ".join(missing))
+	_assert(no_mesh.is_empty(),
+		"16 个道具键运行时都能取到网格（取不到：%s）" % ", ".join(no_mesh))
+	_assert(not_generated.is_empty(),
+		"16 个道具键取到的都是管线产的 GLB，不是程序化回退（回退了：%s）" % ", ".join(not_generated))
+	_assert(bad_origin.is_empty(),
+		"16 个道具键的原点都符合 §4.2 接触面约定（不贴地：%s）" % ", ".join(bad_origin))
+
+
+## 键表契约里的「允许埋入深度」：键 -> 米。
+##
+## 少数资产的造型就是下半截埋进土里（营火石圈），
+## 键表里逐键声明了允许埋多深，检查器与这里用的是同一份数据。
+func _ground_sink_map() -> Dictionary:
+	var result: Dictionary = {}
+	var path := "res://tests/fixtures/asset_table.json"
+	if not FileAccess.file_exists(path):
+		return result
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not (parsed is Dictionary):
+		return result
+	for entry in (parsed as Dictionary).get("assets", []):
+		if not (entry is Dictionary):
+			continue
+		var info := entry as Dictionary
+		result[str(info.get("key", ""))] = float(info.get("ground_sink_m", 0.0))
+	return result
 
 
 ## M3-3 的退出条件：§4.1 的 13 个植被键**全部**由管线产出并被运行时装载。

@@ -24,6 +24,7 @@ import bpy
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from exporter import export_glb  # noqa: E402
+from props import build_prop  # noqa: E402
 from vegetation import (  # noqa: E402
     build_birch,
     build_grass,
@@ -48,6 +49,7 @@ _BUILDERS = {
     "rock": build_rock,
     "shrub": build_shrub,
     "grass": build_grass,
+    "prop": build_prop,
 }
 
 

@@ -114,6 +114,149 @@
         0,
         1
       ]
+    },
+    {
+      "key": "cabin",
+      "seed": 1860916616,
+      "lods": [
+        0,
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "key": "cabin_windows",
+      "seed": 1192956082,
+      "lods": [
+        0,
+        1
+      ]
+    },
+    {
+      "key": "supply_shed",
+      "seed": 516479855,
+      "lods": [
+        0,
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "key": "generator",
+      "seed": 42715295,
+      "lods": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "key": "target",
+      "seed": 1021588558,
+      "lods": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "key": "signpost",
+      "seed": 244204196,
+      "lods": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "key": "tent",
+      "seed": 385399637,
+      "lods": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "key": "lantern_post",
+      "seed": 296535775,
+      "lods": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "key": "lantern_glass",
+      "seed": 475665641,
+      "lods": [
+        0,
+        1
+      ]
+    },
+    {
+      "key": "woodpile",
+      "seed": 1541207854,
+      "lods": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "key": "barrel",
+      "seed": 587603655,
+      "lods": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "key": "crate",
+      "seed": 1857366446,
+      "lods": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "key": "radio",
+      "seed": 1015279170,
+      "lods": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "key": "campfire_stones",
+      "seed": 737186121,
+      "lods": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "key": "campfire_logs",
+      "seed": 252701419,
+      "lods": [
+        0,
+        1,
+        2
+      ]
+    },
+    {
+      "key": "grass_tuft",
+      "seed": 1478013392,
+      "lods": [
+        0,
+        1
+      ]
     }
   ]
 }

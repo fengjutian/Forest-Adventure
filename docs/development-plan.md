@@ -205,20 +205,27 @@ AI 接入晚于确定性的 Blender 生成器，避免调试时无法区分模�
 已完成：
 
 - **M3-1 规格与骨架**、**M3-2 单资产端到端**：见上。
-- **M3-3 的植被部分**：§4.1 的 13 个植被键全部由管线产出并发布到运行时，
-  逐键校验「接入 + 原点贴地」（见 [`forest-pipeline-spec.md`](./forest-pipeline-spec.md) §10.3）。
+- **M3-3 全量资产**：§4.1 的 **29 个键**全部由管线产出并发布到运行时。
+  植被 13 键逐键校验「接入 + 原点贴地」；
+  道具 16 键由 `lib/prop_specs/` 的零件表逐零件复刻 `PropKit` 的几何，
+  管线产物与 `PropKit` 网格**逐顶点一致**（保真度测试盯着这件事），
+  所以切换时画面不会变（见 [`forest-pipeline-spec.md`](./forest-pipeline-spec.md) §10.3）。
 - **M3-4 的导入检查器**：§8 的 14 项检查已全部实现（`game/scripts/world/asset_validator.gd`
   + `game/tests/asset_check.gd`）。真实产物零 P0 / 零 P1；
   负例夹具 `game/tests/fixtures/asset_check_bad/` 能触发**全部 14 项**，
   冒烟测试逐项核对被触发的检查编号。
+- **M3-4 的局部重生成**：§9 的 `update_asset` 已实现（`main.py --update-asset`），
+  只重建一个键、其余资产的文件与 sha256 保持不变，隔离性有测试盯着。
+  它顺带查出「SceneSpec 声明的 `height_m` 从来没进过派生」这个真缺陷（见
+  [`forest-pipeline-spec.md`](./forest-pipeline-spec.md) §9.1）。
+- **M3-4 的预览图与 CI**：每个资产键一张预览图（`godot --path game
+  res://tests/capture_previews.tscn`，取景确定所以可比对）；
+  `.github/workflows/ci.yml` 三道闸门（纯逻辑单测 / 全量构建 + 导入检查 + 冒烟 /
+  截图与预览图上传），Godot 与 Blender 锁版本并校验 sha256。
 - **垂直切片补漏：制作配方**。`combat-and-progression.md` §8 把「一种制作配方」
   列为垂直切片必须项，但这一格一直空着。现在有配方资源、制作管理器、
   制作面板与三个材料采集点（营地柴堆 / 守林站 / 猎人营地）。
 
 接下来（M3 剩余）：
 
-10. **M3-3 的道具部分**：16 个道具键的 Blender 建模，
-    装好后 `PropKit.make_prop()` 接缝就能直接接上管线产物。
-11. **M3-4 工程化剩余**：按资产粒度的局部重生成（§9 `update_asset`）、
-    预览图渲染、CI 接入。导入检查器与失败夹具已完成。
-12. **M2 退出条件实测**：真人跑一遍主线计时，确认 20～30 分钟（代码侧已完成）。
+10. **M2 退出条件实测**：真人跑一遍主线计时，确认 20～30 分钟（代码侧已完成）。

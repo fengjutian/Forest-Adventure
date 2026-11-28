@@ -5,7 +5,7 @@
   "seed": 41721,
   "region_id": "pine_valley",
   "material_mode": "vertex_color",
-  "generated_at": "2026-11-28T14:48:45Z",
+  "generated_at": "2026-11-28T15:53:31Z",
   "environment": {
     "python": "3.12",
     "blender": "5.3.0"
@@ -539,9 +539,9 @@
       "collision": {
         "type": "box",
         "size": [
-          1.0916,
+          1.0025,
           0.6656,
-          1.0916
+          0.761
         ]
       },
       "tags": [],
@@ -631,13 +631,857 @@
       ],
       "materials": 0,
       "textures": 0
+    },
+    {
+      "key": "cabin",
+      "variant": "building",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_building_cabin_a_lod0.glb",
+          "sha256": "ad477c7a61a5d0119e641273eab82633a645893c6364d832caee6a2c90f051f8",
+          "bytes": 22392
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_building_cabin_a_lod1.glb",
+          "sha256": "036df786a39eda7af9b42f5852f923d53f3c1b39170eeec2e6f6d9bbf41888ec",
+          "bytes": 21224
+        },
+        {
+          "lod": 2,
+          "path": "meshes/env_building_cabin_a_lod2.glb",
+          "sha256": "eddef4a507ba901a78cb1042041fc2b7bb85b8939a9d52ae95256c8796d442f5",
+          "bytes": 13604
+        },
+        {
+          "lod": 3,
+          "path": "meshes/env_building_cabin_a_lod3.glb",
+          "sha256": "9f868f9bc45f1b080b4f6305735c9413c8685c84c04fb5d6063ec1c53bcf8321",
+          "bytes": 6884
+        }
+      ],
+      "tris": {
+        "lod0": 324,
+        "lod1": 300,
+        "lod2": 180,
+        "lod3": 84
+      },
+      "bounds": {
+        "min": [
+          -3.4,
+          0.0,
+          -2.75
+        ],
+        "max": [
+          3.4,
+          5.35,
+          3.8005
+        ]
+      },
+      "collision": {
+        "type": "box",
+        "size": [
+          6.8,
+          5.35,
+          6.5505
+        ]
+      },
+      "tags": [
+        "authored"
+      ],
+      "materials": 0,
+      "textures": 0
+    },
+    {
+      "key": "cabin_windows",
+      "variant": "effect",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_effect_cabin_windows_a_lod0.glb",
+          "sha256": "1c87bc65d9bff7acc322f4cd450a7113d73d993b01a0bdee501158492b4fd6fa",
+          "bytes": 2704
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_effect_cabin_windows_a_lod1.glb",
+          "sha256": "1c87bc65d9bff7acc322f4cd450a7113d73d993b01a0bdee501158492b4fd6fa",
+          "bytes": 2704
+        }
+      ],
+      "tris": {
+        "lod0": 24,
+        "lod1": 24
+      },
+      "bounds": {
+        "min": [
+          -1.9,
+          1.17,
+          -2.66
+        ],
+        "max": [
+          1.9,
+          2.07,
+          2.66
+        ]
+      },
+      "collision": {
+        "type": "none"
+      },
+      "tags": [
+        "authored",
+        "emissive"
+      ],
+      "materials": 0,
+      "textures": 0
+    },
+    {
+      "key": "supply_shed",
+      "variant": "building",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_building_supply_shed_a_lod0.glb",
+          "sha256": "2b5e30c66102d14d988f6a303ba55ff7f8006974b6e63a42dcd20f1ead200d93",
+          "bytes": 3528
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_building_supply_shed_a_lod1.glb",
+          "sha256": "03649fdc0e46b98cd85cd2bb7cb4bc23176ed3bf7d03aa889539b1bc3ed432a6",
+          "bytes": 2688
+        },
+        {
+          "lod": 2,
+          "path": "meshes/env_building_supply_shed_a_lod2.glb",
+          "sha256": "03649fdc0e46b98cd85cd2bb7cb4bc23176ed3bf7d03aa889539b1bc3ed432a6",
+          "bytes": 2688
+        },
+        {
+          "lod": 3,
+          "path": "meshes/env_building_supply_shed_a_lod3.glb",
+          "sha256": "03649fdc0e46b98cd85cd2bb7cb4bc23176ed3bf7d03aa889539b1bc3ed432a6",
+          "bytes": 2688
+        }
+      ],
+      "tris": {
+        "lod0": 36,
+        "lod1": 24,
+        "lod2": 24,
+        "lod3": 24
+      },
+      "bounds": {
+        "min": [
+          -1.7,
+          0.0,
+          -1.3329
+        ],
+        "max": [
+          1.7,
+          2.9199,
+          1.5329
+        ]
+      },
+      "collision": {
+        "type": "box",
+        "size": [
+          3.4,
+          2.9199,
+          2.8658
+        ]
+      },
+      "tags": [
+        "authored"
+      ],
+      "materials": 0,
+      "textures": 0
+    },
+    {
+      "key": "generator",
+      "variant": "generator",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_prop_generator_a_lod0.glb",
+          "sha256": "b732b1cb1865f51074b385e9762e641478fa39464b1b8372b4d1e9906876b824",
+          "bytes": 12404
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_prop_generator_a_lod1.glb",
+          "sha256": "077d03cd381474f1b0e170a254e6cb8d48c932f967c0faff4e7010d3b66a191d",
+          "bytes": 6448
+        },
+        {
+          "lod": 2,
+          "path": "meshes/env_prop_generator_a_lod2.glb",
+          "sha256": "22992580ce1bb1fc5a2252b06fbf78c7f5a1d149154b3f009390e745051ac6fb",
+          "bytes": 5572
+        }
+      ],
+      "tris": {
+        "lod0": 192,
+        "lod1": 96,
+        "lod2": 78
+      },
+      "bounds": {
+        "min": [
+          -0.85,
+          0.0,
+          -0.6
+        ],
+        "max": [
+          0.95,
+          1.65,
+          0.6
+        ]
+      },
+      "collision": {
+        "type": "box",
+        "size": [
+          1.8,
+          1.65,
+          1.2
+        ]
+      },
+      "tags": [
+        "authored"
+      ],
+      "materials": 0,
+      "textures": 0
+    },
+    {
+      "key": "target",
+      "variant": "target",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_prop_target_a_lod0.glb",
+          "sha256": "b5728846dc02bf8a4ee715b5198f08c59c7ae36a12fd96a985aa8d0f9d0c7283",
+          "bytes": 10152
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_prop_target_a_lod1.glb",
+          "sha256": "f81e89296401877f694b974b30fd871bc2990f80e05c400e38e9dbfa60629331",
+          "bytes": 7232
+        },
+        {
+          "lod": 2,
+          "path": "meshes/env_prop_target_a_lod2.glb",
+          "sha256": "03ffd9947b6600541997e90bd2353c40365ac8bd8d2a1f340da233fad507724a",
+          "bytes": 4180
+        }
+      ],
+      "tris": {
+        "lod0": 180,
+        "lod1": 120,
+        "lod2": 60
+      },
+      "bounds": {
+        "min": [
+          -0.42,
+          0.0,
+          -0.07
+        ],
+        "max": [
+          0.42,
+          1.77,
+          0.075
+        ]
+      },
+      "collision": {
+        "type": "box",
+        "size": [
+          0.84,
+          1.77,
+          0.145
+        ]
+      },
+      "tags": [
+        "authored"
+      ],
+      "materials": 0,
+      "textures": 0
+    },
+    {
+      "key": "signpost",
+      "variant": "signpost",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_prop_signpost_a_lod0.glb",
+          "sha256": "06bf4f7cb2f992a755bf6cae94d3297781526ce64b9299132c5dfe57c87102d4",
+          "bytes": 4568
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_prop_signpost_a_lod1.glb",
+          "sha256": "251eda01038af61c50d9d3882f8313f1c3208ca34b7c5ed1d9d89eae7edaae47",
+          "bytes": 3980
+        },
+        {
+          "lod": 2,
+          "path": "meshes/env_prop_signpost_a_lod2.glb",
+          "sha256": "054f6678f8fcc95cdeddac2be59b37df36ffb91740a4c76b439f93949f5b1318",
+          "bytes": 3140
+        }
+      ],
+      "tris": {
+        "lod0": 60,
+        "lod1": 48,
+        "lod2": 36
+      },
+      "bounds": {
+        "min": [
+          -0.9585,
+          0.0,
+          -0.09
+        ],
+        "max": [
+          1.3,
+          1.9,
+          0.09
+        ]
+      },
+      "collision": {
+        "type": "box",
+        "size": [
+          2.2585,
+          1.9,
+          0.18
+        ]
+      },
+      "tags": [
+        "authored"
+      ],
+      "materials": 0,
+      "textures": 0
+    },
+    {
+      "key": "tent",
+      "variant": "tent",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_prop_tent_a_lod0.glb",
+          "sha256": "800ac6ac89636f9bfc02b6ce49e6f8dea1724ba350f2263efd08ae2e16fa2f73",
+          "bytes": 9440
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_prop_tent_a_lod1.glb",
+          "sha256": "81501f91b51bc6598801a1b4104e0451b52d72ff578c26c922a25f30cf143af2",
+          "bytes": 4836
+        },
+        {
+          "lod": 2,
+          "path": "meshes/env_prop_tent_a_lod2.glb",
+          "sha256": "316f7f8f5c591406a7d41c20645fadc87263020b03894e23f1722a399173ec17",
+          "bytes": 1628
+        }
+      ],
+      "tris": {
+        "lod0": 148,
+        "lod1": 64,
+        "lod2": 8
+      },
+      "bounds": {
+        "min": [
+          -1.188,
+          0.0,
+          -1.2
+        ],
+        "max": [
+          1.188,
+          1.955,
+          1.95
+        ]
+      },
+      "collision": {
+        "type": "box",
+        "size": [
+          2.376,
+          1.955,
+          3.15
+        ]
+      },
+      "tags": [
+        "authored"
+      ],
+      "materials": 0,
+      "textures": 0
+    },
+    {
+      "key": "lantern_post",
+      "variant": "lantern_post",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_prop_lantern_post_a_lod0.glb",
+          "sha256": "1812a748c0a01c632ce93ce430ce47cd0d93f436bf45330eeec9485100c659be",
+          "bytes": 6392
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_prop_lantern_post_a_lod1.glb",
+          "sha256": "9580f680eee8ed6f61dd289016db0a1f44e967562d27ee687282ce34b1a35126",
+          "bytes": 4392
+        },
+        {
+          "lod": 2,
+          "path": "meshes/env_prop_lantern_post_a_lod2.glb",
+          "sha256": "e6ae2dcdf683fd63cf11436fe3f85ab7dd59fecbeb96a9aeb9438f630856ac9b",
+          "bytes": 3148
+        }
+      ],
+      "tris": {
+        "lod0": 90,
+        "lod1": 56,
+        "lod2": 36
+      },
+      "bounds": {
+        "min": [
+          -0.08,
+          0.0,
+          -0.26
+        ],
+        "max": [
+          0.4252,
+          2.55,
+          0.26
+        ]
+      },
+      "collision": {
+        "type": "box",
+        "size": [
+          0.5052,
+          2.55,
+          0.52
+        ]
+      },
+      "tags": [
+        "authored"
+      ],
+      "materials": 0,
+      "textures": 0
+    },
+    {
+      "key": "lantern_glass",
+      "variant": "effect",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_effect_lantern_glass_a_lod0.glb",
+          "sha256": "61a9734c2907fee12fd18e21f0f75f60042f88f0033f3477651cb6fac555738f",
+          "bytes": 1864
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_effect_lantern_glass_a_lod1.glb",
+          "sha256": "61a9734c2907fee12fd18e21f0f75f60042f88f0033f3477651cb6fac555738f",
+          "bytes": 1864
+        }
+      ],
+      "tris": {
+        "lod0": 12,
+        "lod1": 12
+      },
+      "bounds": {
+        "min": [
+          0.08,
+          2.07,
+          -0.12
+        ],
+        "max": [
+          0.32,
+          2.33,
+          0.12
+        ]
+      },
+      "collision": {
+        "type": "none"
+      },
+      "tags": [
+        "authored",
+        "emissive"
+      ],
+      "materials": 0,
+      "textures": 0
+    },
+    {
+      "key": "woodpile",
+      "variant": "woodpile",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_prop_woodpile_a_lod0.glb",
+          "sha256": "2aa9f47b85e47cb4807b01ed848f2f7c3917923c8f7b57eaa20f7315f9d97b9e",
+          "bytes": 23208
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_prop_woodpile_a_lod1.glb",
+          "sha256": "c6d4fa4f7e57211c6d4818354230049c45ff73bf6e7c8fa52c29bfe49d3fef1c",
+          "bytes": 15324
+        },
+        {
+          "lod": 2,
+          "path": "meshes/env_prop_woodpile_a_lod2.glb",
+          "sha256": "8ca1f8e3bb519712210762f1dea5b73bc0438c5f4a5561e4571cb587ee9d7f92",
+          "bytes": 10100
+        }
+      ],
+      "tris": {
+        "lod0": 432,
+        "lod1": 270,
+        "lod2": 168
+      },
+      "bounds": {
+        "min": [
+          -1.14,
+          0.01,
+          -0.16
+        ],
+        "max": [
+          1.14,
+          0.93,
+          0.16
+        ]
+      },
+      "collision": {
+        "type": "box",
+        "size": [
+          2.28,
+          0.92,
+          0.32
+        ]
+      },
+      "tags": [
+        "authored"
+      ],
+      "materials": 0,
+      "textures": 0
+    },
+    {
+      "key": "barrel",
+      "variant": "barrel",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_prop_barrel_a_lod0.glb",
+          "sha256": "7469e2d0af39e5cbefe1ce3ad2934478be5afcc42487824238ffa8bf6d01814c",
+          "bytes": 10152
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_prop_barrel_a_lod1.glb",
+          "sha256": "1b58bb605a9a2331e9ffe98973cc6748b13f11015b79c90509ad601b2d3cbaf4",
+          "bytes": 7524
+        },
+        {
+          "lod": 2,
+          "path": "meshes/env_prop_barrel_a_lod2.glb",
+          "sha256": "b4ef5d0b2d2abf06618fe611668a105c9f2be7b5bef2a4474f1490774ccf0c55",
+          "bytes": 2584
+        }
+      ],
+      "tris": {
+        "lod0": 180,
+        "lod1": 126,
+        "lod2": 30
+      },
+      "bounds": {
+        "min": [
+          -0.3424,
+          0.0,
+          -0.36
+        ],
+        "max": [
+          0.3424,
+          0.88,
+          0.36
+        ]
+      },
+      "collision": {
+        "type": "box",
+        "size": [
+          0.6848,
+          0.88,
+          0.72
+        ]
+      },
+      "tags": [
+        "authored"
+      ],
+      "materials": 0,
+      "textures": 0
+    },
+    {
+      "key": "crate",
+      "variant": "crate",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_prop_crate_a_lod0.glb",
+          "sha256": "647669b2640ff7f5286ff1b0c9305aaad1847b33cda420d1badd4f6000dd40a7",
+          "bytes": 6064
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_prop_crate_a_lod1.glb",
+          "sha256": "647669b2640ff7f5286ff1b0c9305aaad1847b33cda420d1badd4f6000dd40a7",
+          "bytes": 6064
+        },
+        {
+          "lod": 2,
+          "path": "meshes/env_prop_crate_a_lod2.glb",
+          "sha256": "61d9efd6d4ea5793c0c9fe674d906b6077cc1a3fcbba8ff1b2f8b0697a00a01d",
+          "bytes": 2680
+        }
+      ],
+      "tris": {
+        "lod0": 72,
+        "lod1": 72,
+        "lod2": 24
+      },
+      "bounds": {
+        "min": [
+          -0.42,
+          -0.02,
+          -0.42
+        ],
+        "max": [
+          0.42,
+          0.67,
+          0.42
+        ]
+      },
+      "collision": {
+        "type": "box",
+        "size": [
+          0.84,
+          0.69,
+          0.84
+        ]
+      },
+      "tags": [
+        "authored"
+      ],
+      "materials": 0,
+      "textures": 0
+    },
+    {
+      "key": "radio",
+      "variant": "radio",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_prop_radio_a_lod0.glb",
+          "sha256": "c9d7a859b869f05dd1043fea2bcda08aafbfa93f398249bd8ecf02f7b7200372",
+          "bytes": 7320
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_prop_radio_a_lod1.glb",
+          "sha256": "3dbd46bd86c67be233696c1bf8c9ac18518675498eb1d2386517fbfb20f11361",
+          "bytes": 3136
+        },
+        {
+          "lod": 2,
+          "path": "meshes/env_prop_radio_a_lod2.glb",
+          "sha256": "54bf86bb33bfe7cdfb1a046cfc7431ecf9650d2519d96aa85a8a2ebdc282eefa",
+          "bytes": 1836
+        }
+      ],
+      "tris": {
+        "lod0": 114,
+        "lod1": 36,
+        "lod2": 12
+      },
+      "bounds": {
+        "min": [
+          -0.29,
+          0.0,
+          -0.2
+        ],
+        "max": [
+          0.3506,
+          1.1316,
+          0.23
+        ]
+      },
+      "collision": {
+        "type": "box",
+        "size": [
+          0.6406,
+          1.1316,
+          0.43
+        ]
+      },
+      "tags": [
+        "authored"
+      ],
+      "materials": 0,
+      "textures": 0
+    },
+    {
+      "key": "campfire_stones",
+      "variant": "campfire_stones",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_prop_campfire_stones_a_lod0.glb",
+          "sha256": "d7dfc0f07e971c895c5e3080781082ecaf85d0188bce862b483d1f1abb902b70",
+          "bytes": 31996
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_prop_campfire_stones_a_lod1.glb",
+          "sha256": "7cdfdfc050ebd0e94a3553dec9a5aad7598c9b2dd12015a8b628dfcb4d843cec",
+          "bytes": 16820
+        },
+        {
+          "lod": 2,
+          "path": "meshes/env_prop_campfire_stones_a_lod2.glb",
+          "sha256": "53940e7caffb2221ead7294a3eb2c44d9901c7df69f54b68b67113e679113a70",
+          "bytes": 9840
+        }
+      ],
+      "tris": {
+        "lod0": 432,
+        "lod1": 216,
+        "lod2": 120
+      },
+      "bounds": {
+        "min": [
+          -0.939,
+          -0.065,
+          -0.9648
+        ],
+        "max": [
+          0.9612,
+          0.265,
+          0.9648
+        ]
+      },
+      "collision": {
+        "type": "box",
+        "size": [
+          1.9002,
+          0.33,
+          1.9296
+        ]
+      },
+      "tags": [
+        "authored"
+      ],
+      "materials": 0,
+      "textures": 0
+    },
+    {
+      "key": "campfire_logs",
+      "variant": "campfire_logs",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_prop_campfire_logs_a_lod0.glb",
+          "sha256": "118cf2e98de0e3e7213263168d224ecb262e28fbc64419104b73b89f1548a17c",
+          "bytes": 6676
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_prop_campfire_logs_a_lod1.glb",
+          "sha256": "e77339969430a9e99fd95403c7d2e16f3146fbc7307cdef31ea63250e23caecf",
+          "bytes": 4924
+        },
+        {
+          "lod": 2,
+          "path": "meshes/env_prop_campfire_logs_a_lod2.glb",
+          "sha256": "c5f42068f547503e06fb91d38f078957a4083728a17e5f9bb6faf785f5de8faa",
+          "bytes": 3620
+        }
+      ],
+      "tris": {
+        "lod0": 108,
+        "lod1": 72,
+        "lod2": 48
+      },
+      "bounds": {
+        "min": [
+          -0.55,
+          -0.0075,
+          -0.5432
+        ],
+        "max": [
+          0.55,
+          0.4075,
+          0.5432
+        ]
+      },
+      "collision": {
+        "type": "box",
+        "size": [
+          1.1,
+          0.415,
+          1.0864
+        ]
+      },
+      "tags": [
+        "authored"
+      ],
+      "materials": 0,
+      "textures": 0
+    },
+    {
+      "key": "grass_tuft",
+      "variant": "grass_tuft",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_ground_cover_grass_tuft_a_lod0.glb",
+          "sha256": "c9c60eb7175e697fa50434ecb56d9d1650992c9d42d33e2e523a0d01f6061d48",
+          "bytes": 5996
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_ground_cover_grass_tuft_a_lod1.glb",
+          "sha256": "ab3d13758b00d98c1d69327b3f82c8e3af2472a66513c54811541ad9433a2d65",
+          "bytes": 3508
+        }
+      ],
+      "tris": {
+        "lod0": 80,
+        "lod1": 40
+      },
+      "bounds": {
+        "min": [
+          -0.1618,
+          -0.0158,
+          -0.1271
+        ],
+        "max": [
+          0.1326,
+          0.4969,
+          0.1594
+        ]
+      },
+      "collision": {
+        "type": "none"
+      },
+      "tags": [
+        "sway"
+      ],
+      "materials": 0,
+      "textures": 0
     }
   ],
   "totals": {
-    "assets": 13,
-    "files": 34,
-    "bytes": 203352,
-    "tris_lod0": 1136,
+    "assets": 29,
+    "files": 81,
+    "bytes": 555068,
+    "tris_lod0": 3620,
     "materials": 0,
     "textures": 0
   },

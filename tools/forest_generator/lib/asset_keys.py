@@ -48,6 +48,22 @@ GLTF_CATEGORY: dict[str, str] = {
 #: 合法碰撞代理类型（§3.3 / §4.4）：禁止三角网格碰撞
 KNOWN_COLLISIONS: tuple[str, ...] = ("capsule", "box", "none")
 
+#: 允许的**埋入深度**（米）：原点在地面，但几何刻意探进土里。
+#:
+#: 这是一份**设计声明**，不是数据修正——检查项 8 的另一半
+#: （manifest 包围盒 vs 真实几何）已经盯住数据了，这里回答的是另一个问题：
+#: 「这个资产的原点站在地上吗？」
+#:
+#: 只有真需要埋的键才写，其余留 0（走检查器里的通用容差 0.05 m）。
+#:
+#: ``campfire_stones`` 是营火石圈：9 颗石头下半截埋进土里才像嵌在地上，
+#: 球心在 y = 0.1、Y 向压扁到 0.165，实测 min.y = -0.065。
+#: 这是刻意的手工造型，不能为了让检查器闭嘴就把石头抬起来——
+#: 抬起来石圈会浮在地表上，一眼假。
+GROUND_SINK: dict[str, float] = {
+    "campfire_stones": 0.07,
+}
+
 # 植被键：(键, 变体)。运行时接缝一律是 ChunkedWorld.mesh_for()。
 _VEGETATION_TABLE: tuple[tuple[str, str], ...] = (
     ("pine_0", "pine"),
@@ -95,6 +111,7 @@ def _build_key_info() -> dict[str, dict]:
             "category": CATEGORY_VEGETATION,
             "seam": SEAM_MESH_FOR,
             "variant": variant,
+            "ground_sink_m": GROUND_SINK.get(key, 0.0),
         }
     for key, variant in _PROP_TABLE:
         info[key] = {
@@ -102,6 +119,7 @@ def _build_key_info() -> dict[str, dict]:
             "category": CATEGORY_PROP,
             "seam": SEAM_MAKE_PROP,
             "variant": variant,
+            "ground_sink_m": GROUND_SINK.get(key, 0.0),
         }
     # 树类资产带变体序号，方便与 world_chunk.gd 的 PINE_VARIANTS / BIRCH_VARIANTS 对齐
     for index in range(5):

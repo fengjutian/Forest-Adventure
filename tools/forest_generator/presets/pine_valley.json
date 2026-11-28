@@ -149,7 +149,7 @@
         "variant": "building",
         "lods": [0, 1, 2, 3],
         "collision": "box",
-        "height_m": [3.0, 3.6],
+        "height_m": [4.8, 5.9],
         "tags": ["authored"]
       },
       {
@@ -157,7 +157,7 @@
         "variant": "effect",
         "lods": [0, 1],
         "collision": "none",
-        "height_m": [1.0, 2.4],
+        "height_m": [0.8, 1.0],
         "tags": ["authored", "emissive"]
       },
       {
@@ -165,7 +165,7 @@
         "variant": "building",
         "lods": [0, 1, 2, 3],
         "collision": "box",
-        "height_m": [2.2, 2.8],
+        "height_m": [2.6, 3.2],
         "tags": ["authored"]
       },
       {
@@ -173,7 +173,7 @@
         "variant": "generator",
         "lods": [0, 1, 2],
         "collision": "box",
-        "height_m": [0.8, 1.4],
+        "height_m": [1.5, 1.8],
         "tags": ["authored"]
       },
       {
@@ -181,7 +181,7 @@
         "variant": "target",
         "lods": [0, 1, 2],
         "collision": "box",
-        "height_m": [1.4, 1.8],
+        "height_m": [1.6, 1.95],
         "tags": ["authored"]
       },
       {
@@ -189,7 +189,7 @@
         "variant": "signpost",
         "lods": [0, 1, 2],
         "collision": "box",
-        "height_m": [1.6, 2.0],
+        "height_m": [1.7, 2.1],
         "tags": ["authored"]
       },
       {
@@ -197,7 +197,7 @@
         "variant": "tent",
         "lods": [0, 1, 2],
         "collision": "box",
-        "height_m": [1.6, 2.2],
+        "height_m": [1.75, 2.15],
         "tags": ["authored"]
       },
       {
@@ -205,7 +205,7 @@
         "variant": "lantern_post",
         "lods": [0, 1, 2],
         "collision": "box",
-        "height_m": [2.2, 2.6],
+        "height_m": [2.3, 2.8],
         "tags": ["authored"]
       },
       {
@@ -213,7 +213,7 @@
         "variant": "effect",
         "lods": [0, 1],
         "collision": "none",
-        "height_m": [2.0, 2.4],
+        "height_m": [0.22, 0.3],
         "tags": ["authored", "emissive"]
       },
       {
@@ -221,7 +221,7 @@
         "variant": "woodpile",
         "lods": [0, 1, 2],
         "collision": "box",
-        "height_m": [0.6, 1.1],
+        "height_m": [0.83, 1.02],
         "tags": ["authored"]
       },
       {
@@ -229,7 +229,7 @@
         "variant": "barrel",
         "lods": [0, 1, 2],
         "collision": "box",
-        "height_m": [0.8, 1.0],
+        "height_m": [0.79, 0.97],
         "tags": ["authored"]
       },
       {
@@ -237,7 +237,7 @@
         "variant": "crate",
         "lods": [0, 1, 2],
         "collision": "box",
-        "height_m": [0.5, 0.9],
+        "height_m": [0.62, 0.76],
         "tags": ["authored"]
       },
       {
@@ -245,7 +245,7 @@
         "variant": "radio",
         "lods": [0, 1, 2],
         "collision": "box",
-        "height_m": [0.3, 0.6],
+        "height_m": [1.02, 1.25],
         "tags": ["authored"]
       },
       {
@@ -253,7 +253,7 @@
         "variant": "campfire_stones",
         "lods": [0, 1, 2],
         "collision": "box",
-        "height_m": [0.2, 0.4],
+        "height_m": [0.29, 0.37],
         "tags": ["authored"]
       },
       {
@@ -261,7 +261,7 @@
         "variant": "campfire_logs",
         "lods": [0, 1, 2],
         "collision": "box",
-        "height_m": [0.2, 0.5],
+        "height_m": [0.37, 0.46],
         "tags": ["authored"]
       },
       {
@@ -269,7 +269,7 @@
         "variant": "grass_tuft",
         "lods": [0, 1],
         "collision": "none",
-        "height_m": [0.15, 0.4],
+        "height_m": [0.46, 0.57],
         "tags": ["sway"]
       }
     ]

@@ -9,7 +9,7 @@ extends RefCounted
 ##
 ## - P0：阻断。资产根本不能用（文件对不上、超预算、缺键）。
 ## - P1：阻断。资产能用但不对（原点没贴地、几何高度与声明不符）。
-## - P2：只记录。命名不规范、manifest 带 warning、道具键还没进管线。
+## - P2：只记录。命名不规范、manifest 带 warning。
 ##
 ## 为什么要独立于 manifest 自查：manifest 是管线写的，
 ## 它自己声称「这个文件有 62 个三角面」并没什么意义——
@@ -83,7 +83,7 @@ static func validate(manifest_path: String, spec_path: String = "", verbose: boo
 
 	if verbose:
 		print("  · 检查项 4/5/7/8/10：真实几何")
-	checks_run += _check_geometry(manifest, manifest_path, spec, issues)
+	checks_run += _check_geometry(manifest, manifest_path, spec, table, issues)
 
 	if verbose:
 		print("  · 检查项 6：碰撞代理")
@@ -136,13 +136,13 @@ static func _check_manifest_structure(manifest: Dictionary, issues: Array) -> in
 
 ## §4.1 键表：manifest 里的键都要认识，而且该有的键一个不能少。
 ##
-## **缺键分两种严重度**，这是 spec §8 检查项 2 的口径细化（决策 D2）：
+## **缺键一律 P0**，这是 spec §8 检查项 2 的口径（决策 D2）：
 ##
-## - 植被键（13 个）缺失 = **P0**。这 13 个由管线产出，
-##   缺了就等于资产永远不会被生产出来。
-## - 道具键（16 个）缺失 = **P2**。这 16 个目前由运行时
-##   `PropKit.make_prop()` 生产（接缝已就位），管线侧还没做（M3-3 道具部分），
-##   所以它们「缺失」并不代表资产不存在。等管线接管后升为 P0。
+## - 植被键（13 个）由管线产出，缺了就等于资产永远不会被生产出来。
+## - 道具键（16 个）同样由管线产出（M3-3 起接管 `PropKit.make_prop()` 的几何），
+##   缺了同样是资产不存在。
+##
+## 两条接缝的产物都进了 manifest，所以缺键的后果一样：都是资产不存在。
 ##
 ## 未知键一律 P0：manifest 里出现键表之外的东西，说明两侧对不上。
 static func _check_keys(table: Dictionary, manifest: Dictionary, spec: Dictionary, issues: Array) -> int:
@@ -169,14 +169,12 @@ static func _check_keys(table: Dictionary, manifest: Dictionary, spec: Dictionar
 			issues.append(_issue(LEVEL_P0, 2, "缺少管线必须产出的植被键 '%s'" % str(key)))
 	for key in props:
 		if not present.has(str(key)):
-			issues.append(_issue(LEVEL_P2, 2,
-				"道具键 '%s' 尚未由管线产出（当前由运行时 PropKit.make_prop 生产）" % str(key)))
+			issues.append(_issue(LEVEL_P0, 2, "缺少管线必须产出的道具键 '%s'" % str(key)))
 
-	# SceneSpec 声明了、但 manifest 里没有的**植被**键：规格与产物不一致。
-	# 道具键不参与这项比较——它们的接缝在运行时，不在 manifest。
+	# SceneSpec 声明了、但 manifest 里没有的键：规格与产物不一致。
 	if not spec.is_empty():
 		for key in _spec_keys(spec):
-			if not present.has(key) and vegetation.has(key):
+			if not present.has(key) and (vegetation.has(key) or props.has(key)):
 				issues.append(_issue(LEVEL_P1, 2,
 					"SceneSpec 声明了 '%s'，manifest 里没有" % key))
 	return 1
@@ -228,13 +226,21 @@ static func _check_files(manifest: Dictionary, manifest_path: String, issues: Ar
 ## 三角面与包围盒都从**磁盘上的 GLB** 重新算，不信 manifest 里的数字。
 ## 预算也按真实三角面判定——manifest 声称自己没超预算没有意义。
 static func _check_geometry(
-	manifest: Dictionary, manifest_path: String, spec: Dictionary, issues: Array
+	manifest: Dictionary, manifest_path: String, spec: Dictionary, table: Dictionary, issues: Array
 ) -> int:
 	var base_dir := manifest_path.get_base_dir()
 	var declared := _spec_asset_map(spec)
 	var budget: Dictionary = spec.get("budget", {}) if not spec.is_empty() else {}
 	var max_tris_lod0 := int(budget.get("max_tris_lod0_per_asset", 0))
 	var max_tris_lod1 := int(budget.get("max_tris_lod1_per_asset", 0))
+
+	# 每个键允许的埋入深度（米）。键表契约里的 ground_sink_m。
+	var sinks: Dictionary = {}
+	for entry in table.get("assets", []):
+		if not (entry is Dictionary):
+			continue
+		var info := entry as Dictionary
+		sinks[str(info.get("key", ""))] = float(info.get("ground_sink_m", 0.0))
 
 	for entry in manifest.get("assets", []):
 		if not (entry is Dictionary):
@@ -330,14 +336,25 @@ static func _check_geometry(
 					if c.r < 0.98 or c.g < 0.98 or c.b < 0.98:
 						all_white = false
 						break
-				if all_white:
+				# 自发光资产的 albedo 来自运行时的自发光材质（material_override），
+				# 顶点色是白的**才是对的**——玻璃罩本来就该是白的，
+				# 颜色是运行时给的。带 emissive 标签的键豁免这一条。
+				if all_white and not _has_tag(asset, "emissive"):
 					issues.append(_issue(LEVEL_P0, 7, "资产 '%s' 的顶点色全是白色" % key))
 
 		# --- 检查项 8：原点贴地（§4.2 的接触面约定）
+		#
+		# 允许的下探深度 = max(通用容差, 键表声明的埋入深度)。
+		# 通用容差覆盖「草叶、岩石的底面探进土里一点」；
+		# 键表里的 ground_sink_m 覆盖**刻意**埋进去的造型
+		# （营火石圈：石头下半截埋进土里才像嵌在地上）。
+		var sink_allowance: float = float(sinks.get(key, 0.0))
+		var allowed_sink: float = maxf(GROUND_TOLERANCE, sink_allowance)
 		var aabb := mesh0.get_aabb()
-		if aabb.position.y < -GROUND_TOLERANCE:
+		if aabb.position.y < -allowed_sink:
 			issues.append(_issue(LEVEL_P1, 8,
-				"资产 '%s' 的原点没贴地：min.y = %.4f" % [key, aabb.position.y]))
+				"资产 '%s' 的原点没贴地：min.y = %.4f（最多允许下探 %.3f m）"
+				% [key, aabb.position.y, allowed_sink]))
 
 		# --- 检查项 8：manifest 声明的包围盒要跟真实几何一致（运行时 Y-up 坐标系）
 		var declared_bounds: Dictionary = asset.get("bounds", {})
@@ -629,6 +646,17 @@ static func _spec_asset_map(spec: Dictionary) -> Dictionary:
 				if not key.is_empty():
 					map[key] = entry
 	return map
+
+
+## 资产条目是否带某个标签。
+##
+## 标签写在 manifest 的资产条目里（`"tags": ["authored", "emissive"]`）。
+## 检查项 7 用它区分「顶点色全白是导出漏了颜色」和「这资产本来就是白玻璃」。
+static func _has_tag(asset: Dictionary, tag: String) -> bool:
+	var tags: Variant = asset.get("tags", [])
+	if not (tags is Array):
+		return false
+	return (tags as Array).has(tag)
 
 
 ## 载入 GLB 里的网格。取第一个带 MeshInstance3D 的实例。

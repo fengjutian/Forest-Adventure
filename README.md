@@ -88,7 +88,7 @@
   低头看得到自己的胸口和腿；这套只在第一人称显示，第三人称用上面那套拆件角色
 - 无头冒烟测试全绿（检查项数以运行输出为准，不在文档里写死）
 
-> **M2 代码已收尾，M3 管线的 M3-1（规格与骨架）与 M3-2（单资产端到端）都已完成。**
+> **M2 代码已收尾，M3 管线的 M3-1 ~ M3-4 全部完成。**
 > - [`docs/vertical-slice-completion.md`](./docs/vertical-slice-completion.md)
 >   —— 异常守护者、两个世界事件、一个隐藏地点的可实现规格与实现记录。
 > - [`docs/forest-pipeline-spec.md`](./docs/forest-pipeline-spec.md)
@@ -343,6 +343,9 @@ python tools\forest_generator\main.py --derive-seeds 41721
 # 森林管线：构建资产（SceneSpec → Blender → GLB → manifest）
 python tools\forest_generator\main.py --build --build-keys pine_0
 
+# 森林管线：按资产粒度局部重生成（只重建一个键，其余资产一个字节都不动）
+python tools\forest_generator\main.py --update-asset op.json
+
 # 森林管线：重新生成 / 自检跨语言契约（键表、版本）
 python tools\forest_generator\main.py --emit-asset-table
 python tools\forest_generator\main.py --check-asset-table
@@ -366,6 +369,9 @@ python tools\gen_character.py
 
 # 森林管线：目视对比管线产的 pine_0 与 PropKit 程序化的 pine_1
 & $env:GODOT_EXE --path game res://tests/capture_asset.tscn
+
+# 森林管线：给每个资产键拍一张预览图（build/screenshots/previews/<key>.png）
+& $env:GODOT_EXE --path game res://tests/capture_previews.tscn
 ```
 
 > **首次运行必须先导入。** Godot 依赖 `.godot/global_script_class_cache.cfg` 解析
@@ -403,8 +409,8 @@ python tools\gen_character.py
 
 M0 工程基础 → M1 灰盒可玩链路 → M2 探索与战斗垂直切片 → M3 程序化森林管线 → M4 内容替换与打磨 → M5 开放世界扩展
 
-当前进度：**M0 / M1 / M2 已完成，M3-1 与 M3-2 已完成，M3-3 的 13 个植被键已全部构建并发布，
-M3-4 的导入检查器已就位**。
+当前进度：**M0 / M1 / M2 已完成，M3-1 ~ M3-4 全部完成**
+（M3-3 的 29 个键都已由管线产出并发布，M3-4 的导入检查器、局部重生成、预览图、CI 接入都已就位）。
 
 M3-1 交付的是纯逻辑骨架：SceneSpec 的 JSON Schema 与两层校验（schema 层 + 语义层）、
 FNV-1a 种子派生（Python 与 GDScript 两侧各自复现同一份黄金向量）、预算检查、manifest 读写。
@@ -414,9 +420,9 @@ M3-2 把 `pine_0` 一个资产走通全链路，并把 [`docs/forest-pipeline-sp
 `PropKit.make_prop()` 扩成完整的 16 键注册表，营地装配处也改成走字符串键，
 运行时取网格变成「先查管线产物，再回退程序化网格」。
 
-**M3-3 现状**：§4.1 的 **13 个植被键全部**由管线产出并装进 `game/assets/generated/pine_valley/`，
-运行时 `mesh_for()` 取到的已经是管线产的 GLB。13 个键的原点都贴在地面上，
-冒烟测试逐键校验（接入 + 贴地）。
+**M3-3 现状**：§4.1 的 **29 个键全部**由管线产出并装进 `game/assets/generated/pine_valley/`，
+运行时 `mesh_for()` / `PropKit.make_prop()` 取到的已经是管线产的 GLB。
+冒烟测试逐键校验「接入 + 贴地 + 取到的是管线产物而不是程序化回退」。
 
 > **M3-3 顺带查出并修掉了一类真实事故**：8 个 builder 里只有 `build_pine` 和 `build_log`
 > 遵守了「竖直轴是第三个分量」这条约定，其余六个把竖直偏移写进了水平分量——
@@ -424,7 +430,18 @@ M3-2 把 `pine_0` 一个资产走通全链路，并把 [`docs/forest-pipeline-sp
 > 这些资产此前从未发布到运行时，所以问题一直没暴露。
 > 现在模块头部写死了轴序约定，Python 侧也加了「原点贴地」的单测盯着它。
 
-M3-3 还剩下的：**16 个道具键**没有 Blender 建模（道具目前仍由 `PropKit.make_prop()` 在运行时生成）。
+**道具不是重新设计出来的，是复刻出来的**。营地的木屋是手工调过的，
+管线一旦接管就走形，等于把用户调好的画面改坏——而且这种改坏**不会让程序崩**，
+也不会让任何单测变红。所以道具的形状、尺寸、颜色全部来自
+`tools/forest_generator/lib/prop_specs/` 的**零件表**（`PropKit` 构造函数的逐零件转录），
+并由保真度测试盯着「管线产物与 `PropKit` 网格逐顶点一致」。
+接上去之后视觉回归是 **0.00%**——一个像素都没变。
+
+> 复刻过程中量出两件 Godot 的事，都是**猜不出来的**：
+> `Basis.from_euler()` 的默认顺序 YXZ 等价于 `Ry·Rx·Rz`（Blender 侧要用 `'ZXY'`），
+> 而 `Basis.scaled()` 是**全局轴缩放**（`S·R`，先旋转再缩放），
+> 不是本地轴的 `R·S`。基准矩阵由 Godot 真机导出，见
+> [`docs/forest-pipeline-spec.md`](./docs/forest-pipeline-spec.md) §10.3。
 
 **M3-4 现状**：导入检查器（`game/scripts/world/asset_validator.gd` + `game/tests/asset_check.gd`）
 已按 §8 实现全部 14 项检查，真实产物零 P0 / 零 P1。
@@ -441,7 +458,23 @@ M3-3 还剩下的：**16 个道具键**没有 Blender 建模（道具目前仍�
 > （手写最小 glTF 二进制，不依赖 Blender）：manifest 说自己有多少三角面不算数，
 > 磁盘上那个网格长什么样才算数。
 
-M3-4 还剩下的：按资产粒度的局部重生成（§9 `update_asset`）、预览图渲染、CI 接入。
+**局部重生成**（§9 `update_asset`）：只重建一个资产键，其余资产的文件与 sha256
+保持不变。隔离性由测试盯着——对着磁盘上的真实文件与 manifest 条目逐一核对。
+
+> 它顺带查出另一个真缺陷：**SceneSpec 声明的 `height_m` 从来没进过派生**
+> （`derive_params()` 少传了 SceneSpec 条目）。声明与模板默认值恰好相同，
+> 所以一直没暴露——直到有人改 `height_m` 重生成，发现产出的 GLB 一个字节都没变。
+
+**预览图**：每个资产键一张（`godot --path game res://tests/capture_previews.tscn`），
+取景确定所以可比对。导入检查器能验结构，但「这个木屋像不像木屋」只能靠眼睛——
+而眼睛看的是渲染结果：顶点全对、法线翻了一面，数字一样，画面全反。
+
+**CI**：`.github/workflows/ci.yml` 三道闸门——纯逻辑单测 / 全量构建 + 导入检查 + 冒烟 /
+截图与预览图上传。Godot 与 Blender 锁版本并校验 sha256。
+
+> 视觉回归**不在 CI 里当闸门**：基线是在 Windows + NVIDIA 上拍的，
+> CI 是 Linux + 软件光栅化，像素不一样是必然的，拿它当闸门只会天天误报。
+> CI 只出图并上传，像素比对留在本机（同一块卡拍出来的基线才有可比性）。
 
 详见 [`docs/development-plan.md`](./docs/development-plan.md)。
 

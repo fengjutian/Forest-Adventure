@@ -1,0 +1,188 @@
+# 生成资产管线的持续集成（M3-4 的 CI 接入部分）。
+#
+# 三道闸门，各有各的理由：
+#
+#   python   纯逻辑单测。几秒出结果，提交前最先撞上的是它。
+#            不需要 Blender，也不需要 Godot——依赖越少，闸门越可靠。
+#
+#   verify   带 Blender 与 Godot 的端到端：真的把 29 个键建出来，
+#            再让导入检查器与冒烟测试去验。**这是「产物对不对」的真话**：
+#            前面那些单测验的是零件，不是成品。
+#
+#   visual   有渲染的截图。抓的是数字验不出来的东西——
+#            法线翻了、颜色错了、比例歪了。产物作为 artifact 上传，供人眼过一遍。
+#
+# **视觉回归为什么不在 CI 里当闸门**
+#
+# 基线 tools/baselines/quality/ 是在 Windows + NVIDIA 上拍的。
+# CI 是 Linux + 软件光栅化，同一个场景出来的像素不一样是必然的——
+# 拿它当闸门只会天天误报。所以 CI 只**出图并上传**，
+# 像素比对仍然留在本机（同一块卡拍出来的基线才有可比性）。
+# 预览图（每个资产一张）的取景是确定的，同理。
+
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  # Godot 4.6-stable 的 Linux x86_64 官方包（sha256 取自发布页的 API）。
+  GODOT_VERSION: "4.6-stable"
+  GODOT_SHA256: "6bcc59dfd1d670e918c77eae06e82b9dc5699de13d353dc3a4b3b6b307b6dc06"
+  # Blender 5.3.0 的官方 Linux 包（sha256 取自 download.blender.org 的校验文件）。
+  BLENDER_VERSION: "5.3.0"
+  BLENDER_SHA256: "dacb8264197a3f7fda6001285a5a506fc97ee943881261c2c3bd63c882f22e05"
+
+jobs:
+  python:
+    name: Python 单测（纯逻辑）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 装依赖
+        run: python -m pip install -r tools/forest_generator/requirements.txt
+
+      # 契约自检：键表契约与黄金向量必须与源码一致。
+      # 这两条是跨语言接缝的底线——漂了就说明两侧对不上了。
+      - name: 契约自检
+        run: |
+          python tools/forest_generator/main.py --check-golden
+          python tools/forest_generator/main.py --check-asset-table
+
+      # 不装 Blender，所以需要 Blender 的用例自动跳过（它们本来就 skip 而不是 fail）。
+      # 这一层跑的是纯逻辑：种子派生、schema 校验、预算、manifest 读写、夹具。
+      - name: 单测
+        run: python -m pytest tools/forest_generator/tests -q
+
+  verify:
+    name: 全量构建 + 导入检查 + 冒烟
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 装依赖
+        run: python -m pip install -r tools/forest_generator/requirements.txt
+
+      - name: 装 Godot
+        run: |
+          curl -fsSL -o /tmp/godot.zip \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          echo "${GODOT_SHA256}  /tmp/godot.zip" | sha256sum -c -
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          chmod +x "/tmp/godot/Godot_v${GODOT_VERSION}_linux.x86_64"
+          echo "GODOT_EXE=/tmp/godot/Godot_v${GODOT_VERSION}_linux.x86_64" >> "$GITHUB_ENV"
+
+      - name: 装 Blender
+        run: |
+          curl -fsSL -o /tmp/blender.tar.xz \
+            "https://download.blender.org/release/Blender${BLENDER_VERSION%.*}/blender-${BLENDER_VERSION}-linux-x64.tar.xz"
+          echo "${BLENDER_SHA256}  /tmp/blender.tar.xz" | sha256sum -c -
+          mkdir -p /tmp/blender
+          tar -xJf /tmp/blender.tar.xz -C /tmp/blender --strip-components=1
+          echo "BLENDER_EXE=/tmp/blender/blender" >> "$GITHUB_ENV"
+
+      # 这一步是「零件」级别的验收：管线产物与 PropKit 的网格逐顶点一致。
+      # 它跟下面的构建互为补充——保真度盯几何，构建盯完整性。
+      - name: 单测（含保真度，需要 Blender）
+        run: python -m pytest tools/forest_generator/tests -q
+
+      # 真的把 29 个键建出来。产物落在仓库里的正式位置，
+      # 后面的导入检查与冒烟测试验的就是这份产物。
+      - name: 全量构建
+        run: |
+          python tools/forest_generator/main.py --build \
+            --build-keys "pine_0,pine_1,pine_2,pine_3,pine_4,birch_0,birch_1,snag,log,stump,rock,shrub,grass,cabin,cabin_windows,supply_shed,generator,target,signpost,tent,lantern_post,lantern_glass,woodpile,barrel,crate,radio,campfire_stones,campfire_logs,grass_tuft"
+
+      # 检查器自带 60 秒看门狗；timeout 是第二层保险（脚本加载失败时它自己不会退）。
+      - name: Godot 导入资源
+        run: timeout 600 "${GODOT_EXE}" --headless --path game --import
+
+      # 真产物必须零 P0 / 零 P1。退出码 0 才算过。
+      - name: 导入检查器（真实产物应零 P0/P1）
+        run: timeout 300 "${GODOT_EXE}" --headless --path game --script res://tests/asset_check.gd
+
+      # 坏夹具必须让检查器失败。
+      # **只断言「夹具报错了」是不够的**：某一项检查要是因为一个笔误静默失效，
+      # 「检查器永远通过」和「检查器有效」就分不出来了。
+      # 冒烟测试里逐项核对了 14 个检查编号都被触发；这里守的是「它确实会失败」。
+      - name: 导入检查器（坏夹具必须被抓住）
+        run: |
+          set +e
+          timeout 300 "${GODOT_EXE}" --headless --path game --script res://tests/asset_check.gd -- \
+            --manifest "res://tests/fixtures/asset_check_bad/manifest.json" \
+            --spec "res://tests/fixtures/asset_check_bad/scene_spec.json"
+          code=$?
+          set -e
+          if [ "$code" -eq 0 ]; then
+            echo "::error::坏夹具竟然通过了检查器——检查器没在检查"
+            exit 1
+          fi
+
+      # 墙钟超时：冒烟测试是普通场景，出错时不会自己退出，
+      # 没有它 CI 会一直等到 job 超时才知道出了问题。
+      - name: Godot 冒烟测试
+        run: timeout 900 "${GODOT_EXE}" --headless --path game res://tests/test_smoke.tscn
+
+  visual:
+    name: 截图与预览图
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 装依赖
+        run: python -m pip install -r tools/forest_generator/requirements.txt
+
+      - name: 装 Godot
+        run: |
+          curl -fsSL -o /tmp/godot.zip \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          echo "${GODOT_SHA256}  /tmp/godot.zip" | sha256sum -c -
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          chmod +x "/tmp/godot/Godot_v${GODOT_VERSION}_linux.x86_64"
+          echo "GODOT_EXE=/tmp/godot/Godot_v${GODOT_VERSION}_linux.x86_64" >> "$GITHUB_ENV"
+
+      # 无头环境没有 GPU，用 xvfb + Mesa 的软件光栅化（llvmpipe）出图。
+      # --quit-after 是兜底：脚本加载失败时场景没有任何退出逻辑，
+      # 没有它 Godot 会带着空窗口一直转到 job 超时。
+      # 外层的 timeout 是墙钟上限——软件光栅化下每帧几十毫秒，帧数预算不好估。
+      - name: 装软件渲染
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libgl1-mesa-dri mesa-vulkan-drivers
+
+      - name: 画质档位截图
+        run: timeout 900 xvfb-run -a "${GODOT_EXE}" --path game res://tests/capture_quality.tscn --quit-after 20000
+
+      # 预览图：每个资产键一张，取景是确定的，所以同一个资产每次拍出来一样。
+      - name: 预览图
+        run: timeout 600 xvfb-run -a "${GODOT_EXE}" --path game res://tests/capture_previews.tscn --quit-after 20000
+
+      # 只打印差异，不当闸门：基线是在 Windows + NVIDIA 上拍的，
+      # CI 是 Linux + 软件光栅化，像素不一样是必然的，拿它当闸门只会天天误报。
+      - name: 视觉回归（仅报告）
+        run: python tools/quality_diff.py
+
+      - name: 上传截图
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: build/screenshots/
+          if-no-files-found: error

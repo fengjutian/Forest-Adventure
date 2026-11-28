@@ -23,6 +23,7 @@ from __future__ import annotations
 import math
 
 from .seed import derive_seed
+from . import prop_specs
 
 #: xorshift32 的掩码
 _MASK32 = 0xFFFFFFFF
@@ -68,6 +69,17 @@ KIND_STUMP = "stump"
 KIND_ROCK = "rock"
 KIND_SHRUB = "shrub"
 KIND_GRASS = "grass"
+KIND_PROP = "prop"
+
+#: 道具的 LOD 棱数收缩比例。LOD 越高，图元的棱数越少。
+#:
+#: 比例是照着「LOD1 的三角面预算（300）要装得下最大的道具」定的：
+#: 营火石圈 LOD0 有 540 个三角面，丢掉一半石块再把棱数从 6 收到 4，
+#: 才落到 200 上下。
+_LOD_SEGMENT_SCALE: dict[int, float] = {0: 1.0, 1: 0.7, 2: 0.5, 3: 0.4}
+
+#: 棱数下限——低于 4 边形就认不出是什么了。
+_LOD_MIN_SEGMENTS = 4
 
 
 #: 各变体的形态模板。字段含义：
@@ -283,9 +295,17 @@ def derive_params(
     返回的字典就是交给 Blender 的 build spec——它不含任何随机性，
     Blender 拿到同样的字典必然建出同样的网格。
     """
+    seed = derive_seed(base_seed, key)
+
+    # 道具走自己的路线：形状由零件表定死，不派生随机形态。
+    #
+    # 道具是**手工资产**——营地里的木屋长什么样是调出来的，不是随种子长的。
+    # 所以这里没有随机数参与，几何完全由 ``lib/prop_specs/`` 的零件表决定。
+    if str(asset_info.get("seam", "")) == "make_prop":
+        return _derive_prop_params(key, seed, lod)
+
     variant = variant_of(key, asset_info)
     template = _VARIANT_TEMPLATES[variant]
-    seed = derive_seed(base_seed, key)
     rng = Rng(seed)
 
     if lod not in _LOD_RULES:
@@ -303,7 +323,6 @@ def derive_params(
         "seed": seed,
         "height_m": round(height, 4),
     }
-
     if kind == KIND_CONIFER:
         return {**common, **_derive_conifer(template, rng, lod, height)}
     if kind == KIND_BROADLEAF:
@@ -321,6 +340,55 @@ def derive_params(
     if kind == KIND_GRASS:
         return {**common, **_derive_grass(template, rng, lod, height)}
     raise ValueError(f"未知的形态种类：{kind}")
+
+
+def _derive_prop_params(key: str, seed: int, lod: int) -> dict:
+    """道具：按零件表摆件，随 LOD 丢零件、收棱数。
+
+    道具是**手工资产**，形状定死，所以这里没有随机数参与——
+    ``seed`` 只是记进 manifest，方便追溯。
+
+    LOD 的削减有两条：
+    1. 零件按 ``lod_max`` 丢弃（承载轮廓的零件留到最后，装饰件先走）；
+    2. 图元棱数按 ``_LOD_SEGMENT_SCALE`` 收缩（10 棱 → 7 → 5 → 4）。
+
+    削减必须在这里做而不是在 Blender 里做：确定性的契约在 Python 侧（§5.3）。
+    """
+    spec = prop_specs.PROP_SPECS.get(key)
+    if spec is None:
+        known = ", ".join(sorted(prop_specs.PROP_SPECS.keys()))
+        raise ValueError(f"道具 '{key}' 没有零件表（已知：{known}）")
+
+    parts: list[dict] = []
+    for part in spec.get("parts", []):
+        if int(part.get("lod_max", 99)) < lod:
+            continue
+        parts.append(_shrink_segments(part, lod))
+
+    return {
+        "key": key,
+        # 道具的「变体」就是它自己：SceneSpec 里道具的 variant 字段是类别
+        # （building / prop / effect），不是形态名。
+        "variant": key,
+        "kind": KIND_PROP,
+        "lod": lod,
+        "seed": seed,
+        # 道具的真实高度由几何决定，构建完之后由 build.py 用实测包围盒回填。
+        "height_m": 0.0,
+        "parts": parts,
+    }
+
+
+def _shrink_segments(part: dict, lod: int) -> dict:
+    """LOD 越高，图元棱数越少（球体的纬线带也跟着收）。"""
+    scale = _LOD_SEGMENT_SCALE.get(lod, 1.0)
+    if scale >= 1.0 or "segments" not in part:
+        return dict(part)
+    reduced = dict(part)
+    reduced["segments"] = max(_LOD_MIN_SEGMENTS, int(int(part["segments"]) * scale))
+    if str(part.get("shape", "")) == "sphere" and "rings" in part:
+        reduced["rings"] = max(3, int(int(part["rings"]) * scale))
+    return reduced
 
 
 def _derive_conifer(template: dict, rng: Rng, lod: int, height: float) -> dict:
@@ -586,6 +654,14 @@ def collision_from_params(params: dict, collision_type: str) -> dict:
             "height": round(float(params["height_m"]), 4),
         }
     if collision_type == "box":
+        # 道具用实测包围盒：它们是手工资产，尺寸不来自派生。
+        # （植被的 box 碰撞仍然走下面的派生半径。）
+        bbox = params.get("bbox_size")
+        if isinstance(bbox, (list, tuple)) and len(bbox) == 3:
+            return {
+                "type": "box",
+                "size": [round(float(value), 4) for value in bbox],
+            }
         radius = float(params.get("canopy_radius", params.get("lump_radius", 0.0)))
         return {
             "type": "box",

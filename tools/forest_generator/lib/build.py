@@ -121,7 +121,7 @@ def _run_blender(blender: Path, spec_path: Path, glb_path: Path) -> dict:
     )
 
 
-def _atomic_copy(src: Path, dst: Path) -> None:
+def atomic_copy(src: Path, dst: Path) -> None:
     """原子替换一个文件。"""
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(dst.name + ".tmp")
@@ -159,10 +159,16 @@ def build_assets(
     staging: Path,
     target: Path,
     generated_at: str,
+    install: bool = True,
 ) -> dict:
     """构建指定资产，返回 manifest 字典。
 
     ``keys`` 为空表示构建所有**已有形态模板**的资产。
+
+    ``install=False`` 时**只构建、不安装**：产物留在 ``staging`` 里，
+    manifest 原样返回（只含被构建的那几个键）。
+    局部重生成（§9 ``update_asset``）走这条路——它要把这一个键的条目
+    **合并**进已有的 manifest，而不是覆盖它。
     """
     region = spec.get("region", {})
     region_id = region.get("id", "region")
@@ -192,7 +198,12 @@ def build_assets(
         texture_names: set[str] = set()
 
         for lod in lods:
-            build_spec = params.derive_params(base_seed, key, info, lod)
+            # SceneSpec 的资产条目要传进去：``height_m`` 是**声明的高度区间**，
+            # 派生时以它为准（模板的 height_range 只是兜底）。
+            #
+            # 不传的话声明值根本进不到派生里——改 height_m 重生成会得到
+            # 一模一样的网格，``update_asset`` 就成了空操作。
+            build_spec = params.derive_params(base_seed, key, info, lod, entry)
             if lod == 0:
                 lod0_params = build_spec
             build_spec["filename"] = asset_keys.glb_filename(key, lod)
@@ -228,6 +239,14 @@ def build_assets(
                     "min": bounds_min,
                     "max": bounds_max,
                 }
+                # 道具的碰撞盒用**实测**包围盒：它们是手工资产，
+                # 尺寸不来自派生参数（派生里没有 height_m 可用）。
+                if lod0_params is not None:
+                    lod0_params["bbox_size"] = [
+                        round(bounds_max[0] - bounds_min[0], 4),
+                        round(bounds_max[1] - bounds_min[1], 4),
+                        round(bounds_max[2] - bounds_min[2], 4),
+                    ]
 
         manifest_assets.append(
             {
@@ -293,7 +312,8 @@ def build_assets(
         "assets": seed_report_assets,
     }
 
-    _install(staging, target, manifest, seed_report, region_id)
+    if install:
+        _install(staging, target, manifest, seed_report, region_id)
     return manifest
 
 
@@ -303,7 +323,7 @@ def _install(staging: Path, target: Path, manifest: dict, seed_report: dict, reg
     meshes_dst = target / "meshes"
     meshes_dst.mkdir(parents=True, exist_ok=True)
     for src in sorted(meshes_src.glob("*.glb")):
-        _atomic_copy(src, meshes_dst / src.name)
+        atomic_copy(src, meshes_dst / src.name)
 
     write_manifest(target / "manifest.json", manifest)
     (target / "seed_report.json").write_text(

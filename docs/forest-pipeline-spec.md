@@ -286,6 +286,9 @@ M3-1 时道具键里有 5 个（`cabin` / `cabin_windows` / `supply_shed` / `tar
   原因：运行时风摆着色器 `PropKit.swaying_material()` 用
   `VERTEX.y / sway_height` 做高度加权，原点错了会导致整棵树以腰为轴摆动，或根部摆动而树冠不动。
 - 建筑类资产的原点在其底面中心。
+- **允许刻意埋入**：少数资产的造型就是下半截埋进土里（营火石圈），
+  这类键在键表契约里声明 `ground_sink_m`（允许的埋入深度，米），
+  检查项 8 按它放宽。没有声明的键一律按 0.05 m 的通用容差判。
 - 禁止负缩放（`content-pipeline.md` §4.1 已规定，导入检查会复核）。
 
 ### 4.3 材质契约
@@ -537,8 +540,8 @@ game/assets/generated/
 | 4 | 单资产 LOD0 三角面 ≤ 预算（按**真实几何**判定，不信 manifest 自称） | P0 |
 | 5 | LOD 数量与声明一致，且三角面随 LOD 递减 | P0 |
 | 6 | 碰撞代理存在且类型合法（非三角网格） | P0 |
-| 7 | `material_mode = vertex_color` 时 COLOR_0 存在且非全白 | P0 |
-| 8 | 包围盒 min.y ≈ 0（原点接触面约定），且 manifest 声明的包围盒与真实几何一致 | P1 |
+| 7 | `material_mode = vertex_color` 时 COLOR_0 存在且非全白（带 `emissive` 标签的键豁免「全白」这半条） | P0 |
+| 8 | 包围盒 min.y ≈ 0（原点接触面约定，允许键表声明的埋入深度），且 manifest 声明的包围盒与真实几何一致 | P1 |
 | 9 | 材质总数 ≤ 预算，纹理数 ≤ 预算，总字节数 ≤ 预算 | P1 |
 | 10 | 资产包围盒尺寸在 SceneSpec 声明的 `height_m` 区间附近 | P1 |
 | 11 | 文件命名符合 `type_variant_lod` 规范 | P2 |
@@ -551,14 +554,15 @@ P2 记录到日志不阻断。
 
 > **检查项 2 的分级（决策 D2）**
 >
-> §4.1 的 29 个键分属两条接缝，缺键的后果不一样，所以分级也不一样：
+> §4.1 的 29 个键分属两条接缝，缺键的后果一样，所以分级也一样：
 >
 > - **植被键（13 个）缺失 = P0**。这 13 个由管线产出，缺了就等于资产永远不会被生产。
-> - **道具键（16 个）缺失 = P2**。这 16 个目前由运行时 `PropKit.make_prop()` 生产
->   （接缝已就位），管线侧还没做（M3-3 道具部分）。它们「缺失」不代表资产不存在，
->   所以只记录不阻断；等管线接管后升为 P0。
+> - **道具键（16 个）缺失 = P0**。M3-3 起这 16 个也由管线产出
+>   （`PropKit.make_prop()` 的几何已被管线逐顶点复刻并接管），
+>   缺了同样是资产不存在。此前道具由运行时程序化生成、缺了不算事，才定成 P2；
+>   管线接管后已翻转为 P0。
 > - **未知键（不在 §4.1 表内）= P0**。manifest 里出现表外的东西，说明两侧对不上。
-> - **SceneSpec 声明了、manifest 里没有的植被键 = P1**。规格与产物不一致。
+> - **SceneSpec 声明了、manifest 里没有的键 = P1**。规格与产物不一致。
 
 > **检查项 4 按真实几何判定**：manifest 声称自己没超预算没有意义，
 > 三角面从磁盘上的 GLB 重新数。LOD1 的预算（`max_tris_lod1_per_asset`）也查，
@@ -567,11 +571,31 @@ P2 记录到日志不阻断。
 > **检查项 8 的后半段**是抓住「manifest 的包围盒写成了 Blender 的 Z-up 坐标」
 > 那个 bug 的地方。manifest 的 `bounds` 必须用运行时坐标系（Y-up，§7），
 > 而检查器量的是 Godot 导入后的真实网格。
+>
+> **检查项 8 的前半段问的是设计问题，不是数据问题**：
+> 「这个资产的原点站在地上吗？」数据那一半（min.y 到底是不是 manifest 写的那个数）
+> 由后半段盯着，而后半段管不了「这个资产**故意**把下半截埋进土里」。
+>
+> 所以键表契约里给每个键一个 `ground_sink_m`（允许的埋入深度，单位米，默认 0）：
+> 通用容差 0.05 m 覆盖「草叶、岩石的底面探进土里一点」，
+> 键表声明的 `ground_sink_m` 覆盖**刻意**埋进去的造型。
+> 目前只有一个键需要：`campfire_stones` —— 营火石圈的石头下半截埋进土里才像嵌在地上，
+> 球心在 y = 0.1、Y 向压扁到 0.165，实测 min.y = -0.065。
+> 这是手工调出来的造型，**不能为了让检查器闭嘴就把石头抬起来**——
+> 抬起来石圈会浮在地表上，一眼假。
 
 > **材质 / 纹理计数口径**：`materials` / `textures` 由 `lib/glb.py` 直接读 GLB 的 JSON chunk 统计
 > （按名字去重，多档 LOD 共用材质只算一个），不再写死 0。
 > 当前导出侧是 `export_materials="NONE"`（顶点色 + 运行时共享材质），所以真实产物是 0 / 0 ——
 > 检查项 9 因此恒真，这是**设计结果**，不是接线缺失；接入材料库后数字会自动进预算。
+>
+> **检查项 7 的「全白」豁免**：自发光资产（`cabin_windows` / `lantern_glass`，
+> manifest 条目里带 `emissive` 标签）的 albedo 来自运行时的自发光材质
+> （`PropKit.glow_material()` 经 `material_override` 套上去），
+> 顶点色是白的是**对的**——玻璃罩本来就该是白的，颜色是运行时给的。
+> 这类键豁免「全白」这半条检查（COLOR_0 存在这半条仍然查）。
+> 这条豁免不是为了让检查器闭嘴：没有它，`lantern_glass` 会被判成
+> 「导出漏了颜色」的 P0，而它的顶点色确实就是白的。
 
 ### 检查器自身的可靠性
 
@@ -624,6 +648,66 @@ manifest 说自己有多少三角面不算数，磁盘上那个 GLB 到底长什
   重新生成时只替换生成部分，人工部分由稳定锚点 ID 重新绑定。
 
 实现上，manifest 的每个资产条目独立可寻址，是"局部重生成不波及他人"的前提。
+
+### 9.1 实现现状
+
+`tools/forest_generator/lib/update.py` + `main.py --update-asset <op.json>`：
+
+```powershell
+python tools/forest_generator/main.py --update-asset op.json
+```
+
+**为什么不能直接用 `--build --build-keys pine_0`**
+
+`build_assets()` 产出的 manifest 只含它构建的那几个键。
+全量构建时这是对的；局部重生成时却是灾难——
+改一棵树的高度，manifest 里其余 28 个键的条目全被抹掉了，
+运行时那些资产直接「不存在」，而且**不会报任何错**。
+
+所以局部重生成走另一条路：构建完一个键之后**合并**进已有的 manifest，
+其余条目原样保留。为此 `build_assets()` 多了一个 `install=False`：
+只构建、不安装，产物留在暂存目录里等合并。
+
+| 环节 | 做法 |
+|---|---|
+| 操作校验 | `parse_operation()`：操作类型、键在 §4.1 表内、`changes` 字段在白名单内；不合法就**一个文件都不动** |
+| 改动落点 | 改动应用到 SceneSpec 的**副本**上，副本先过一遍两层校验（schema + 语义），不合法就整个拒绝 |
+| 构建 | 只构建该键，`install=False` |
+| 合并 | manifest 里该键的条目换掉，其余条目**原对象保留**；`totals` 按合并后的全集重算 |
+| 预算 | 按**合并后的全集**判——只看被重建的那一个键是不够的 |
+| 种子 | `seed_report.json` 里该键的条目重算（`derive_seed(base_seed, key)`），其余不动 |
+| 落盘顺序 | 文件 → SceneSpec → seed_report → **manifest 最后写** |
+
+manifest 最后写跟全量构建一个理由（§6）：中途被打断时 manifest 里的 sha256
+仍指向旧文件，导入检查器能查出不一致，而不是静默损坏。
+
+该键不再需要的旧文件（LOD 变少时）在 manifest 写完之后才删——
+留着只是个没人引用的孤儿文件；删早了则会让 manifest 指向不存在的文件（P0）。
+
+**SceneSpec 会被一起改**。不改的话，下次全量构建会把这次改动冲掉——
+manifest 说 pine_0 是 16~20 m，SceneSpec 还写着 7.5~12 m，检查项 10 立刻报出来。
+这跟 `content-pipeline.md` §7 的口径一致：AI 的输出就是 SceneSpec JSON。
+
+#### 顺带查出一个真 bug：SceneSpec 的 `height_m` 没接进派生
+
+写隔离性测试时发现：改了 `height_m` 重生成，**产出的 GLB 一个字节都没变**。
+
+根因在 `lib/build.py`：
+
+```python
+build_spec = params.derive_params(base_seed, key, info, lod)   # ← 少传了 SceneSpec 条目
+```
+
+`derive_params()` 的高度区间来自它的 `entry` 参数（SceneSpec 的资产条目），
+不传就回落到形态模板的默认 `height_range`。
+也就是说 **SceneSpec 声明的 `height_m` 从来没进过派生**——
+声明与模板默认值恰好相同，所以这个缺陷一直没暴露。
+
+接上之后现有产物**一个字节都不变**（13 个植被键的声明区间与模板默认区间逐个核对过，
+零个不一致），但 `update_asset` 改高度从此真正生效。
+
+这正是局部重生成该有的价值：**它把「声明」和「产物」之间的缝给顶开了。**
+全量构建只会原样重跑一遍，声明改了而产物没跟着改的事，它发现不了。
 
 ---
 
@@ -713,7 +797,7 @@ _procedural_mesh_for(key)    ← PropKit 的程序化网格（回退）
 `lib/params.py` 里的 `_VARIANT_TEMPLATES` 目前只有 `pine` 一个模板，
 其余变体（桦树、枯立木、岩石、灌木、草、道具）要按同样方式补模板与建模函数。
 
-### 10.3 M3-3 实现现状（13 个植被键）
+### 10.3 M3-3 实现现状（29 个键）
 
 M3-3 的**植被部分已完成**：§4.1 的 13 个植被键全部由管线产出，
 装进 `game/assets/generated/pine_valley/`，运行时 `mesh_for()` 取到的就是管线产的 GLB。
@@ -725,7 +809,6 @@ M3-3 的**植被部分已完成**：§4.1 的 13 个植被键全部由管线产�
 | 13 个植被键 | `game/assets/generated/pine_valley/` | 13 资产 / 34 文件 / 158 KB / LOD0 三角面 824 |
 | 原点贴地校验 | `game/tests/test_smoke.gd` 的 `_test_generated_vegetation()` | 逐键校验「接入 + 贴地」 |
 | 原点贴地单测 | `tools/forest_generator/tests/test_build.py` | birch_0 / rock / grass 三种形态各建一次 |
-
 **M3-3 查出一处系统性缺陷并已修复**：8 个 builder 里只有 `build_pine` 与 `build_log`
 遵守了「Blender 是 Z-up、竖直轴是坐标第三个分量」这条约定，其余六个把竖直偏移
 写进了**水平**分量——白桦的树冠、枯立木的枯枝、树桩的根部、灌木与草丛全都躺倒了，
@@ -737,9 +820,39 @@ M3-3 的**植被部分已完成**：§4.1 的 13 个植被键全部由管线产�
   现在主冠顶落在 `height_m` 上、树干伸进树冠里，**几何高度 = 声明高度 = 碰撞胶囊高度**；
 - 白桦的树皮斑纹原本被放到水平方向 1.14 m 开外（悬在空中的黑条），现已贴在树干侧面。
 
-> **M3-3 还剩下的**：16 个**道具键**没有 Blender 建模。
-> 道具目前仍由 `PropKit.make_prop()` 在运行时生成——`make_prop` 是 §4.1 定义的
-> 16 键接缝，管线只要把这 16 个键也产出，接缝就能直接接上。
+#### M3-3 道具部分：16 个道具键
+
+M3-3 的**道具部分也已完成**：§4.1 的 16 个道具键全部由管线产出，
+运行时 `PropKit.make_prop()` 取到的就是管线产的 GLB。
+
+| 交付 | 位置 | 说明 |
+|---|---|---|
+| 零件表 | `lib/prop_specs/`（`buildings` / `campsite` / `utility`） | `PropKit` 构造函数的**逐零件转录**，声明式 |
+| 图元复刻 | `blender/godot_primitives.py` | 复刻 Godot 五种图元的顶点布局（box / cylinder / cone / sphere / prism） |
+| 建模器 | `blender/props.py` | 按零件表摆件；变换顺序与 Godot 逐位一致 |
+| LOD 削减 | `lib/params.py` 的 `_derive_prop_params()` | 零件按 `lod_max` 丢弃、棱数随 LOD 收缩 |
+| 保真度闸门 | `tools/forest_generator/tests/test_prop_parity.py` | 管线 GLB 与 `PropKit` 网格**逐顶点**比对 |
+| 基准数据 | `game/tests/fixtures/prop_reference.json` | Godot 侧导出的真实顶点 |
+| 发布产物 | `game/assets/generated/pine_valley/` | 连植被共 **29 资产 / 81 文件 / 542 KB / LOD0 三角面 3620** |
+
+**道具不是重新设计出来的，是复刻出来的。** 营地的木屋是手工调过的，
+管线一旦接管就走形，等于把用户调好的画面改坏——而且这种改坏**不会让程序崩**，
+也不会让任何单测变红，只有把两版网格放在一起比才看得出来。所以保真度是硬闸门：
+16 个道具的顶点位置集合必须与 `PropKit` 完全一致。
+
+复刻过程中量出两件 Godot 的事，都是**猜不出来的**：
+
+| 事实 | 判据 | 结论 |
+|---|---|---|
+| `Basis.from_euler()` 的组合顺序 | `Ry·Rx·Rz` vs `Rz·Ry·Rx` | **Ry·Rx·Rz**（误差 3.8e-08 vs 9.2e-01）→ Blender 用 `Euler(..., 'ZXY')` |
+| `Basis.scaled()` 的缩放语义 | `R·S`（局部轴）vs `S·R`（全局轴） | **S·R**（误差 1.8e-07 vs 5.9e-01）→ **先旋转再缩放** |
+
+第二条尤其反直觉：`Basis.scaled()` 是**全局轴缩放**，
+写成本地轴的 `T·R·S` 会让「Y 方向压扁」的营火柴堆压到零件自己的轴上，
+柴堆在地面上就歪了。这条靠读文档是读不出来的，
+基准矩阵由 `game/tests/capture_euler_basis.gd` 在 Godot 真机上导出。
+
+> **M3-3 已全部完成**：29 个键都由管线产出。
 
 ### 10.4 M3-4 实现现状（导入检查器）
 
@@ -768,7 +881,55 @@ M3-4 的**导入检查器部分已完成**：§8 的 14 项检查全部实现，
 **顺带修掉的**：键表曾在 GDScript 侧抄了一份，那份副本已经漏过 `grass_tuft`。
 现在键表由 Python 生成成契约文件、GDScript 只读不抄，漂移由测试拦下。
 
-> **M3-4 还剩下的**：按资产粒度的局部重生成（§9 `update_asset`）、预览图渲染、CI 接入。
+#### M3-4 的局部重生成部分
+
+§9 的 `update_asset` 已实现（`lib/update.py` + `main.py --update-asset`），细节见 §9.1。
+隔离性由 `tools/forest_generator/tests/test_update_asset.py` 盯着。
+
+它顺带查出一个真 bug：**SceneSpec 声明的 `height_m` 从来没进过派生**
+（`build.py` 调 `derive_params()` 时少传了 SceneSpec 条目）。
+声明与模板默认值恰好相同，所以这个缺陷一直没暴露——
+直到有人改 `height_m` 重生成，发现产出的 GLB 一个字节都没变。
+
+#### M3-4 的预览图部分
+
+`game/tests/capture_previews.tscn` 给**每个资产键拍一张**（29 张）：
+
+```powershell
+godot --path game res://tests/capture_previews.tscn
+# 输出：build/screenshots/previews/<key>.png
+```
+
+导入检查器能验结构（COLOR_0、Y-up、贴地、三角面数、预算），
+但「这个木屋像不像木屋」「柴堆看着别扭吗」只能靠眼睛——
+而眼睛看的是**渲染结果**：顶点位置全对、法线翻了一面，数字一样，画面全反。
+
+**取景是确定的**：相机按包围盒自动定距离，方向固定（右前上方 3/4 视角），
+所以同一个资产每次拍出来都一样——既能给人看，也能当视觉基线比。
+
+**材质跟运行时一致**：顶点色当反照率（`PropKit.painted_material()`），
+自发光资产（`emissive` 标签）用 `PropKit.glow_material()`。
+否则预览里的窗玻璃是灰的、运行时却是暖黄的，看不出问题。
+
+#### M3-4 的 CI 部分
+
+`.github/workflows/ci.yml` 三道闸门：
+
+| job | 内容 | 为什么是它 |
+|---|---|---|
+| `python` | 纯逻辑单测 + 契约自检 | 几秒出结果；不需要 Blender / Godot，依赖越少闸门越可靠 |
+| `verify` | 全量构建 29 键 → 导入检查（真实产物零 P0/P1、坏夹具必须失败）→ 冒烟测试 | **「产物对不对」的真话**：前面的单测验的是零件，不是成品 |
+| `visual` | 画质截图 + 29 张预览图，产物作为 artifact 上传 | 抓数字验不出来的东西：法线翻了、颜色错了、比例歪了 |
+
+Godot 与 Blender 都**锁版本并校验 sha256**（版本号与校验值写在工作流的 `env` 里）——
+构建产物依赖生成器版本，生成器版本一变产物就可能变（`content-pipeline.md` §9）。
+
+**视觉回归不在 CI 里当闸门**：基线 `tools/baselines/quality/` 是在 Windows + NVIDIA 上拍的，
+CI 是 Linux + 软件光栅化，同一个场景出来的像素不一样是必然的——
+拿它当闸门只会天天误报。所以 CI 只**出图并上传**，像素比对仍留在本机
+（同一块卡拍出来的基线才有可比性）。
+
+> **M3-4 全部完成。**
 
 ---
 

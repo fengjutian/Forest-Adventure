@@ -27,27 +27,22 @@ TMP_SUFFIX = ".tmp"
 _CHUNK = 1 << 20
 
 
-def build_manifest(
-    spec: dict,
-    assets: Iterable[dict],
-    environment: dict,
-    generator_version: str,
-    generated_at: str,
-) -> dict:
-    """构造 manifest 字典，``totals`` 由实际资产数据统计得出。
+def compute_totals(asset_list: Iterable[dict]) -> dict:
+    """按实际资产数据统计 totals。
 
-    ``assets`` 的每一项含 ``key`` / ``variant`` / ``files``（每项 ``lod`` / ``path`` /
-    ``sha256`` / ``bytes``）/ ``tris``（dict，lod 名 → 三角面数）/ ``bounds`` /
-    ``collision`` / ``tags``；``materials`` 与 ``textures`` 是可选的每资产计数。
+    单列一个函数是因为**局部重生成**要在「合并后的资产集」上重算：
+    `build_manifest()` 统计的是它自己构建的那批键，
+    而局部重生成只构建了一个键，其余条目是从旧 manifest 合并进来的——
+    预算必须按合并后的全集判，否则「其余资产超预算」会被漏掉。
     """
-    asset_list = list(assets or [])
+    assets = list(asset_list or [])
     files = 0
     bytes_total = 0
     tris_lod0 = 0
     materials = 0
     textures = 0
 
-    for entry in asset_list:
+    for entry in assets:
         if not isinstance(entry, dict):
             continue
         for file_entry in entry.get("files") or []:
@@ -70,6 +65,31 @@ def build_manifest(
                 else:
                     textures += count
 
+    return {
+        "assets": len(assets),
+        "files": files,
+        "bytes": bytes_total,
+        "tris_lod0": tris_lod0,
+        "materials": materials,
+        "textures": textures,
+    }
+
+
+def build_manifest(
+    spec: dict,
+    assets: Iterable[dict],
+    environment: dict,
+    generator_version: str,
+    generated_at: str,
+) -> dict:
+    """构造 manifest 字典，``totals`` 由实际资产数据统计得出。
+
+    ``assets`` 的每一项含 ``key`` / ``variant`` / ``files``（每项 ``lod`` / ``path`` /
+    ``sha256`` / ``bytes``）/ ``tris``（dict，lod 名 → 三角面数）/ ``bounds`` /
+    ``collision`` / ``tags``；``materials`` 与 ``textures`` 是可选的每资产计数。
+    """
+    asset_list = list(assets or [])
+
     region = spec.get("region") if isinstance(spec, dict) else None
     export = spec.get("export") if isinstance(spec, dict) else None
     region_id = region.get("id") if isinstance(region, dict) else None
@@ -85,26 +105,19 @@ def build_manifest(
         "generated_at": generated_at,
         "environment": dict(environment or {}),
         "assets": asset_list,
-        "totals": {
-            "assets": len(asset_list),
-            "files": files,
-            "bytes": bytes_total,
-            "tris_lod0": tris_lod0,
-            "materials": materials,
-            "textures": textures,
-        },
+        "totals": compute_totals(asset_list),
         "warnings": [],
     }
 
 
-def write_manifest(path: Path | str, manifest: dict) -> None:
-    """原子写入 manifest：先写 ``<path>.tmp``，再 ``os.replace``。
+def write_json_atomic(path: Path | str, data: Any) -> None:
+    """原子写入 JSON：先写 ``<path>.tmp``，再 ``os.replace``。
 
     失败时抛异常并保留上一版有效输出——临时文件只在整份内容写完之后才替换正式文件。
     """
     target = Path(path)
     tmp = target.with_name(target.name + TMP_SUFFIX)
-    text = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
+    text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
     try:
         with open(tmp, "w", encoding="utf-8", newline="") as handle:
             handle.write(text)
@@ -118,6 +131,14 @@ def write_manifest(path: Path | str, manifest: dict) -> None:
         except OSError:
             pass
         raise
+
+
+def write_manifest(path: Path | str, manifest: dict) -> None:
+    """原子写入 manifest：先写 ``<path>.tmp``，再 ``os.replace``。
+
+    失败时抛异常并保留上一版有效输出——临时文件只在整份内容写完之后才替换正式文件。
+    """
+    write_json_atomic(path, manifest)
 
 
 def read_manifest(path: Path | str) -> dict:

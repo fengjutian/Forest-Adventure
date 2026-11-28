@@ -17,6 +17,7 @@ GLB 是自描述的：第二个 chunk 是 JSON，里面就有 ``materials`` / ``
 from __future__ import annotations
 
 import json
+import struct
 from pathlib import Path
 
 #: GLB 文件头魔数
@@ -65,3 +66,69 @@ def _name_of(entry: dict, index: int) -> str:
     """素材名；没有名字时用 ``#下标`` 兜底，避免多个匿名条目被合并。"""
     name = entry.get("name")
     return str(name) if name else f"#{index}"
+
+
+def read_positions(path: Path | str) -> list[tuple[float, float, float]]:
+    """读取一个 GLB 的全部 POSITION 顶点（glTF 坐标系，Y 向上）。
+
+    和 :func:`read_resource_counts` 同一个立场：**几何要从产物本身量**，
+    不信构建报告里的自称。导入检查器量三角面与包围盒、
+    保真度测试比对管线的道具与 ``PropKit`` 的程序化网格，用的都是这里。
+
+    只处理最常见的形态：POSITION 是 float32 的 VEC3，节点变换为单位阵
+    （管线的导出把几何直接烘进顶点里，节点上不带变换）。
+    """
+    data = Path(path).read_bytes()
+    if len(data) < _HEADER_SIZE or data[:4] != _MAGIC:
+        return []
+
+    chunk_length = int.from_bytes(data[12:16], "little")
+    if data[16:20] != b"JSON":
+        return []
+    try:
+        document = json.loads(data[20 : 20 + chunk_length].decode("utf-8", errors="replace"))
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(document, dict):
+        return []
+
+    binary = b""
+    offset = 20 + chunk_length
+    while offset + 8 <= len(data):
+        length = int.from_bytes(data[offset : offset + 4], "little")
+        kind = data[offset + 4 : offset + 8]
+        if kind == b"BIN\x00":
+            binary = data[offset + 8 : offset + 8 + length]
+            break
+        offset += 8 + length
+
+    accessors = document.get("accessors") or []
+    views = document.get("bufferViews") or []
+
+    points: list[tuple[float, float, float]] = []
+    for mesh in document.get("meshes") or []:
+        for primitive in (mesh or {}).get("primitives") or []:
+            index = (primitive.get("attributes") or {}).get("POSITION")
+            if index is None or index >= len(accessors):
+                continue
+            accessor = accessors[index]
+            if accessor.get("componentType") != 5126 or accessor.get("type") != "VEC3":
+                continue
+            view_index = accessor.get("bufferView")
+            if view_index is None or view_index >= len(views):
+                continue
+            view = views[view_index]
+            base = int(view.get("byteOffset", 0)) + int(accessor.get("byteOffset", 0))
+            count = int(accessor.get("count", 0))
+            for item in range(count):
+                start = base + item * 12
+                if start + 12 > len(binary):
+                    break
+                points.append(
+                    (
+                        struct.unpack_from("<f", binary, start)[0],
+                        struct.unpack_from("<f", binary, start + 4)[0],
+                        struct.unpack_from("<f", binary, start + 8)[0],
+                    )
+                )
+    return points

@@ -1605,7 +1605,19 @@ static func make_radio() -> ArrayMesh:
 ## 这是 §4.1 里 `make_prop` 接缝的**唯一真相源**：16 个道具键都在这里注册。
 ## 营地装配处原本直接调 `make_cabin()` 这类函数（`direct` 接缝），
 ## 那样运行时没有字符串键可查，管线产的 GLB 接不上——补齐注册表就是为了消掉这个缺口。
+##
+## **两级取网格**（和 `ChunkedWorld.mesh_for()` 同一套路）：
+##
+## 1. 先查 `AssetLibrary`——管线产的 GLB（M3-3 的道具部分做完后，营地里
+##    看到的就是它）；
+## 2. 查不到才回退到下面的程序化网格——管线没跑过时现有玩法不受影响。
+##
+## 两版的几何是**逐顶点一致**的（`tools/forest_generator/tests/test_prop_parity.py`
+## 盯着这件事），所以切换时画面不会变。
 static func make_prop(prop_name: StringName) -> Mesh:
+	var generated := AssetLibrary.mesh_for(String(prop_name))
+	if generated != null:
+		return generated
 	match prop_name:
 		&"crate":
 			return make_supply_crate()

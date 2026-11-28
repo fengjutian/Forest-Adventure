@@ -11,6 +11,7 @@
     python tools/forest_generator/main.py --emit-asset-table           # 重新生成键表契约
     python tools/forest_generator/main.py --check-asset-table          # 比对键表契约
     python tools/forest_generator/main.py --build --build-keys pine_0  # 构建资产（M3-2）
+    python tools/forest_generator/main.py --update-asset op.json     # 局部重生成（§9）
 
 退出码：0 成功；1 校验失败；2 用法或 IO 错误。
 """
@@ -269,6 +270,83 @@ def _cmd_build(
     return 0
 
 
+def _cmd_update_asset(
+    op_text: str,
+    spec_text: str,
+    out_text: str | None,
+    generated_at: str | None,
+) -> int:
+    """按资产粒度局部重生成（docs/forest-pipeline-spec.md §9）。
+
+    读一个 ``update_asset`` 操作文件，只重建那一个资产键，
+    其余资产的文件与 sha256 保持不变。
+    """
+    from datetime import datetime, timezone
+
+    from lib import build as build_lib
+    from lib import update as update_lib
+
+    op_path = Path(op_text)
+    try:
+        payload = json.loads(op_path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        print(f"[error] 读取失败：{op_path}：{exc}", file=sys.stderr)
+        return 2
+    except json.JSONDecodeError as exc:
+        print(f"[error] JSON 解析失败：{op_path}：{exc}", file=sys.stderr)
+        return 2
+
+    try:
+        operation = update_lib.parse_operation(payload)
+    except update_lib.UpdateError as exc:
+        print(f"[error] 操作不合法：{exc}", file=sys.stderr)
+        return 2
+
+    spec_path = Path(spec_text)
+    region_id = operation["region_id"]
+    if out_text:
+        target = Path(out_text)
+    else:
+        target = REPO_ROOT / "game" / "assets" / "generated" / region_id
+    staging = REPO_ROOT / "tools" / "forest_generator" / "output" / region_id / "staging"
+
+    try:
+        blender = build_lib.find_blender()
+    except build_lib.BuildError as exc:
+        print(f"[error] {exc}", file=sys.stderr)
+        return 2
+
+    stamp = generated_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    changes = operation["changes"]
+    print(f"Blender：{blender}")
+    print(f"局部重生成：{operation['key']}")
+    print(f"改动：{json.dumps(changes, ensure_ascii=False)}")
+
+    try:
+        entry = update_lib.update_asset(
+            spec_path=spec_path,
+            target=target,
+            operation=operation,
+            blender=blender,
+            staging=staging,
+            generated_at=stamp,
+        )
+    except update_lib.UpdateError as exc:
+        print(f"[error] {exc}", file=sys.stderr)
+        return 1
+    except build_lib.BuildError as exc:
+        print(f"[error] {exc}", file=sys.stderr)
+        return 1
+
+    print(f"已更新：{spec_path}")
+    print(f"已更新：{target / 'manifest.json'}")
+    print(
+        f"完成：{entry['key']} / LOD0 三角面 {entry.get('tris', {}).get('lod0', 0)}"
+        f" / {len(entry.get('files', []))} 个文件"
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """命令行参数解析器。"""
     parser = argparse.ArgumentParser(
@@ -325,6 +403,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="--build 写入 manifest 的时间戳（默认当前 UTC 时间）",
     )
+    parser.add_argument(
+        "--update-asset",
+        metavar="OP_JSON",
+        default=None,
+        help="按资产粒度局部重生成（§9）：读一个 update_asset 操作文件，只重建该键",
+    )
     return parser
 
 
@@ -360,6 +444,11 @@ def main(argv: list[str] | None = None) -> int:
         handled = True
         exit_code = _cmd_build(
             args.spec, args.build_keys, args.out, args.generated_at
+        ) or exit_code
+    if args.update_asset:
+        handled = True
+        exit_code = _cmd_update_asset(
+            args.update_asset, args.spec, args.out, args.generated_at
         ) or exit_code
 
     if not handled:

@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "keys": [
     "pine_0",
     "pine_1",
@@ -109,6 +109,7 @@
       "gltf_category": "tree",
       "name": "pine",
       "variant_letter": "a",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_tree_pine_a"
     },
     {
@@ -119,6 +120,7 @@
       "gltf_category": "tree",
       "name": "pine",
       "variant_letter": "b",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_tree_pine_b"
     },
     {
@@ -129,6 +131,7 @@
       "gltf_category": "tree",
       "name": "pine",
       "variant_letter": "c",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_tree_pine_c"
     },
     {
@@ -139,6 +142,7 @@
       "gltf_category": "tree",
       "name": "pine",
       "variant_letter": "d",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_tree_pine_d"
     },
     {
@@ -149,6 +153,7 @@
       "gltf_category": "tree",
       "name": "pine",
       "variant_letter": "e",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_tree_pine_e"
     },
     {
@@ -159,6 +164,7 @@
       "gltf_category": "tree",
       "name": "birch",
       "variant_letter": "a",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_tree_birch_a"
     },
     {
@@ -169,6 +175,7 @@
       "gltf_category": "tree",
       "name": "birch",
       "variant_letter": "b",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_tree_birch_b"
     },
     {
@@ -179,6 +186,7 @@
       "gltf_category": "tree",
       "name": "snag",
       "variant_letter": "a",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_tree_snag_a"
     },
     {
@@ -189,6 +197,7 @@
       "gltf_category": "wood",
       "name": "log",
       "variant_letter": "a",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_wood_log_a"
     },
     {
@@ -199,6 +208,7 @@
       "gltf_category": "wood",
       "name": "stump",
       "variant_letter": "a",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_wood_stump_a"
     },
     {
@@ -209,6 +219,7 @@
       "gltf_category": "rock",
       "name": "rock",
       "variant_letter": "a",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_rock_rock_a"
     },
     {
@@ -219,6 +230,7 @@
       "gltf_category": "shrub",
       "name": "shrub",
       "variant_letter": "a",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_shrub_shrub_a"
     },
     {
@@ -229,6 +241,7 @@
       "gltf_category": "ground_cover",
       "name": "grass",
       "variant_letter": "a",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_ground_cover_grass_a"
     },
     {
@@ -239,6 +252,7 @@
       "gltf_category": "building",
       "name": "cabin",
       "variant_letter": "a",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_building_cabin_a"
     },
     {
@@ -249,6 +263,7 @@
       "gltf_category": "effect",
       "name": "cabin_windows",
       "variant_letter": "a",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_effect_cabin_windows_a"
     },
     {
@@ -259,6 +274,7 @@
       "gltf_category": "building",
       "name": "supply_shed",
       "variant_letter": "a",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_building_supply_shed_a"
     },
     {
@@ -269,6 +285,7 @@
       "gltf_category": "prop",
       "name": "generator",
       "variant_letter": "a",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_prop_generator_a"
     },
     {
@@ -279,6 +296,7 @@
       "gltf_category": "prop",
       "name": "target",
       "variant_letter": "a",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_prop_target_a"
     },
     {
@@ -289,6 +307,7 @@
       "gltf_category": "prop",
       "name": "signpost",
       "variant_letter": "a",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_prop_signpost_a"
     },
     {
@@ -299,6 +318,7 @@
       "gltf_category": "prop",
       "name": "tent",
       "variant_letter": "a",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_prop_tent_a"
     },
     {
@@ -309,6 +329,7 @@
       "gltf_category": "prop",
       "name": "lantern_post",
       "variant_letter": "a",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_prop_lantern_post_a"
     },
     {
@@ -319,6 +340,7 @@
       "gltf_category": "effect",
       "name": "lantern_glass",
       "variant_letter": "a",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_effect_lantern_glass_a"
     },
     {
@@ -329,6 +351,7 @@
       "gltf_category": "prop",
       "name": "woodpile",
       "variant_letter": "a",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_prop_woodpile_a"
     },
     {
@@ -339,6 +362,7 @@
       "gltf_category": "prop",
       "name": "barrel",
       "variant_letter": "a",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_prop_barrel_a"
     },
     {
@@ -349,6 +373,7 @@
       "gltf_category": "prop",
       "name": "crate",
       "variant_letter": "a",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_prop_crate_a"
     },
     {
@@ -359,6 +384,7 @@
       "gltf_category": "prop",
       "name": "radio",
       "variant_letter": "a",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_prop_radio_a"
     },
     {
@@ -369,6 +395,7 @@
       "gltf_category": "prop",
       "name": "campfire_stones",
       "variant_letter": "a",
+      "ground_sink_m": 0.07,
       "glb_prefix": "env_prop_campfire_stones_a"
     },
     {
@@ -379,6 +406,7 @@
       "gltf_category": "prop",
       "name": "campfire_logs",
       "variant_letter": "a",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_prop_campfire_logs_a"
     },
     {
@@ -389,6 +417,7 @@
       "gltf_category": "ground_cover",
       "name": "grass_tuft",
       "variant_letter": "a",
+      "ground_sink_m": 0.0,
       "glb_prefix": "env_ground_cover_grass_tuft_a"
     }
   ]

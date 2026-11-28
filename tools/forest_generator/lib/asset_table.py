@@ -35,7 +35,8 @@ ASSET_TABLE_PATH = REPO_ROOT / "game" / "tests" / "fixtures" / "asset_table.json
 GENERATOR_VERSION_PATH = REPO_ROOT / "game" / "tests" / "fixtures" / "generator_version.json"
 
 #: 契约文件的 schema 版本。结构变了就 +1，Godot 侧据此拒绝不认识的版本。
-SCHEMA_VERSION = "1.0"
+#: 1.1：每个键新增 ``ground_sink_m``（允许的埋入深度，米）。
+SCHEMA_VERSION = "1.1"
 
 
 def build_table() -> dict[str, Any]:
@@ -58,6 +59,9 @@ def build_table() -> dict[str, Any]:
                 "gltf_category": gltf_category,
                 "name": name,
                 "variant_letter": letter,
+                # 该键允许的埋入深度（米）：原点在地面，几何刻意探进土里。
+                # 检查项 8 的「原点贴地」按这个值放宽。
+                "ground_sink_m": info["ground_sink_m"],
                 # content-pipeline.md §4.2：env_<category>_<name>_<letter>_lod<N>.glb
                 "glb_prefix": f"env_{gltf_category}_{name}_{letter}",
             }
@@ -137,7 +141,10 @@ def check_table(path: Path | None = None) -> list[str]:
             if got is None:
                 problems.append(f"键 {key} 不在 assets 里")
                 continue
-            for field in ("glb_prefix", "name", "variant_letter", "gltf_category", "group"):
+            for field in (
+                "glb_prefix", "name", "variant_letter", "gltf_category", "group",
+                "ground_sink_m",
+            ):
                 if got.get(field) != entry[field]:
                     problems.append(
                         f"键 {key} 的 {field} 不一致：期望 {entry[field]}，实际 {got.get(field)}"
