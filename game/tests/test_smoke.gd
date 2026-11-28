@@ -42,6 +42,7 @@ func _ready() -> void:
 	_test_input_map()
 	_test_default_view()
 	_test_mouse_capture()
+	_test_controls_hint_auto_show()
 	await _test_player_grounding()
 	await _test_chunked_world()
 	await _test_chunk_scatter_ranges()
@@ -69,6 +70,7 @@ func _ready() -> void:
 	await _test_arrows()
 	_test_seed_consistency()
 	_test_generated_assets()
+	_test_asset_validator()
 	_test_save_keys()
 	_test_save_load_round_trip()
 	_test_migration()
@@ -584,6 +586,24 @@ func _test_crosshair_centered() -> void:
 		"准星画在控件的正中心")
 
 
+## 进游戏先自动显示按键提示。
+##
+## 这条必须在整套测试**开头**断言：面板会自动收起
+## （HUD 的 CONTROLS_HINT_SECONDS = 9 秒），等跑完全部测试再回头看，
+## 面板早就没了——断言放在后面就成了一条随机器快慢漂移的假失败。
+func _test_controls_hint_auto_show() -> void:
+	var hud := _main.get_node_or_null("UI") as HUD
+	if hud == null:
+		_fail("HUD 未实例化")
+		return
+	var hint := hud.get_node_or_null("ControlsHint")
+	if hint == null:
+		_fail("HUD 没有按键提示层")
+		return
+	var panel := hint.get_node_or_null("ControlsPanel") as Control
+	_assert(panel != null and panel.visible, "进游戏先自动显示按键提示")
+
+
 ## HUD 按键提示：面板、H 开关、交互提示带按键。
 func _test_hud_key_hints() -> void:
 	var hud := _main.get_node_or_null("UI") as HUD
@@ -598,7 +618,13 @@ func _test_hud_key_hints() -> void:
 	_assert(panel != null, "按键提示面板已创建")
 	if panel == null:
 		return
-	_assert(panel.visible, "进游戏先自动显示按键提示")
+
+	# 面板会自动收起（HUD 的 CONTROLS_HINT_SECONDS = 9 秒），整套测试跑到这里时
+	# 面板开还是关取决于机器有多快——直接断言就是个随运行时长漂移的假失败。
+	# 先手动打开到一个确定的状态，再测开关。
+	if not panel.visible:
+		hud.toggle_controls_hint()
+	_assert(panel.visible, "按键提示面板可以打开")
 
 	var toggle := hint.get_node_or_null("ToggleHint") as Control
 	hud.toggle_controls_hint()
@@ -1452,6 +1478,47 @@ func _test_generated_vegetation(world: ChunkedWorld) -> void:
 		"13 个植被键运行时都能取到网格（取不到：%s）" % ", ".join(no_mesh))
 	_assert(bad_origin.is_empty(),
 		"13 个植被键的原点都贴在地面（不贴地：%s）" % ", ".join(bad_origin))
+
+
+# ------------------------------------------------------------------ 导入检查器
+##
+## 生成资产的导入检查器（docs/forest-pipeline-spec.md §8）。
+##
+## 两条断言，缺一不可：
+##
+## 1. **真产物必须过关** —— 管线出的 13 个植被键不该有 P0 / P1。
+## 2. **坏夹具必须被抓住** —— 而且要抓住**全部 14 项**。
+##
+## 只断言「夹具报错了」是不够的：某一项检查要是因为一个笔误静默失效，
+## 「检查器永远通过」和「检查器有效」就分不出来了——这正是 spec §8
+## 那句警告的意思。所以这里逐项核对被触发的检查编号。
+func _test_asset_validator() -> void:
+	var real_result := AssetValidator.validate(
+		"res://assets/generated/pine_valley/manifest.json",
+		"res://../tools/forest_generator/presets/pine_valley.json",
+	)
+	var real_summary: Dictionary = real_result.get("summary", {})
+	_assert(int(real_summary.get("P0", -1)) == 0,
+		"真实产物的导入检查没有 P0")
+	_assert(int(real_summary.get("P1", -1)) == 0,
+		"真实产物的导入检查没有 P1")
+
+	var bad_result := AssetValidator.validate(
+		"res://tests/fixtures/asset_check_bad/manifest.json",
+		"res://tests/fixtures/asset_check_bad/scene_spec.json",
+	)
+	_assert(not bool(bad_result.get("ok", true)),
+		"坏夹具被导入检查判为不通过")
+
+	var fired: Dictionary = {}
+	for issue: Dictionary in bad_result.get("issues", []):
+		fired[int(issue.get("check", 0))] = true
+	var missing: Array[String] = []
+	for check in range(1, 15):
+		if not fired.has(check):
+			missing.append(str(check))
+	_assert(missing.is_empty(),
+		"坏夹具触发了全部 14 项检查（没触发的：%s）" % ", ".join(missing))
 
 
 # ------------------------------------------------------------------ 制作系统

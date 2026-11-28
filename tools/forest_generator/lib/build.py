@@ -26,7 +26,28 @@ from .manifest import build_manifest, sha256_file, write_manifest
 from .seed import ALGORITHM_NAME, FORMULA_TEXT, derive_seed
 
 #: 管线版本。产出内容变化时必须提升（content-pipeline.md §9）。
-GENERATOR_VERSION = "0.2.0"
+#:
+#: 版本的**唯一真相源**是跨语言契约文件 ``game/tests/fixtures/generator_version.json``
+#: ——Godot 侧的导入检查器（检查项 13）也要读同一个文件比对，两边各写一份必然会写歪。
+#: 契约文件放在 game/tests/fixtures/ 是因为那边是本仓库放跨语言契约夹具的地方
+#: （同目录还有 seed_golden.json）。
+_VERSION_PATH = (
+    Path(__file__).resolve().parents[3] / "game" / "tests" / "fixtures" / "generator_version.json"
+)
+_FALLBACK_GENERATOR_VERSION = "0.2.0"
+
+
+def _load_generator_version() -> str:
+    """读管线版本。读不到时回落到内置默认值。"""
+    try:
+        data = json.loads(_VERSION_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return _FALLBACK_GENERATOR_VERSION
+    version = data.get("generator_version") if isinstance(data, dict) else None
+    return str(version) if version else _FALLBACK_GENERATOR_VERSION
+
+
+GENERATOR_VERSION = _load_generator_version()
 
 #: Blender 的候选位置。环境变量 BLENDER_EXE 优先。
 _BLENDER_CANDIDATES = (

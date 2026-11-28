@@ -1,0 +1,81 @@
+{
+  "manifest_version": "1.0",
+  "schema_version": "1.1",
+  "generator_version": "0.1.0",
+  "seed": 41721,
+  "material_mode": "vertex_color",
+  "generated_at": "2026-01-01T00:00:00Z",
+  "environment": {"python": "3.12", "blender": "5.3.0"},
+  "assets": [
+    {
+      "key": "pine_0",
+      "variant": "pine",
+      "files": [
+        {
+          "lod": 0,
+          "path": "broken_asset_lod0.glb",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "bytes": 465
+        },
+        {
+          "lod": 1,
+          "path": "env_tree_pine_a_lod1.glb",
+          "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+          "bytes": 833
+        }
+      ],
+      "tris": {"lod0": 999, "lod1": 3},
+      "bounds": {"min": [-9.0, -9.0, -9.0], "max": [9.0, 9.0, 9.0]},
+      "collision": {"type": "concave_trimesh"},
+      "tags": ["sway"]
+    },
+    {
+      "key": "birch_0",
+      "variant": "birch",
+      "files": [
+        {
+          "lod": 0,
+          "path": "env_tree_birch_a_lod0.glb",
+          "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+          "bytes": 716
+        },
+        {
+          "lod": 1,
+          "path": "env_tree_birch_a_lod1.glb",
+          "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+          "bytes": 660
+        }
+      ],
+      "tris": {"lod0": 50, "lod1": 1},
+      "bounds": {"min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 1.0]},
+      "collision": {"type": "capsule", "radius": 0.1, "height": 30.0},
+      "tags": ["sway"]
+    },
+    {
+      "key": "totally_made_up_key",
+      "variant": "nope",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/does_not_exist_lod0.glb",
+          "sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+          "bytes": 10
+        }
+      ],
+      "tris": {"lod0": 5},
+      "bounds": {"min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 1.0]},
+      "tags": []
+    }
+  ],
+  "totals": {
+    "assets": 3,
+    "files": 5,
+    "bytes": 999999999,
+    "tris_lod0": 1054,
+    "materials": 999,
+    "textures": 999
+  },
+  "warnings": [
+    "这是一份故意做坏的 manifest，用来验证导入检查器真的会报错（docs/forest-pipeline-spec.md §8）"
+  ]
+}

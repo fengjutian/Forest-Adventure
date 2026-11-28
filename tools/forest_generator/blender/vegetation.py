@@ -328,6 +328,30 @@ def _new_mesh(params: dict) -> bpy.types.Mesh:
     return bpy.data.meshes.new(params.get("key", "asset"))
 
 
+def _normalize_height(bm: bmesh.types.BMesh, target_height: float) -> None:
+    """把网格的**竖直**尺寸缩放到 ``target_height``，并让底面落到 z = 0。
+
+    只缩放 Z，不缩放水平方向：岩石、灌木、草丛的横向尺寸本来就由
+    ``height_m`` 按比例派生（横向跟着一起放大也不会走形），但竖直方向
+    受随机块体大小影响，包围盒高度会飘。缩放到精确高度之后，
+    「几何高度 == 声明的 height_m」就恒成立，导入检查项 10 也才站得住。
+
+    缩放后重新贴地：缩放会把底面一起抬高，不重新贴地资产就浮起来了。
+    """
+    if len(bm.verts) == 0 or target_height <= 0.0:
+        return
+    zs = [v.co.z for v in bm.verts]
+    span = max(zs) - min(zs)
+    if span <= 1e-6:
+        return
+    factor = target_height / span
+    for v in bm.verts:
+        v.co.z *= factor
+    min_z = min(v.co.z for v in bm.verts)
+    for v in bm.verts:
+        v.co.z -= min_z
+
+
 # ---------------------------------------------------------------- 各变体
 
 
@@ -476,6 +500,10 @@ def build_log(params: dict) -> bpy.types.Object:
         colors,
     )
     # 断枝：从树身上斜着戳出来
+    #
+    # 断枝**不往上翘**：倒木的 height_m 指的是直径（SceneSpec §4.1），
+    # 枝梢一旦翘过树身，包围盒高度就超过直径了，
+    # 几何高度会掉出 SceneSpec 声明的区间。
     stub_radius = float(params["stub_radius"])
     for stub in params["stubs"]:
         offset = float(stub[0]) * length
@@ -485,7 +513,7 @@ def build_log(params: dict) -> bpy.types.Object:
         end = (
             offset + math.sin(angle) * 0.5 * length_factor,
             math.cos(angle) * length_factor,
-            radius + 0.3 * length_factor,
+            radius,
         )
         _tube(bm, start, end, stub_radius, stub_radius * 0.6, 5, bark_color, colors)
 
@@ -507,8 +535,10 @@ def build_stump(params: dict) -> bpy.types.Object:
 
     lower, _ = _frustum(bm, 0.0, height, radius, radius * 0.92, sides, bark_color, colors)
     bm.faces.new(tuple(reversed(lower)))
-    # 浅色断面：压在顶面上的一小截
-    _frustum(bm, height - 0.06, height + 0.02, radius * 0.92, radius * 0.9, sides, cut_color, colors)
+    # 浅色断面：压在顶面上的一小截。
+    # 断面**不超出**树桩高度——超出的话几何高度就比声明的 height_m 高，
+    # 掉出 SceneSpec 声明的区间。
+    _frustum(bm, height - 0.06, height, radius * 0.92, radius * 0.9, sides, cut_color, colors)
     # 根部隆起：三根朝外撇的短锥（宽端贴住树桩，尖朝外）
     #
     # 竖直轴是第三个分量。根是**近乎水平**伸出去的（横向 r，竖向几乎不抬），
@@ -573,6 +603,7 @@ def build_rock(params: dict) -> bpy.types.Object:
             colors,
         )
 
+    _normalize_height(bm, float(params["height_m"]))
     return _finish(bm, mesh, colors, rock_color)
 
 
@@ -609,6 +640,7 @@ def build_shrub(params: dict) -> bpy.types.Object:
             colors,
         )
 
+    _normalize_height(bm, float(params["height_m"]))
     return _finish(bm, mesh, colors, leaf_color)
 
 
@@ -653,4 +685,5 @@ def build_grass(params: dict) -> bpy.types.Object:
             colors,
         )
 
+    _normalize_height(bm, float(params["height_m"]))
     return _finish(bm, mesh, colors, leaf_color)

@@ -1,0 +1,51 @@
+{
+  "schema_version": "1.1",
+  "seed": 41721,
+  "region": {
+    "id": "asset_check_bad",
+    "size_m": [64, 64],
+    "style": "realistic",
+    "season": "late_summer"
+  },
+  "assets": {
+    "vegetation": [
+      {
+        "key": "pine_0",
+        "variant": "pine",
+        "lods": [0, 1],
+        "collision": "capsule",
+        "height_m": [7.5, 12.0],
+        "tags": ["sway"]
+      },
+      {
+        "key": "birch_0",
+        "variant": "birch",
+        "lods": [0, 1, 2, 3],
+        "collision": "capsule",
+        "height_m": [50.0, 60.0],
+        "tags": ["sway"]
+      },
+      {
+        "key": "snag",
+        "variant": "snag",
+        "lods": [0, 1, 2],
+        "collision": "capsule",
+        "height_m": [5.0, 9.0],
+        "tags": ["sway"]
+      }
+    ],
+    "props": []
+  },
+  "budget": {
+    "max_tris_lod0_per_asset": 1,
+    "max_tris_lod1_per_asset": 1,
+    "max_materials": 24,
+    "max_textures": 48,
+    "max_total_bytes": 33554432
+  },
+  "export": {
+    "format": "glb",
+    "apply_transform": true,
+    "material_mode": "vertex_color"
+  }
+}

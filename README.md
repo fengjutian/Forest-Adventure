@@ -104,6 +104,12 @@
 > **M3-2**：`pine_0` 一个松树资产走完 SceneSpec → Blender → GLB → manifest →
 > 运行时 `mesh_for("pine_0")` 取到的已经是**管线产的 GLB**，
 > 不再是 `PropKit` 的程序化网格。同 seed 重跑，3 档 LOD 的 sha256 逐字节不变。
+>
+> **M3-4（导入检查器）**：一份 manifest 声称「这个文件有 62 个三角面」不算数，
+> 磁盘上那个 GLB 到底长什么样才算数。[`docs/forest-pipeline-spec.md`](./docs/forest-pipeline-spec.md) §8
+> 规定的 14 项检查已全部实现，真实产物零 P0 / 零 P1，
+> 而一份**故意做坏的夹具**能触发全部 14 项——这后半句才是关键：
+> 只断言「真产物过关」的话，一个永远返回「通过」的检查器也能蒙混过关。
 
 ### 分块世界
 
@@ -337,6 +343,18 @@ python tools\forest_generator\main.py --derive-seeds 41721
 # 森林管线：构建资产（SceneSpec → Blender → GLB → manifest）
 python tools\forest_generator\main.py --build --build-keys pine_0
 
+# 森林管线：重新生成 / 自检跨语言契约（键表、版本）
+python tools\forest_generator\main.py --emit-asset-table
+python tools\forest_generator\main.py --check-asset-table
+
+# 导入检查器：核对 manifest 与磁盘上的 GLB 对不对得上（14 项检查）
+& $env:GODOT_EXE --headless --path game --script res://tests/asset_check.gd
+
+# 导入检查器：对故意做坏的夹具跑一遍（必须报错，退出码 1）
+& $env:GODOT_EXE --headless --path game --script res://tests/asset_check.gd -- `
+    --manifest res://tests/fixtures/asset_check_bad/manifest.json `
+    --spec res://tests/fixtures/asset_check_bad/scene_spec.json
+
 # 森林管线：Python 侧测试
 python -m pytest tools\forest_generator\tests -q
 
@@ -385,7 +403,8 @@ python tools\gen_character.py
 
 M0 工程基础 → M1 灰盒可玩链路 → M2 探索与战斗垂直切片 → M3 程序化森林管线 → M4 内容替换与打磨 → M5 开放世界扩展
 
-当前进度：**M0 / M1 / M2 已完成，M3-1 与 M3-2 已完成，M3-3 的 13 个植被键已全部构建并发布**。
+当前进度：**M0 / M1 / M2 已完成，M3-1 与 M3-2 已完成，M3-3 的 13 个植被键已全部构建并发布，
+M3-4 的导入检查器已就位**。
 
 M3-1 交付的是纯逻辑骨架：SceneSpec 的 JSON Schema 与两层校验（schema 层 + 语义层）、
 FNV-1a 种子派生（Python 与 GDScript 两侧各自复现同一份黄金向量）、预算检查、manifest 读写。
@@ -406,7 +425,23 @@ M3-2 把 `pine_0` 一个资产走通全链路，并把 [`docs/forest-pipeline-sp
 > 现在模块头部写死了轴序约定，Python 侧也加了「原点贴地」的单测盯着它。
 
 M3-3 还剩下的：**16 个道具键**没有 Blender 建模（道具目前仍由 `PropKit.make_prop()` 在运行时生成）。
-M3-4 的导入检查器、失败夹具、局部重生成、预览图渲染与 CI 接入均未开始。
+
+**M3-4 现状**：导入检查器（`game/scripts/world/asset_validator.gd` + `game/tests/asset_check.gd`）
+已按 §8 实现全部 14 项检查，真实产物零 P0 / 零 P1。
+
+> **M3-4 的第一课是「检查器自己也会骗人」**：写完 14 项检查后，
+> 第一次跑却**挂死**了——`extends SceneTree` 的脚本里只要有一处脚本报错，
+> `_initialize()` 就当场中断，后面的 `quit()` 永远轮不到执行，
+> 进程在 CI 上表现为「卡住了」而不是「失败了」。
+> 现在 CLI 挂了 60 秒看门狗定时器兜底。
+>
+> 第二课是**「永远通过」和「有效」分不开**：光断言「真产物过关」毫无意义——
+> 一个什么都不查的检查器也能过关。所以负例夹具必须**触发全部 14 项检查**，
+> 冒烟测试逐项核对被触发的检查编号。为此还造了四份**真的做坏的 GLB**
+> （手写最小 glTF 二进制，不依赖 Blender）：manifest 说自己有多少三角面不算数，
+> 磁盘上那个网格长什么样才算数。
+
+M3-4 还剩下的：按资产粒度的局部重生成（§9 `update_asset`）、预览图渲染、CI 接入。
 
 详见 [`docs/development-plan.md`](./docs/development-plan.md)。
 

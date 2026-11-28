@@ -17,6 +17,8 @@ tools/forest_generator/
 ├── lib/
 │   ├── seed.py                  §5.2 种子派生（FNV-1a 32 位）
 │   ├── asset_keys.py            §4.1 资产键表（唯一真相源）
+│   ├── asset_table.py           把键表导出成跨语言契约（Godot 侧读它）
+│   ├── fixture_glb.py           手写最小 glTF：造「故意做坏」的 GLB 夹具
 │   ├── jsonschema_mini.py       JSON Schema 子集校验器（零依赖）
 │   ├── spec.py                  §3.2 / §3.3 SceneSpec 两层校验
 │   ├── params.py                §5.3 形态参数派生与 LOD 规则
@@ -43,6 +45,8 @@ python tools/forest_generator/main.py --keys
 python tools/forest_generator/main.py --derive-seeds 41721
 python tools/forest_generator/main.py --emit-golden
 python tools/forest_generator/main.py --check-golden
+python tools/forest_generator/main.py --emit-asset-table
+python tools/forest_generator/main.py --check-asset-table
 
 # 构建资产（M3-2）：参数 → Blender → GLB → manifest
 python tools/forest_generator/main.py --build --build-keys pine_0
@@ -52,6 +56,7 @@ python tools/forest_generator/main.py --build --build-keys pine_0
 - `--keys`：打印 §4.1 的 29 个键及其运行时接缝。
 - `--derive-seeds`：打印所有键的派生种子（§5.2）。
 - `--emit-golden` / `--check-golden`：黄金向量的写出与比对（自检用）。
+- `--emit-asset-table` / `--check-asset-table`：键表契约的写出与比对（自检用）。
 - `--build`：真的调 Blender 建网格、导 GLB、产出 manifest。
   `--build-keys` 指定要建哪些键（逗号分隔，默认全部 `pine_*`），
   `--out` 指定产物目录（默认 `game/assets/generated/<region_id>/`）。
@@ -164,6 +169,44 @@ Blender 的位置：环境变量 `BLENDER_EXE` 优先，否则找默认安装路
 # 目视对比：管线产的 pine_0 与 PropKit 程序化的 pine_1 并排
 & $env:GODOT_EXE --path game res://tests/capture_asset.tscn
 # 输出：build/screenshots/asset_compare.png
+```
+
+## 跨语言契约
+
+Python 与 Godot 两侧要共用同一份数据的地方，**一律走契约文件，不各抄一份**。
+契约文件都放在 `game/tests/fixtures/`（那边本来就是放跨语言夹具的地方）：
+
+| 契约 | 真相源 | 生成方式 | 读取方 |
+|---|---|---|---|
+| `seed_golden.json` | `lib/seed.py` | `--emit-golden` | `game/scripts/core/seed_util.gd` |
+| `asset_table.json` | `lib/asset_keys.py` | `--emit-asset-table` | `game/scripts/world/asset_validator.gd` |
+| `generator_version.json` | 手工维护 | 手工 | `asset_validator.gd` + `lib/build.py` |
+
+**为什么不让 GDScript 自己抄一份键表**：抄过一次就漏过 `grass_tuft`，
+而且「变体字母」的推导规则（`pine_3` → `d`，无序号后缀 → `a`）抄一次就要抄两遍。
+现在 GDScript 侧只读不抄，漂移由 `tests/test_asset_table.py` 断言拦下——
+改了 `asset_keys.py` 忘了 `--emit-asset-table`，测试就红。
+
+## 负例夹具（§8）
+
+导入检查器必须有一份**故意做坏的**资产，否则「检查器永远通过」和「检查器有效」分不开。
+夹具在 `game/tests/fixtures/asset_check_bad/`：
+
+```text
+manifest.json      故意做坏的 manifest
+scene_spec.json    故意做坏的 SceneSpec
+seed_report.json   故意写错的派生种子
+*.glb              四份真的做坏的 GLB
+```
+
+坏 GLB 由 `lib/fixture_glb.py` **手写最小 glTF 二进制**生成，不依赖 Blender——
+夹具进了版本库就必须能原样重建，Blender 的版本和导出参数都会让字节飘。
+`tests/test_fixture_glb.py` 断言夹具与生成器输出逐字节一致。
+
+重新生成：
+
+```powershell
+python tools\forest_generator\lib\fixture_glb.py
 ```
 
 ## 提示

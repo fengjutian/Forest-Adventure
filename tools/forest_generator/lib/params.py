@@ -119,11 +119,15 @@ _VARIANT_TEMPLATES: dict[str, dict] = {
         "color_variation": 0.14,
     },
     # 枯立木：只剩树干和光秃的枝条，森林里的死亡气息。
+    #
+    # trunk_height_ratio = 1.0：树干就是 height_m 本身，
+    # 枯枝只长在树干的中上段（branch[1] 上限 0.80，够不到树顶），
+    # 所以几何高度正好等于声明的 height_m，落在 SceneSpec 声明的区间内。
     "snag": {
         "kind": KIND_SNAG,
         "sides": 6,
         "height_range": (5.0, 9.0),
-        "trunk_height_ratio": 0.86,
+        "trunk_height_ratio": 1.0,
         "trunk_radius_ratio": 0.046,
         "branch_count": 4,
         "branch_length_ratio": 0.26,
@@ -158,11 +162,15 @@ _VARIANT_TEMPLATES: dict[str, dict] = {
         "color_variation": 0.16,
     },
     # 岩石：低面数球体加不规则缩放。
+    #
+    # lump_ratio 0.82：块体半径 ≈ 0.82 × height_m，
+    # 加上竖直压扁系数，几何高度正好落在 height_m 附近，
+    # 与运行时 ``PropKit.make_rock()`` 的比例（半径/高度 ≈ 0.71）一致。
     "rock": {
         "kind": KIND_ROCK,
         "sides": 6,
         "height_range": (0.6, 1.8),
-        "lump_ratio": 0.42,
+        "lump_ratio": 0.82,
         "lumps": 3,
         "color_low": (0.42, 0.41, 0.39),
         "color_high": (0.50, 0.47, 0.42),
@@ -170,11 +178,14 @@ _VARIANT_TEMPLATES: dict[str, dict] = {
         "color_variation": 0.0,
     },
     # 阔叶灌木 / 蕨丛：几团压扁的球体。
+    #
+    # blob_ratio 0.83 与运行时 ``PropKit.make_shrub()`` 同比例
+    # （球半径 / 整株高度 ≈ 0.81），两版灌木在林子里一样大。
     "shrub": {
         "kind": KIND_SHRUB,
         "sides": 7,
         "height_range": (0.5, 1.2),
-        "blob_ratio": 0.5,
+        "blob_ratio": 0.83,
         "blobs": 3,
         "leaf_color": (0.20, 0.32, 0.17),
         "leaf_lighten": 1.08,
@@ -403,7 +414,9 @@ def _derive_snag(template: dict, rng: Rng, lod: int, height: float) -> dict:
         branches.append(
             [
                 round(angle, 6),
-                round(rng.uniform(0.5, 0.92), 6),
+                # 枯枝的生长高度：上限 0.80，枝梢够不到树顶，
+                # 几何高度因此由树干决定（= height_m）。
+                round(rng.uniform(0.42, 0.80), 6),
                 round(rng.uniform(0.55, 1.0), 6),
             ]
         )

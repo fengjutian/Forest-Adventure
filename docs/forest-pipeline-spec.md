@@ -483,7 +483,9 @@ game/assets/generated/
 
 ## 8. Godot 导入检查器
 
-位置：`game/tests/asset_check.gd`（`extends SceneTree`，可在无头模式运行）。
+位置：`game/scripts/world/asset_validator.gd`（检查逻辑，`class_name AssetValidator`）
+与 `game/tests/asset_check.gd`（命令行入口，`extends SceneTree`，可在无头模式运行）。
+**逻辑与入口分开**，是为了让冒烟测试能直接调用检查逻辑，而不是只能通过命令行间接验证。
 
 调用：
 
@@ -491,21 +493,53 @@ game/assets/generated/
 & $env:GODOT_EXE --headless --path game --script res://tests/asset_check.gd
 ```
 
+也可以指定别的 manifest / SceneSpec（负例夹具就是这么跑的）：
+
+```powershell
+& $env:GODOT_EXE --headless --path game --script res://tests/asset_check.gd -- `
+    --manifest res://tests/fixtures/asset_check_bad/manifest.json `
+    --spec res://tests/fixtures/asset_check_bad/scene_spec.json
+```
+
+退出码：`0` = 没有 P0/P1；`1` = 有 P0 或 P1；`2` = 用法错误；`3` = 执行超时。
+
 资产本身能否被 Godot 导入，由 `--import` 步骤覆盖（导入失败即非零退出码）。
+
+> **`--script` 模式的一个坑（真踩过）**：`extends SceneTree` 的脚本里，
+> 只要 `_initialize()` 中途有一处脚本报错，GDScript 会当场中断整个函数，
+> 后面的 `quit()` 永远轮不到执行——SceneTree 照常进入主循环，
+> 进程就一直转下去，CI 上表现为「卡住了」而不是「失败了」。
+> 所以 `asset_check.gd` 挂了一个 60 秒的看门狗定时器，
+> 保证无论怎么出错进程都会退出，并给出非零退出码。
+
+### 跨语言契约
+
+检查器要用到 §4.1 的键表和管线的当前版本。这两样**不在 GDScript 侧抄**，
+而是由 Python 侧生成契约文件、两侧共读：
+
+| 契约 | 维护方 | 读取方 |
+|---|---|---|
+| `game/tests/fixtures/asset_table.json` | `main.py --emit-asset-table` | `AssetValidator` |
+| `game/tests/fixtures/generator_version.json` | 手工维护 | `AssetValidator` + `lib/build.py` |
+
+键表曾经被 GDScript 抄了一份，那份副本已经漏过 `grass_tuft`；
+「变体字母」的推导规则（`pine_3` → `d`，无序号后缀 → `a`）抄一次就要抄两遍。
+所以现在 GDScript 侧只读不抄，漂移由 `tests/test_asset_table.py` 断言拦下：
+改了 `asset_keys.py` 忘了重新生成契约文件，测试就红。
 
 ### 检查项
 
 | # | 检查 | 失败级别 |
 |---|---|---|
 | 1 | manifest 存在且符合 §7 结构 | P0 |
-| 2 | 每个 `key` 在 §4.1 的已知键表内，且 29 个键**一个不少**（缺键 = 该资产永远不会被生产） | P0 |
-| 3 | 每个文件存在，sha256 与 manifest 一致 | P0 |
-| 4 | 单资产 LOD0 三角面 ≤ 预算 | P0 |
+| 2 | 每个 `key` 在 §4.1 的已知键表内，且该有的键一个不少 | 见下方「检查项 2 的分级」 |
+| 3 | 每个文件存在，sha256 与字节数与 manifest 一致 | P0 |
+| 4 | 单资产 LOD0 三角面 ≤ 预算（按**真实几何**判定，不信 manifest 自称） | P0 |
 | 5 | LOD 数量与声明一致，且三角面随 LOD 递减 | P0 |
 | 6 | 碰撞代理存在且类型合法（非三角网格） | P0 |
 | 7 | `material_mode = vertex_color` 时 COLOR_0 存在且非全白 | P0 |
-| 8 | 树类资产的包围盒 min.y ≈ 0（原点接触面约定） | P1 |
-| 9 | 材质总数 ≤ 预算，纹理数 ≤ 预算 | P1 |
+| 8 | 包围盒 min.y ≈ 0（原点接触面约定），且 manifest 声明的包围盒与真实几何一致 | P1 |
+| 9 | 材质总数 ≤ 预算，纹理数 ≤ 预算，总字节数 ≤ 预算 | P1 |
 | 10 | 资产包围盒尺寸在 SceneSpec 声明的 `height_m` 区间附近 | P1 |
 | 11 | 文件命名符合 `type_variant_lod` 规范 | P2 |
 | 12 | 重算种子与 `seed_report.json` 一致 | P0 |
@@ -514,6 +548,25 @@ game/assets/generated/
 
 P0 / P1 阻断构建（`development-plan.md` §5：垂直切片发布前必须清除所有 P0/P1 缺陷）。
 P2 记录到日志不阻断。
+
+> **检查项 2 的分级（决策 D2）**
+>
+> §4.1 的 29 个键分属两条接缝，缺键的后果不一样，所以分级也不一样：
+>
+> - **植被键（13 个）缺失 = P0**。这 13 个由管线产出，缺了就等于资产永远不会被生产。
+> - **道具键（16 个）缺失 = P2**。这 16 个目前由运行时 `PropKit.make_prop()` 生产
+>   （接缝已就位），管线侧还没做（M3-3 道具部分）。它们「缺失」不代表资产不存在，
+>   所以只记录不阻断；等管线接管后升为 P0。
+> - **未知键（不在 §4.1 表内）= P0**。manifest 里出现表外的东西，说明两侧对不上。
+> - **SceneSpec 声明了、manifest 里没有的植被键 = P1**。规格与产物不一致。
+
+> **检查项 4 按真实几何判定**：manifest 声称自己没超预算没有意义，
+> 三角面从磁盘上的 GLB 重新数。LOD1 的预算（`max_tris_lod1_per_asset`）也查，
+> 与 `lib/budget.py` 对齐——两侧查的不是同一套预算，那才叫漏。
+
+> **检查项 8 的后半段**是抓住「manifest 的包围盒写成了 Blender 的 Z-up 坐标」
+> 那个 bug 的地方。manifest 的 `bounds` 必须用运行时坐标系（Y-up，§7），
+> 而检查器量的是 Godot 导入后的真实网格。
 
 > **材质 / 纹理计数口径**：`materials` / `textures` 由 `lib/glb.py` 直接读 GLB 的 JSON chunk 统计
 > （按名字去重，多档 LOD 共用材质只算一个），不再写死 0。
@@ -525,6 +578,27 @@ P2 记录到日志不阻断。
 检查器必须有一个**已知会失败的夹具**（故意越界的 manifest），
 随管线一起进版本库，并由无头测试跑一次，确认它真的报错。
 否则"检查器永远通过"和"检查器有效"无法区分。
+
+夹具在 `game/tests/fixtures/asset_check_bad/`：
+
+| 文件 | 作用 |
+|---|---|
+| `manifest.json` | 故意做坏的 manifest：缺字段、未知键、错 sha256、错三角面数、非法碰撞类型 |
+| `scene_spec.json` | 故意做坏的 SceneSpec：高度区间离谱、预算压到 1 |
+| `seed_report.json` | 故意写错的派生种子 |
+| `*.glb` | 四份**故意做坏**的 GLB（手写最小 glTF 二进制，不依赖 Blender） |
+
+**夹具必须触发全部 14 项检查**，冒烟测试逐项核对被触发的检查编号。
+只断言「报错了」是不够的：某一项检查要是因为一个笔误静默失效，
+"检查器永远通过"和"检查器有效"就分不出来了。
+
+坏 GLB 之所以要造真的二进制，而不只是把 manifest 里的数字写错：
+manifest 说自己有多少三角面不算数，磁盘上那个 GLB 到底长什么样才算数。
+检查项 7（顶点色）和检查项 8（原点贴地）只能从真实网格上看出来。
+
+生成器在 `tools/forest_generator/lib/fixture_glb.py`，
+`tests/test_fixture_glb.py` 断言夹具与生成器输出逐字节一致——
+夹具进了版本库就必须能原样重建。
 
 ---
 
@@ -667,6 +741,35 @@ M3-3 的**植被部分已完成**：§4.1 的 13 个植被键全部由管线产�
 > 道具目前仍由 `PropKit.make_prop()` 在运行时生成——`make_prop` 是 §4.1 定义的
 > 16 键接缝，管线只要把这 16 个键也产出，接缝就能直接接上。
 
+### 10.4 M3-4 实现现状（导入检查器）
+
+M3-4 的**导入检查器部分已完成**：§8 的 14 项检查全部实现，真实产物零 P0 / 零 P1。
+
+| 交付 | 位置 | 实测 |
+|---|---|---|
+| 检查逻辑 | `game/scripts/world/asset_validator.gd` | 14 项检查，P0 / P1 / P2 三级；三角面按**真实几何**判定 |
+| 命令行入口 | `game/tests/asset_check.gd` | 退出码 0 / 1 / 2 / 3；60 秒看门狗防挂死 |
+| 键表契约 | `game/tests/fixtures/asset_table.json` | Python 生成、GDScript 只读；`test_asset_table.py` 断言不漂移 |
+| 版本契约 | `game/tests/fixtures/generator_version.json` | Python 与 Godot 共读同一份 |
+| 负例夹具 | `game/tests/fixtures/asset_check_bad/` | 触发**全部 14 项**检查 |
+| 坏 GLB 生成器 | `tools/forest_generator/lib/fixture_glb.py` | 手写最小 glTF 二进制，不依赖 Blender；逐字节可重建 |
+
+**M3-4 查出的两类问题，都出在检查器自己身上**
+
+1. **检查器会挂死**：`extends SceneTree` 的脚本里，只要 `_initialize()` 中途有一处脚本报错，
+   GDScript 会当场中断整个函数，后面的 `quit()` 永远轮不到执行——SceneTree 照常进入主循环，
+   进程一直转下去，CI 上表现为「卡住了」而不是「失败了」。
+   现在 CLI 挂了 60 秒看门狗定时器兜底，无论怎么出错都退出并给非零退出码。
+2. **检查器也会骗人**：光断言「真产物过关」毫无意义——一个什么都不查的检查器同样能过关。
+   所以负例夹具必须触发**全部 14 项**，冒烟测试逐项核对被触发的检查编号。
+   为此造了四份**真的做坏的 GLB**：manifest 说自己有多少三角面不算数，
+   磁盘上那个网格长什么样才算数。
+
+**顺带修掉的**：键表曾在 GDScript 侧抄了一份，那份副本已经漏过 `grass_tuft`。
+现在键表由 Python 生成成契约文件、GDScript 只读不抄，漂移由测试拦下。
+
+> **M3-4 还剩下的**：按资产粒度的局部重生成（§9 `update_asset`）、预览图渲染、CI 接入。
+
 ---
 
 ## 11. 风险
@@ -676,7 +779,7 @@ M3-3 的**植被部分已完成**：§4.1 的 13 个植被键全部由管线产�
 | D1 被否决导致管线重做 | M3-1 开工前先签字；本文档把替代方案的成本写明 |
 | 管线产出的资产与运行时参数不匹配 | 资产键表 §4.1 直接由 `mesh_for()` 反推；导入检查项 2 强制校验 |
 | 顶点色在 Blender 与 Godot 之间色彩空间不一致 | Blender 端 sRGB 顶点色 → 导出后顶点色按线性处理；导入检查项 7 抽查非全白 |
-| 导入检查器形同虚设 | 失败夹具随管线进版本库（M3-4） |
+| 导入检查器形同虚设 | 失败夹具随管线进版本库，且**必须触发全部 14 项检查**（已实现，§10.4） |
 | 资产数量膨胀导致材质数超预算 | `budget.max_materials` 硬约束；共享顶点色材质，不新增材质槽 |
 | 管线产出没人用 | M3-2 的退出条件就是"运行时真的加载了 GLB"，不接受"产出了但没接上" |
 

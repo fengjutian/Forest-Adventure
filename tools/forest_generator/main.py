@@ -8,6 +8,8 @@
     python tools/forest_generator/main.py --derive-seeds <base_seed>   # 打印派生种子
     python tools/forest_generator/main.py --emit-golden                # 重新生成黄金向量
     python tools/forest_generator/main.py --check-golden               # 比对黄金向量
+    python tools/forest_generator/main.py --emit-asset-table           # 重新生成键表契约
+    python tools/forest_generator/main.py --check-asset-table          # 比对键表契约
     python tools/forest_generator/main.py --build --build-keys pine_0  # 构建资产（M3-2）
 
 退出码：0 成功；1 校验失败；2 用法或 IO 错误。
@@ -168,6 +170,29 @@ def _cmd_check_golden() -> int:
     return 1
 
 
+def _cmd_emit_asset_table() -> int:
+    """重新生成键表契约文件（Godot 侧的导入检查器读它）。"""
+    from lib import asset_table
+
+    path = asset_table.write_table()
+    print(f"已写出 {path}")
+    return 0
+
+
+def _cmd_check_asset_table() -> int:
+    """比对键表契约文件与 Python 侧的键表（自检）。"""
+    from lib import asset_table
+
+    problems = asset_table.check_table()
+    if not problems:
+        print("OK")
+        print(f"键表契约一致：{asset_table.ASSET_TABLE_PATH}")
+        return 0
+    for problem in problems:
+        print(f"[error] {problem}", file=sys.stderr)
+    return 1
+
+
 def _cmd_build(
     spec_path_text: str,
     keys_text: str | None,
@@ -262,6 +287,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--check-golden", action="store_true", help="比对黄金向量文件（自检）"
     )
     parser.add_argument(
+        "--emit-asset-table",
+        action="store_true",
+        help="重新生成键表契约文件 game/tests/fixtures/asset_table.json",
+    )
+    parser.add_argument(
+        "--check-asset-table",
+        action="store_true",
+        help="比对键表契约文件（自检）",
+    )
+    parser.add_argument(
         "--build",
         action="store_true",
         help="构建资产：SceneSpec → Blender → GLB → manifest（M3-2）",
@@ -315,6 +350,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.check_golden:
         handled = True
         exit_code = _cmd_check_golden() or exit_code
+    if args.emit_asset_table:
+        handled = True
+        exit_code = _cmd_emit_asset_table() or exit_code
+    if args.check_asset_table:
+        handled = True
+        exit_code = _cmd_check_asset_table() or exit_code
     if args.build:
         handled = True
         exit_code = _cmd_build(
