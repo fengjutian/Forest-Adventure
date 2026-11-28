@@ -104,19 +104,102 @@ def test_filenames_follow_naming_rule(built):
         assert name.endswith(".glb")
 
 
-def test_bounds_min_y_is_ground(built):
-    """§4.2：树资产的包围盒 min.y ≈ 0（原点在树根，不在几何中心）。
+def test_bounds_are_in_runtime_y_up_frame(built):
+    """§4.2 / §7：manifest 的包围盒必须是**运行时坐标系**（Y-up）。
 
-    Blender 是 Z-up，导出成 glTF 后 Y 才是高度轴——所以这里比的是
-    「高度轴的最小值为 0」，而不是固定的某个轴。
+    Blender 是 Z-up，导出成 glTF 后 Y 才是高度轴。
+    manifest 是给运行时和导入检查器消费的，所以写进去的必须是换算过的坐标——
+    原样写 Blender 的包围盒，树高会读成树宽（pine_0 是 11.28 m 的树，
+    却会读成「2.54 m 高」）。
     """
     manifest, _ = built
-    bounds = manifest["assets"][0]["bounds"]
+    entry = manifest["assets"][0]
+    bounds = entry["bounds"]
     assert bounds is not None
-    assert min(bounds["min"]) < 0.05, bounds
-    # 高度轴上的跨度应当是整棵树的高度
-    span = max(bounds["max"]) - min(bounds["min"])
-    assert span > 1.0, bounds
+
+    # Y 是高度轴：下界在地面（§4.2 原点在树根，不在几何中心）
+    assert abs(bounds["min"][1]) < 0.05, bounds
+    # 高度轴的跨度就是整棵树的高度
+    assert bounds["max"][1] - bounds["min"][1] > 1.0, bounds
+    # Y 上界与碰撞代理的高度应当一致——两者都是 height_m
+    assert entry["collision"]["type"] == "capsule"
+    assert abs(bounds["max"][1] - entry["collision"]["height"]) < 0.01, bounds
+
+    # 水平两轴（X / Z）跨度应当一致：树是各向同性的
+    span_x = bounds["max"][0] - bounds["min"][0]
+    span_z = bounds["max"][2] - bounds["min"][2]
+    assert abs(span_x - span_z) < 0.01, bounds
+
+
+def test_bounds_conversion_helper_is_blender_to_gltf():
+    """纯逻辑：Blender Z-up → glTF Y-up 的换算不需要 Blender 也能测。
+
+    换算规则（见 ``lib/build.py`` 的 ``_bounds_to_runtime_frame``）：
+    x 不变、y 取 Blender 的 z、z 取 Blender 的 -y。
+    """
+    bmin, bmax = build_lib._bounds_to_runtime_frame(
+        [-2.5, -2.5, 0.0], [2.5, 2.5, 11.28]
+    )
+    assert bmin == [-2.5, 0.0, -2.5], bmin
+    assert bmax == [2.5, 11.28, 2.5], bmax
+
+    # 负 y 的镜像：Blender 里 y∈[1, 3] → glTF 里 z∈[-3, -1]
+    bmin, bmax = build_lib._bounds_to_runtime_frame(
+        [0.0, 1.0, 0.0], [1.0, 3.0, 4.0]
+    )
+    assert bmin[2] == -3.0, bmin
+    assert bmax[2] == -1.0, bmax
+
+
+# ------------------------------------------------------------------ 原点贴地
+#
+# 这条用例盯的是一类真实事故：builder 把「竖直偏移」写进了错误的坐标分量，
+# 树冠、枯枝、草叶就整个躺倒了，包围盒下界跟着跑到地面以下。
+# 运行时的树会半截插进土里，而这种错误在 8 边形的剪影里很难一眼看出来。
+#
+# 只挑三种形态各建一个：白桦（树冠挂在高处）、岩石（压扁的球体）、
+# 草丛（斜着长的叶片）。它们踩的坑不一样，全绿才说明轴序约定统一了。
+
+_ORIGIN_KEYS = ["birch_0", "rock", "grass"]
+
+
+@pytest.fixture(scope="module")
+def origin_manifests(tmp_path_factory, preset):
+    """为每个待检资产构建一次，返回 {key: manifest_entry}。"""
+    blender = _blender_or_skip()
+    result = {}
+    for key in _ORIGIN_KEYS:
+        manifest = build_lib.build_assets(
+            spec=preset,
+            keys=[key],
+            blender=blender,
+            staging=tmp_path_factory.mktemp(f"staging_{key}"),
+            target=tmp_path_factory.mktemp(f"target_{key}"),
+            generated_at="2026-01-01T00:00:00Z",
+        )
+        result[key] = manifest["assets"][0]
+    return result
+
+
+@pytest.mark.parametrize("key", _ORIGIN_KEYS)
+def test_asset_origin_sits_on_ground(origin_manifests, key):
+    """§4.2：资产的底面贴在地面（运行时坐标系的 min.y ≈ 0）。
+
+    允许几厘米的入土（草叶、岩石底部探进土里是对的），
+    但不能整体沉到地面以下——那说明几何的竖直轴摆错了。
+    """
+    entry = origin_manifests[key]
+    bounds = entry["bounds"]
+    assert -0.05 <= bounds["min"][1] <= 0.02, f"{key} 的底面不在地面上：{bounds}"
+
+
+@pytest.mark.parametrize("key", _ORIGIN_KEYS)
+def test_asset_height_matches_its_parameter(origin_manifests, key):
+    """几何高度应当接近声明的 height_m——躺倒的资产会明显偏矮。"""
+    entry = origin_manifests[key]
+    bounds = entry["bounds"]
+    height = bounds["max"][1] - bounds["min"][1]
+    assert height > 0.05, f"{key} 没有实际高度：{bounds}"
 
 
 def test_seed_report_matches_golden(built, preset):

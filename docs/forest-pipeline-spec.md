@@ -470,6 +470,14 @@ game/assets/generated/
 - `warnings` 非空时不阻断产出，但导入检查器会把非空 warning 标为需人工确认。
 - 写入采用**临时文件 + 原子替换**，并保留上一版有效输出；
   失败的任务不得覆盖上一版有效输出（`content-pipeline.md` §8）。
+- **`bounds` 用运行时坐标系（Y-up），不是 Blender 的 Z-up。**
+  Blender 报告的包围盒是本地坐标（Z 是高度轴），导出成 glTF 时 Blender 会自动转成 Y-up，
+  但报告里的数字不会跟着转——原样写进 manifest 就会把树高读成树宽
+  （`pine_0` 是 11.28 m 的树，Blender 原值 `z∈[0, 11.28]`，
+  原样写出来读成「X 跨度 5.08 m 的矮桩」）。
+  换算规则在 `lib/build.py` 的 `_bounds_to_runtime_frame()`：
+  **x 不变、y 取 Blender 的 z、z 取 Blender 的 −y**。
+  导入检查器（§8 检查项 6）按本约定校验，不按 Blender 坐标校验。
 
 ---
 
@@ -630,6 +638,34 @@ _procedural_mesh_for(key)    ← PropKit 的程序化网格（回退）
 **M3-3 的下一步**：把 §4.1 的其余 28 个键也做出来。
 `lib/params.py` 里的 `_VARIANT_TEMPLATES` 目前只有 `pine` 一个模板，
 其余变体（桦树、枯立木、岩石、灌木、草、道具）要按同样方式补模板与建模函数。
+
+### 10.3 M3-3 实现现状（13 个植被键）
+
+M3-3 的**植被部分已完成**：§4.1 的 13 个植被键全部由管线产出，
+装进 `game/assets/generated/pine_valley/`，运行时 `mesh_for()` 取到的就是管线产的 GLB。
+
+| 交付 | 位置 | 实测 |
+|---|---|---|
+| 8 个形态模板 | `lib/params.py` 的 `_VARIANT_TEMPLATES` | pine / birch / snag / log / stump / rock / shrub / grass |
+| 8 个建模函数 | `blender/vegetation.py` | 与模板一一对应，由 `blender/build_asset.py` 按 kind 分发 |
+| 13 个植被键 | `game/assets/generated/pine_valley/` | 13 资产 / 34 文件 / 158 KB / LOD0 三角面 824 |
+| 原点贴地校验 | `game/tests/test_smoke.gd` 的 `_test_generated_vegetation()` | 逐键校验「接入 + 贴地」 |
+| 原点贴地单测 | `tools/forest_generator/tests/test_build.py` | birch_0 / rock / grass 三种形态各建一次 |
+
+**M3-3 查出一处系统性缺陷并已修复**：8 个 builder 里只有 `build_pine` 与 `build_log`
+遵守了「Blender 是 Z-up、竖直轴是坐标第三个分量」这条约定，其余六个把竖直偏移
+写进了**水平**分量——白桦的树冠、枯立木的枯枝、树桩的根部、灌木与草丛全都躺倒了，
+包围盒下界跑到地面以下（白桦 -1.45 m）。这些资产此前从未发布到运行时，所以问题一直没暴露。
+
+修复时顺带校正了两处比例：
+
+- 白桦的几何高度只有声明 `height_m` 的一半（5.8 m vs 10.0 m），
+  现在主冠顶落在 `height_m` 上、树干伸进树冠里，**几何高度 = 声明高度 = 碰撞胶囊高度**；
+- 白桦的树皮斑纹原本被放到水平方向 1.14 m 开外（悬在空中的黑条），现已贴在树干侧面。
+
+> **M3-3 还剩下的**：16 个**道具键**没有 Blender 建模。
+> 道具目前仍由 `PropKit.make_prop()` 在运行时生成——`make_prop` 是 §4.1 定义的
+> 16 键接缝，管线只要把这 16 个键也产出，接缝就能直接接上。
 
 ---
 

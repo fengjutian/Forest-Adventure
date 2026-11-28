@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="ItemDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/item_definition.gd" id="1_item"]
+
+[resource]
+script = ExtResource("1_item")
+id = &"cord"
+display_name = "绳索"
+description = "把木材搓成的细绳。绑缚、修补都要用。"
+max_stack = 10
+tags = Array[StringName]([&"material"])

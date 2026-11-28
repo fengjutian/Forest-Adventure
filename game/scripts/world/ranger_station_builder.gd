@@ -24,6 +24,7 @@ func build(height_provider: Variant, origin: Vector2) -> void:
 	_place_radio_table()
 	_place_barrel()
 	_place_woodpile()
+	_place_herb_bush()
 	_place_signpost()
 
 	props_built.emit()
@@ -127,8 +128,21 @@ func _place_barrel() -> void:
 
 
 func _place_woodpile() -> void:
-	_add_prop("Woodpile", PropKit.make_prop(&"woodpile"), Vector2(-3.8, -1.8), -12.0,
+	var pile := _add_prop("Woodpile", PropKit.make_prop(&"woodpile"), Vector2(-3.8, -1.8), -12.0,
 		Vector3(1.6, 0.9, 0.7))
+	# 守林站也有木材：跑一趟远路能多凑几份绳索
+	PickupInteractable.attach_to(pile, &"station_woodpile", &"wood", 3,
+		"拆下几块干木", Vector3(1.5, 1.1, 0.9))
+
+
+## 站点旁的灌木丛：草药的采集点。
+##
+## 守林员把站点的药草种在木屋边上，长得比野生的还密。
+func _place_herb_bush() -> void:
+	var bush := _add_prop("HerbBush", PropKit.make_shrub(Color(0.24, 0.34, 0.18)),
+		Vector2(3.2, -2.6), 16.0, Vector3(1.1, 0.9, 1.1))
+	PickupInteractable.attach_to(bush, &"station_herb_bush", &"herb", 3,
+		"采一把草药", Vector3(1.2, 1.1, 1.2))
 
 
 func _place_signpost() -> void:

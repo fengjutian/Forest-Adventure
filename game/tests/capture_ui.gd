@@ -40,6 +40,15 @@ func _ready() -> void:
 	await _capture("ui_inventory.png")
 	_hud.toggle_inventory()
 
+	# 制作面板：给一份材料，好让「材料够 / 差几个」两种状态都出现在图里
+	var inventory := get_tree().get_first_node_in_group(&"inventory") as Inventory
+	if inventory != null:
+		inventory.add_item(&"wood", 2)
+		inventory.add_item(&"herb", 1)
+	_hud.toggle_crafting()
+	await _capture("ui_craft.png")
+	_hud.toggle_crafting()
+
 	# 纸地图
 	_hud.toggle_map()
 	await _capture("ui_map.png")

@@ -192,9 +192,12 @@ func _place_lantern_post() -> void:
 	post.add_child(light)
 
 
-## 柴堆：木屋旁的备用燃料。
+## 柴堆：木屋旁的备用燃料。也是**木材的采集点**——搓绳索的材料从这儿来。
 func _place_woodpile() -> void:
-	_add_prop("Woodpile", PropKit.make_prop(&"woodpile"), Vector2(-10.8, -4.6), 24.0, Vector3(1.6, 0.9, 0.7))
+	var pile := _add_prop("Woodpile", PropKit.make_prop(&"woodpile"),
+		Vector2(-10.8, -4.6), 24.0, Vector3(1.6, 0.9, 0.7))
+	PickupInteractable.attach_to(pile, &"camp_woodpile", &"wood", 4,
+		"拆下几块干木", Vector3(1.5, 1.1, 0.9))
 
 
 ## 木桶：分布在木屋旁与溪边。

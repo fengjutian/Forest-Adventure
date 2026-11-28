@@ -108,6 +108,29 @@ def _atomic_copy(src: Path, dst: Path) -> None:
     os.replace(tmp, dst)
 
 
+def _bounds_to_runtime_frame(
+    bbox_min: list[float], bbox_max: list[float]
+) -> tuple[list[float], list[float]]:
+    """把 Blender 包围盒换算成运行时坐标系（Y-up）。
+
+    Blender 是 Z-up，glTF / Godot 是 Y-up，导出时 Blender 会自己做轴转换
+    （见 ``blender/exporter.py``）。但**报告里的包围盒是 Blender 本地的**，
+    直接写进 manifest 会让 Y 轴的高度变成树的宽度：
+
+    ``pine_0`` 在 Blender 里是 x∈[-2.54, 2.54]、y∈[-2.54, 2.54]、z∈[0, 11.28]，
+    原样写进 manifest 读出来就是「只有 2.54 m 高的树」。
+
+    manifest 是给运行时和导入检查器消费的，必须是**游戏坐标系**：
+    x 不变、y 取 Blender 的 z（高度）、z 取 Blender 的 -y（右手系翻转）。
+    """
+    bx_min, by_min, bz_min = (float(v) for v in bbox_min)
+    bx_max, by_max, bz_max = (float(v) for v in bbox_max)
+    return (
+        [round(bx_min, 4), round(bz_min, 4), round(-by_max, 4)],
+        [round(bx_max, 4), round(bz_max, 4), round(-by_min, 4)],
+    )
+
+
 def build_assets(
     spec: dict,
     keys: list[str],
@@ -176,9 +199,13 @@ def build_assets(
             material_names |= glb_materials
             texture_names |= glb_textures
             if lod == 0:
+                bounds_min, bounds_max = _bounds_to_runtime_frame(
+                    report.get("bbox_min", [0, 0, 0]),
+                    report.get("bbox_max", [0, 0, 0]),
+                )
                 bounds = {
-                    "min": [round(float(v), 4) for v in report.get("bbox_min", [0, 0, 0])],
-                    "max": [round(float(v), 4) for v in report.get("bbox_max", [0, 0, 0])],
+                    "min": bounds_min,
+                    "max": bounds_max,
                 }
 
         manifest_assets.append(

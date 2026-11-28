@@ -5,7 +5,7 @@
   "seed": 41721,
   "region_id": "pine_valley",
   "material_mode": "vertex_color",
-  "generated_at": "2026-11-18T13:25:39Z",
+  "generated_at": "2026-11-28T13:50:27Z",
   "environment": {
     "python": "3.12",
     "blender": "5.3.0"
@@ -42,13 +42,13 @@
       "bounds": {
         "min": [
           -2.54,
-          -2.54,
-          0.0
+          0.0,
+          -2.54
         ],
         "max": [
           2.54,
-          2.54,
-          11.2754
+          11.2754,
+          2.54
         ]
       },
       "collision": {
@@ -61,13 +61,583 @@
       ],
       "materials": 0,
       "textures": 0
+    },
+    {
+      "key": "pine_1",
+      "variant": "pine",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_tree_pine_b_lod0.glb",
+          "sha256": "af67f35a413052b6042eebf2176481aa22f7e922ec7c214293e22d28688000d0",
+          "bytes": 5472
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_tree_pine_b_lod1.glb",
+          "sha256": "9e755f46317e3a6f4b74addb48837f19878c11453424066df89f66f300a25f3d",
+          "bytes": 3784
+        },
+        {
+          "lod": 2,
+          "path": "meshes/env_tree_pine_b_lod2.glb",
+          "sha256": "46058e9a41448d5669ee0425cb5e97f5ba49c4ecee9092ebf7c651c27be40edc",
+          "bytes": 2664
+        }
+      ],
+      "tris": {
+        "lod0": 62,
+        "lod1": 38,
+        "lod2": 22
+      },
+      "bounds": {
+        "min": [
+          -1.9186,
+          0.0,
+          -1.9186
+        ],
+        "max": [
+          1.9186,
+          7.7532,
+          1.9186
+        ]
+      },
+      "collision": {
+        "type": "capsule",
+        "radius": 0.1667,
+        "height": 7.7532
+      },
+      "tags": [
+        "sway"
+      ],
+      "materials": 0,
+      "textures": 0
+    },
+    {
+      "key": "pine_2",
+      "variant": "pine",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_tree_pine_c_lod0.glb",
+          "sha256": "c74a6bd7165a1a33eb2b0c729b91682c37e1b077dffd1fb59083bd69b2ce3f34",
+          "bytes": 5472
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_tree_pine_c_lod1.glb",
+          "sha256": "2b2899e0a5893c8d6a117a8c5a424ab4c54091844c436df010748344fc08c876",
+          "bytes": 3784
+        },
+        {
+          "lod": 2,
+          "path": "meshes/env_tree_pine_c_lod2.glb",
+          "sha256": "6fa2468066cf5a7cab2f023a6fc44757775429e086fd805147f6835c4364a16c",
+          "bytes": 2664
+        }
+      ],
+      "tris": {
+        "lod0": 62,
+        "lod1": 38,
+        "lod2": 22
+      },
+      "bounds": {
+        "min": [
+          -2.2779,
+          0.0,
+          -2.2779
+        ],
+        "max": [
+          2.2779,
+          9.2736,
+          2.2779
+        ]
+      },
+      "collision": {
+        "type": "capsule",
+        "radius": 0.1994,
+        "height": 9.2736
+      },
+      "tags": [
+        "sway"
+      ],
+      "materials": 0,
+      "textures": 0
+    },
+    {
+      "key": "pine_3",
+      "variant": "pine",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_tree_pine_d_lod0.glb",
+          "sha256": "f6e9dc41db9a72d5588dd24d5de0a2b74ccd3b97dc1ff9ac2bfa01d524a1698c",
+          "bytes": 5468
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_tree_pine_d_lod1.glb",
+          "sha256": "d2c9d67c3398c1a805d312ba9a2a07dcd302c5d2476b34cbcb0c3474a8fd2c97",
+          "bytes": 3784
+        },
+        {
+          "lod": 2,
+          "path": "meshes/env_tree_pine_d_lod2.glb",
+          "sha256": "6f728bacfc882fb31321e55ee53cfb3467ad124055c7db14d2a58a7b33b7aaf6",
+          "bytes": 2660
+        }
+      ],
+      "tris": {
+        "lod0": 62,
+        "lod1": 38,
+        "lod2": 22
+      },
+      "bounds": {
+        "min": [
+          -1.9959,
+          0.0,
+          -1.9959
+        ],
+        "max": [
+          1.9959,
+          9.179,
+          1.9959
+        ]
+      },
+      "collision": {
+        "type": "capsule",
+        "radius": 0.1973,
+        "height": 9.179
+      },
+      "tags": [
+        "sway"
+      ],
+      "materials": 0,
+      "textures": 0
+    },
+    {
+      "key": "pine_4",
+      "variant": "pine",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_tree_pine_e_lod0.glb",
+          "sha256": "8755e3947e80b0173cd3c5d324df92d8c45ff140e877749cce180edf5a605694",
+          "bytes": 5468
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_tree_pine_e_lod1.glb",
+          "sha256": "c8a1eb153c5498beb226466cd74fd35eccdb268b2b31536460ba151fe5aef849",
+          "bytes": 3784
+        },
+        {
+          "lod": 2,
+          "path": "meshes/env_tree_pine_e_lod2.glb",
+          "sha256": "f085f57830ebbeaab8d820fe572b0bebed62e9cd3b067ece03bc6f7accb570b0",
+          "bytes": 2660
+        }
+      ],
+      "tris": {
+        "lod0": 62,
+        "lod1": 38,
+        "lod2": 22
+      },
+      "bounds": {
+        "min": [
+          -2.6014,
+          0.0,
+          -2.6014
+        ],
+        "max": [
+          2.6014,
+          10.8559,
+          2.6014
+        ]
+      },
+      "collision": {
+        "type": "capsule",
+        "radius": 0.2334,
+        "height": 10.8559
+      },
+      "tags": [
+        "sway"
+      ],
+      "materials": 0,
+      "textures": 0
+    },
+    {
+      "key": "birch_0",
+      "variant": "birch",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_tree_birch_a_lod0.glb",
+          "sha256": "9b890813b7374e769a3d9f26ada6e2c6951244acf3b07f0dca79d41e51832cec",
+          "bytes": 16204
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_tree_birch_a_lod1.glb",
+          "sha256": "9dbebe8670a924a4f283cd90470040fb77b8b805042e0ba0c56bdbac24aac0d4",
+          "bytes": 10776
+        },
+        {
+          "lod": 2,
+          "path": "meshes/env_tree_birch_a_lod2.glb",
+          "sha256": "b9c2efbeb8bf700b002372eb90d0bb27339875fa050e49f5aec77744d8f308f1",
+          "bytes": 7872
+        }
+      ],
+      "tris": {
+        "lod0": 196,
+        "lod1": 124,
+        "lod2": 88
+      },
+      "bounds": {
+        "min": [
+          -2.1707,
+          0.0,
+          -1.8835
+        ],
+        "max": [
+          2.154,
+          10.0237,
+          2.1581
+        ]
+      },
+      "collision": {
+        "type": "capsule",
+        "radius": 0.1854,
+        "height": 10.0237
+      },
+      "tags": [
+        "sway"
+      ],
+      "materials": 0,
+      "textures": 0
+    },
+    {
+      "key": "birch_1",
+      "variant": "birch",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_tree_birch_b_lod0.glb",
+          "sha256": "e7a898b85776bab217a4ac15b4d200afca6ff7baeb921743951da83190e55194",
+          "bytes": 16200
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_tree_birch_b_lod1.glb",
+          "sha256": "02c7c23a379fdea5c75b26d808352a473a38e9b5c37d15eb97f7193148d6a723",
+          "bytes": 10772
+        },
+        {
+          "lod": 2,
+          "path": "meshes/env_tree_birch_b_lod2.glb",
+          "sha256": "654fc80122e578cf621085a7cc784198b1b68912c8b0d619cb982784e40c1f12",
+          "bytes": 7868
+        }
+      ],
+      "tris": {
+        "lod0": 196,
+        "lod1": 124,
+        "lod2": 88
+      },
+      "bounds": {
+        "min": [
+          -2.4196,
+          0.0,
+          -2.1344
+        ],
+        "max": [
+          2.1734,
+          10.7072,
+          2.3794
+        ]
+      },
+      "collision": {
+        "type": "capsule",
+        "radius": 0.1981,
+        "height": 10.7072
+      },
+      "tags": [
+        "sway"
+      ],
+      "materials": 0,
+      "textures": 0
+    },
+    {
+      "key": "snag",
+      "variant": "snag",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_tree_snag_a_lod0.glb",
+          "sha256": "f41dc35d533f69890c859c1cdf0e415b63e3850f6716615926522319bffa2cb3",
+          "bytes": 5824
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_tree_snag_a_lod1.glb",
+          "sha256": "49d6a9d3ed935be116ef55edd0f5726f0604f4f69eefdccabf39258f1f9e54cc",
+          "bytes": 4880
+        },
+        {
+          "lod": 2,
+          "path": "meshes/env_tree_snag_a_lod2.glb",
+          "sha256": "e71e4acb4adfc6bc1231e02e439237b2fd52a751eee799fffe07462960f17a8e",
+          "bytes": 4000
+        }
+      ],
+      "tris": {
+        "lod0": 68,
+        "lod1": 55,
+        "lod2": 42
+      },
+      "bounds": {
+        "min": [
+          -0.775,
+          0.0,
+          -0.9591
+        ],
+        "max": [
+          0.8765,
+          4.8182,
+          0.8368
+        ]
+      },
+      "collision": {
+        "type": "capsule",
+        "radius": 0.2577,
+        "height": 5.6026
+      },
+      "tags": [
+        "sway"
+      ],
+      "materials": 0,
+      "textures": 0
+    },
+    {
+      "key": "log",
+      "variant": "log",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_wood_log_a_lod0.glb",
+          "sha256": "c7a3d6b398bc2fe13ed90f26165a0d1d322ed2077329498723c0c3dd8616398f",
+          "bytes": 6376
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_wood_log_a_lod1.glb",
+          "sha256": "536f4d525a3a3c002c54128756f570f94940d3102fca15246d9b28be8e1b2191",
+          "bytes": 4556
+        }
+      ],
+      "tris": {
+        "lod0": 82,
+        "lod1": 56
+      },
+      "bounds": {
+        "min": [
+          -3.2609,
+          0.0103,
+          -0.4596
+        ],
+        "max": [
+          3.3209,
+          0.4864,
+          0.2109
+        ]
+      },
+      "collision": {
+        "type": "capsule",
+        "radius": 0.2109,
+        "height": 0.4218
+      },
+      "tags": [],
+      "materials": 0,
+      "textures": 0
+    },
+    {
+      "key": "stump",
+      "variant": "stump",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_wood_stump_a_lod0.glb",
+          "sha256": "e77b2f6d87c615e2ee7cdfd85ccb72c49eee0434a335feccf6a0cb7d20ff1b1f",
+          "bytes": 5600
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_wood_stump_a_lod1.glb",
+          "sha256": "28ab0d8af1226080e6ffb331aff41cf774e654a70e46310eeab3f740e5c57c8d",
+          "bytes": 4908
+        }
+      ],
+      "tris": {
+        "lod0": 62,
+        "lod1": 54
+      },
+      "bounds": {
+        "min": [
+          -0.392,
+          0.0,
+          -0.5491
+        ],
+        "max": [
+          0.6018,
+          0.6522,
+          0.5028
+        ]
+      },
+      "collision": {
+        "type": "capsule",
+        "radius": 0.392,
+        "height": 0.6322
+      },
+      "tags": [],
+      "materials": 0,
+      "textures": 0
+    },
+    {
+      "key": "rock",
+      "variant": "rock",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_rock_rock_a_lod0.glb",
+          "sha256": "3b05574dfad89b4c5bf6818c225b64d647b9724f8992c6e4d06d498c1d02b77a",
+          "bytes": 7216
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_rock_rock_a_lod1.glb",
+          "sha256": "813a5d40a2f1797d10fb1b8869230ba6195361d9a662e0638f7b1506038cfb54",
+          "bytes": 5152
+        }
+      ],
+      "tris": {
+        "lod0": 72,
+        "lod1": 48
+      },
+      "bounds": {
+        "min": [
+          -0.3503,
+          -0.0247,
+          -0.0885
+        ],
+        "max": [
+          0.3088,
+          0.3178,
+          0.346
+        ]
+      },
+      "collision": {
+        "type": "box",
+        "size": [
+          0.5592,
+          0.6656,
+          0.5592
+        ]
+      },
+      "tags": [],
+      "materials": 0,
+      "textures": 0
+    },
+    {
+      "key": "shrub",
+      "variant": "shrub",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_shrub_shrub_a_lod0.glb",
+          "sha256": "b7e40f0ecbbc337d10e0a97551d43737090b8a9ce6fee8ab856c27fa48ed1f0f",
+          "bytes": 11184
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_shrub_shrub_a_lod1.glb",
+          "sha256": "f4010dc85c94ec43dc3850f5d007d714ba62fd8c1cb236f1ed79d9d50b74cf02",
+          "bytes": 7796
+        }
+      ],
+      "tris": {
+        "lod0": 126,
+        "lod1": 84
+      },
+      "bounds": {
+        "min": [
+          -0.5226,
+          0.0595,
+          -0.3014
+        ],
+        "max": [
+          0.2604,
+          0.391,
+          0.3931
+        ]
+      },
+      "collision": {
+        "type": "none"
+      },
+      "tags": [
+        "sway"
+      ],
+      "materials": 0,
+      "textures": 0
+    },
+    {
+      "key": "grass",
+      "variant": "grass",
+      "files": [
+        {
+          "lod": 0,
+          "path": "meshes/env_ground_cover_grass_a_lod0.glb",
+          "sha256": "7a12bdf28da1b49aee7c5910b7c97b8c43634b968f3ae48c53e6efca18cc88f6",
+          "bytes": 3208
+        },
+        {
+          "lod": 1,
+          "path": "meshes/env_ground_cover_grass_a_lod1.glb",
+          "sha256": "e5dcfd5655e9795aaa6c40cc308afe413e77fe516e08d3c3813c76553064d2a1",
+          "bytes": 2660
+        }
+      ],
+      "tris": {
+        "lod0": 24,
+        "lod1": 18
+      },
+      "bounds": {
+        "min": [
+          -0.2723,
+          -0.0294,
+          -0.2213
+        ],
+        "max": [
+          0.1782,
+          0.4456,
+          0.2623
+        ]
+      },
+      "collision": {
+        "type": "none"
+      },
+      "tags": [
+        "sway"
+      ],
+      "materials": 0,
+      "textures": 0
     }
   ],
   "totals": {
-    "assets": 1,
-    "files": 3,
-    "bytes": 11920,
-    "tris_lod0": 62,
+    "assets": 13,
+    "files": 34,
+    "bytes": 202636,
+    "tris_lod0": 1136,
     "materials": 0,
     "textures": 0
   },

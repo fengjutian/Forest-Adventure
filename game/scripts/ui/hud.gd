@@ -54,6 +54,19 @@ var _inventory_panel: PanelContainer
 var _inventory_text: Label
 var _inventory_open: bool = false
 
+## ---------------------------------------------------------------- 制作
+##
+## 制作面板和背包面板是两回事：背包是「用掉手上的东西」，
+## 制作是「把手上的材料换成别的东西」。两者都要数字键，
+## 所以不能叠在一起——同一个数字键在两个面板里指向不同的东西。
+const CRAFT_ACTION := &"craft"
+## 制作面板里的前 N 条配方可以直接按数字键制作。
+const CRAFT_SLOTS := 9
+var _crafting: CraftingManager
+var _craft_panel: PanelContainer
+var _craft_text: Label
+var _craft_open: bool = false
+
 ## ---------------------------------------------------------------- 死亡界面
 ##
 ## HUD 只管显示与按键，真正「重生 / 读档 / 退出」由 Main 接信号执行——
@@ -147,7 +160,9 @@ func _ready() -> void:
 	_controls_auto_timer = CONTROLS_HINT_SECONDS
 
 	_inventory = get_tree().get_first_node_in_group(&"inventory") as Inventory
+	_crafting = get_tree().get_first_node_in_group(&"crafting") as CraftingManager
 	_build_inventory_panel()
+	_build_craft_panel()
 	_build_death_screen()
 	_build_compass()
 	_build_map()
@@ -155,6 +170,8 @@ func _ready() -> void:
 	_build_document_panel()
 	if _inventory != null:
 		_inventory.changed.connect(_refresh_inventory)
+		# 制作会增减背包里的材料，配方面板的「够不够」必须跟着变
+		_inventory.changed.connect(_refresh_crafting)
 
 	# Player 的 _ready 可能早于 HUD，首帧不会收到 health/stamina 广播，这里主动同步一次
 	_sync_from_player()
@@ -251,11 +268,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		toggle_controls_hint()
 		return
 	if event.is_action_pressed("pause"):
-		# Esc 逐层：暂停菜单 → 地图 → 背包 → 打开暂停菜单
+		# Esc 逐层：暂停菜单 → 地图 → 制作 → 背包 → 打开暂停菜单
 		if _pause_open:
 			close_pause_menu()
 		elif _map_open:
 			toggle_map()
+		elif _craft_open:
+			toggle_crafting()
 		elif _inventory_open:
 			toggle_inventory()
 		else:
@@ -264,9 +283,18 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed(MAP_ACTION):
 		toggle_map()
 		return
+	if event.is_action_pressed(CRAFT_ACTION):
+		toggle_crafting()
+		return
 	if event.is_action_pressed(INVENTORY_ACTION):
 		toggle_inventory()
 		return
+	if _craft_open and event is InputEventKey and event.is_pressed() \
+			and not (event as InputEventKey).is_echo():
+		var craft_index := _craft_index_for_key(event as InputEventKey)
+		if craft_index >= 0:
+			craft_slot(craft_index)
+			return
 	if _inventory_open and event is InputEventKey and event.is_pressed() \
 			and not (event as InputEventKey).is_echo():
 		var index := _slot_index_for_key(event as InputEventKey)
@@ -344,7 +372,8 @@ func _controls_entries() -> Array:
 		[_binding_text(&"aim"), "按住举弓瞄准"],
 		[_binding_text(&"flashlight"), "手电筒"],
 		[_binding_text(&"inventory"), "背包"],
-		["1–9", "使用物品（背包打开时）"],
+		[_binding_text(&"craft"), "制作"],
+		["1–9", "使用物品 / 制作（面板打开时）"],
 		[_binding_text(&"map"), "纸地图"],
 		["按住 " + _binding_text(&"compass"), "指南针方位"],
 		[_binding_text(&"toggle_view"), "切换第一 / 第三人称"],
@@ -627,8 +656,8 @@ func _build_inventory_panel() -> void:
 	box.add_child(_inventory_text)
 
 	var footer := Label.new()
-	footer.text = "数字键 1–%d 使用　·　%s 收起" % [
-		HOTBAR_SLOTS, _binding_text(INVENTORY_ACTION),
+	footer.text = "数字键 1–%d 使用　·　%s 制作　·　%s 收起" % [
+		HOTBAR_SLOTS, _binding_text(CRAFT_ACTION), _binding_text(INVENTORY_ACTION),
 	]
 	footer.add_theme_font_size_override("font_size", 11)
 	footer.add_theme_color_override("font_color", Color(0.7, 0.73, 0.7))
@@ -700,6 +729,157 @@ func _refresh_inventory() -> void:
 			lines.append("·  %s ×%d" % [label, int(slot["amount"])])
 
 	_inventory_text.text = "\n".join(lines) if not lines.is_empty() else "背包是空的"
+
+
+# ------------------------------------------------------------------ 制作面板
+#
+# 与背包面板同样的做法：面板完全由代码搭建，内容读配方表与背包。
+# 数字键 1–9 对应第 1–9 条配方，和背包的数字键同一套肌肉记忆。
+
+func _build_craft_panel() -> void:
+	var root := Control.new()
+	root.name = "CraftRoot"
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(root)
+
+	var panel := PanelContainer.new()
+	panel.name = "CraftPanel"
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_theme_stylebox_override("panel", _panel_style(0.86))
+	panel.anchor_left = 0.0
+	panel.anchor_right = 0.0
+	panel.anchor_top = 0.5
+	panel.anchor_bottom = 0.5
+	panel.offset_left = 24.0
+	panel.grow_horizontal = Control.GROW_DIRECTION_END
+	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	panel.visible = false
+	root.add_child(panel)
+	_craft_panel = panel
+
+	var margin := MarginContainer.new()
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_theme_constant_override("margin_left", 16)
+	margin.add_theme_constant_override("margin_right", 16)
+	margin.add_theme_constant_override("margin_top", 12)
+	margin.add_theme_constant_override("margin_bottom", 12)
+	panel.add_child(margin)
+
+	var box := VBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_theme_constant_override("separation", 8)
+	margin.add_child(box)
+
+	var title := Label.new()
+	title.text = "制作"
+	title.add_theme_font_size_override("font_size", 15)
+	title.add_theme_color_override("font_color", Color(0.92, 0.95, 0.9))
+	box.add_child(title)
+
+	_craft_text = Label.new()
+	_craft_text.name = "CraftText"
+	_craft_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_craft_text.custom_minimum_size = Vector2(300.0, 0.0)
+	_craft_text.add_theme_font_size_override("font_size", 13)
+	_craft_text.add_theme_color_override("font_color", Color(0.86, 0.89, 0.86))
+	box.add_child(_craft_text)
+
+	var footer := Label.new()
+	footer.text = "数字键 1–%d 制作　·　%s 收起" % [
+		CRAFT_SLOTS, _binding_text(CRAFT_ACTION),
+	]
+	footer.add_theme_font_size_override("font_size", 11)
+	footer.add_theme_color_override("font_color", Color(0.7, 0.73, 0.7))
+	box.add_child(footer)
+
+	_refresh_crafting()
+
+
+func toggle_crafting() -> void:
+	if _death_open or _pause_open:
+		return
+	_craft_open = not _craft_open
+	if _craft_panel != null:
+		if _craft_open:
+			# 制作与背包、地图互斥：三个面板都用数字键，叠在一起会指错东西
+			_inventory_open = false
+			if _inventory_panel != null:
+				_inventory_panel.visible = false
+			_map_open = false
+			if _map_panel != null:
+				_map_panel.visible = false
+			_refresh_crafting()
+		_craft_panel.visible = _craft_open
+
+
+func is_crafting_open() -> bool:
+	return _craft_open
+
+
+## 制作第 index 条配方（0 起）。返回是否真的做出来了。
+func craft_slot(index: int) -> bool:
+	if _crafting == null or _inventory == null or index < 0 or index >= CRAFT_SLOTS:
+		return false
+	var recipes: Array = _crafting.get_recipes()
+	if index >= recipes.size():
+		return false
+	var recipe := recipes[index] as RecipeDefinition
+	if recipe == null:
+		return false
+	if not _crafting.craft(recipe.id, _inventory):
+		GameLog.info("材料不足，未制作", {"recipe": recipe.id})
+	_refresh_crafting()
+	return true
+
+
+func _craft_index_for_key(key: InputEventKey) -> int:
+	var code := key.physical_keycode if key.physical_keycode != 0 else key.keycode
+	if code >= KEY_1 and code <= KEY_9:
+		return code - KEY_1
+	return -1
+
+
+func _refresh_crafting() -> void:
+	if _craft_text == null:
+		return
+	if _crafting == null:
+		_craft_text.text = "制作系统未就绪"
+		return
+
+	var recipes: Array = _crafting.get_recipes()
+	if recipes.is_empty():
+		_craft_text.text = "还没有可用的配方"
+		return
+
+	var lines: Array[String] = []
+	for i in mini(recipes.size(), CRAFT_SLOTS):
+		var recipe := recipes[i] as RecipeDefinition
+		if recipe == null:
+			continue
+		var summary := _crafting.describe(recipe.id, _inventory)
+		var can_craft := bool(summary.get("can_craft", false))
+
+		# 材料清单：已有的写数量，缺的写「还差几个」
+		var parts: Array[String] = []
+		for entry in recipe.inputs:
+			var item_id := StringName(entry.get("id", &""))
+			var need := int(entry.get("amount", 0))
+			var have := _inventory.count_item(item_id) if _inventory != null else 0
+			var definition := _inventory.get_definition(item_id) if _inventory != null else null
+			var label := definition.display_name if definition != null else String(item_id)
+			if have >= need:
+				parts.append("%s×%d" % [label, need])
+			else:
+				parts.append("%s×%d（缺 %d）" % [label, need, need - have])
+
+		var output_def := _inventory.get_definition(recipe.output_item_id) if _inventory != null else null
+		var output_label := output_def.display_name if output_def != null else String(recipe.output_item_id)
+		var mark := "✔" if can_craft else "·"
+		lines.append("%d %s %s → %s×%d" % [i + 1, mark, recipe.display_name, output_label, recipe.output_amount])
+		lines.append("    材料：%s" % ", ".join(parts))
+
+	_craft_text.text = "\n".join(lines)
 
 
 # ------------------------------------------------------------------ 死亡界面
@@ -775,6 +955,9 @@ func show_death_screen() -> void:
 	_inventory_open = false
 	if _inventory_panel != null:
 		_inventory_panel.visible = false
+	_craft_open = false
+	if _craft_panel != null:
+		_craft_panel.visible = false
 	_map_open = false
 	if _map_panel != null:
 		_map_panel.visible = false
@@ -882,6 +1065,9 @@ func toggle_map() -> void:
 		_inventory_open = false
 		if _inventory_panel != null:
 			_inventory_panel.visible = false
+		_craft_open = false
+		if _craft_panel != null:
+			_craft_panel.visible = false
 		if _map_panel != null:
 			_map_panel.set_landmarks(_map_landmarks())
 	if _map_panel != null:
@@ -1098,6 +1284,9 @@ func open_pause_menu() -> void:
 	_inventory_open = false
 	if _inventory_panel != null:
 		_inventory_panel.visible = false
+	_craft_open = false
+	if _craft_panel != null:
+		_craft_panel.visible = false
 	_map_open = false
 	if _map_panel != null:
 		_map_panel.visible = false
@@ -1228,6 +1417,9 @@ func show_document(title: String, body: String) -> void:
 	_inventory_open = false
 	if _inventory_panel != null:
 		_inventory_panel.visible = false
+	_craft_open = false
+	if _craft_panel != null:
+		_craft_panel.visible = false
 	_map_open = false
 	if _map_panel != null:
 		_map_panel.visible = false

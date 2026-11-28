@@ -16,6 +16,9 @@ signal item_used(item_id: StringName, effect: StringName, amount: float)
 ## 打开一段可读文本（线索、日志、录音）。HUD 负责显示，不消耗物品。
 signal document_opened(title: String, body: String)
 signal inventory_changed()
+## 制作完成。`recipe_id` 是配方，`output_item_id` / `amount` 是产物。
+## 背包不认识玩家，制作系统也不认识：谁想对「做出一件急救包」有反应，自己订阅。
+signal item_crafted(recipe_id: StringName, output_item_id: StringName, amount: int)
 
 # ---------------------------------------------------------------- 交互
 signal object_interacted(object_id: StringName)

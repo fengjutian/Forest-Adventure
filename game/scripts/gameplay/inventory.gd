@@ -51,6 +51,38 @@ func is_quest_item(item_id: StringName) -> bool:
 	return definition.tags.has(&"quest_item")
 
 
+## 这些物品放得下吗？与 add_item 的槽位规则**完全一致**，但不动背包。
+##
+## 制作系统需要它：扣完材料才发现产物放不下的话，玩家就白掉一堆草药。
+func can_add(item_id: StringName, amount: int = 1) -> bool:
+	if amount <= 0:
+		return true
+
+	var target_slots := _quest_slots if is_quest_item(item_id) else _slots
+	var limit := quest_item_capacity if is_quest_item(item_id) else capacity
+
+	var max_stack := 1
+	var definition := get_definition(item_id)
+	if definition != null:
+		max_stack = maxi(1, definition.max_stack)
+
+	var remaining := amount
+	# 先填已有槽位
+	for slot in target_slots:
+		if slot["id"] == item_id:
+			var space: int = max_stack - int(slot["amount"])
+			remaining -= mini(space, remaining)
+			if remaining <= 0:
+				return true
+
+	# 再占空槽位
+	var free_slots := limit - target_slots.size()
+	while remaining > 0 and free_slots > 0:
+		remaining -= max_stack
+		free_slots -= 1
+	return remaining <= 0
+
+
 ## 返回实际放入的数量。
 func add_item(item_id: StringName, amount: int = 1) -> int:
 	if amount <= 0:

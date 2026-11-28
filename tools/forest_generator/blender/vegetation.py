@@ -3,6 +3,15 @@
 **这里是纯函数**：同样的参数必然建出同样的网格、导出同样的字节。
 Blender 的随机数不参与形态生成——形态种子在 Python 侧（``lib/params.py``）已经定死，
 Blender 只负责把确定下来的参数变成网格（§5.3）。
+
+**轴序约定（Blender 是 Z-up）**：坐标的**第三个分量是竖直轴**。
+``_ring`` / ``_frustum`` / ``_blob`` / ``_tube`` 都按这个约定解释参数，
+每个 ``build_*`` 函数也必须按这个约定摆放几何。
+
+这条约定以前只有 ``build_pine`` 和 ``build_log`` 遵守，其余六个 builder
+把竖直偏移写进了第二个分量——树冠、枯枝、根部、灌木、草叶全都躺倒了，
+包围盒的下界也就跟着跑到地面以下。运行时的树会半截插进土里。
+所以：**新增 builder 时，竖直分量一律放第三个位置。**
 """
 
 from __future__ import annotations
@@ -209,9 +218,12 @@ def _blob(bm: bmesh.types.BMesh, center: tuple, radius: float, scale: tuple,
           segments: int, bands: int, color: tuple, colors: dict) -> None:
     """建一个低面数球体（压扁的「叶团」）。
 
-    ``bands = 1`` 时形状是两个极点夹一个赤道环——
-    和 Godot ``SphereMesh`` 的 ``rings = 1`` 同构，
-    这样管线产物和 ``PropKit`` 的程序化球团是同一套语汇。
+    ``bands`` 是赤道附近的环数：``bands = 1`` 时形状是两个极点夹一个赤道环
+    （一个双锥），从下往上看就是一个硬邦邦的「屋顶」，不像叶团。
+
+    运行时的 ``PropKit._sphere()`` 用 ``rings = max(4, segments / 2)``，
+    所以叶团要用 ``bands = 3`` 才和运行时是同一套语汇——M3-3 的验收标准是
+    「色系一致、画面不变」，形状也得跟上。
     """
     cx, cy, cz = center
     sx, sy, sz = scale
@@ -347,29 +359,41 @@ def build_birch(params: dict) -> bpy.types.Object:
     bm.faces.new(tuple(reversed(lower)))
 
     # 树皮斑纹：几道深色的横向短条
+    #
+    # 竖直轴是第三个分量（Blender Z-up）：斑纹贴在树干**侧面**，
+    # 高度是 trunk_height 的一段；沿 Z 方向很薄，才像「横条」。
+    # （早先写成 (0, y, 0) 时，斑纹被放到了水平方向 1 m 开外，悬在空中。）
     for i in range(int(params.get("bark_marks", 0))):
-        y = trunk_height * (0.22 + 0.24 * i)
+        z = trunk_height * (0.22 + 0.24 * i)
         _box(
             bm,
-            (0.0, y, 0.0),
-            (trunk_radius * 2.1, trunk_height * 0.045, trunk_radius * 2.1),
+            (0.0, 0.0, z),
+            (trunk_radius * 2.1, trunk_radius * 2.1, trunk_height * 0.045),
             (0.0, 37.0 * i + 11.0, 0.0),
             tuple(params["bark_mark_color"]),
             colors,
         )
 
     # 树冠：主冠坐在树顶，副冠斜着散开
-    crown_base = trunk_height * 0.86
+    #
+    # **轴序**：Blender 是 Z-up，竖直轴是坐标的**第三个**分量
+    # （_ring / _frustum / _blob 都是这个约定）。
+    # crown_offsets 的结构是 [x, 竖直偏移, z, 半径]，
+    # 所以 x → 第一个、z → 第二个（水平）、竖直 → 第三个。
+    #
+    # 主冠的**顶**落在 height_m 上：几何高度因此等于声明的 height_m，
+    # 碰撞胶囊的高度也跟着对得上。树干伸进树冠里，接缝看不见。
+    crown_base = float(params["height_m"]) - crown_radius * 0.78
     blob_colors = [leaf_color, leaf_light, leaf_dark, leaf_color]
     for index, offset in enumerate(params["crown_offsets"]):
         radius = float(offset[3])
         _blob(
             bm,
-            (float(offset[0]), crown_base + float(offset[1]), float(offset[2])),
+            (float(offset[0]), float(offset[2]), crown_base + float(offset[1])),
             radius,
             (1.0, 1.0, 0.78),
             sides,
-            1,
+            3,
             blob_colors[index % len(blob_colors)],
             colors,
         )
@@ -399,11 +423,13 @@ def build_snag(params: dict) -> bpy.types.Object:
     branch_radius = float(params["branch_radius"])
     for branch in params["branches"]:
         angle = float(branch[0])
+        # 竖直轴是第三个分量（Blender Z-up）：树干上的出发点高度
         y = trunk_height * float(branch[1])
         length = branch_length * float(branch[2])
-        direction = Vector((math.cos(angle), 0.55, math.sin(angle))).normalized()
-        start = (0.0, y, 0.0)
-        end = (direction.x * length, y + direction.y * length, direction.z * length)
+        # 前两个分量是水平朝向，第三个是向上的分量
+        direction = Vector((math.cos(angle), math.sin(angle), 0.55)).normalized()
+        start = (0.0, 0.0, y)
+        end = (direction.x * length, direction.y * length, y + direction.z * length)
         _tube(bm, start, end, branch_radius, branch_radius * 0.35, 5, branch_color, colors)
 
     return _finish(bm, mesh, colors, trunk_color)
@@ -484,14 +510,26 @@ def build_stump(params: dict) -> bpy.types.Object:
     # 浅色断面：压在顶面上的一小截
     _frustum(bm, height - 0.06, height + 0.02, radius * 0.92, radius * 0.9, sides, cut_color, colors)
     # 根部隆起：三根朝外撇的短锥（宽端贴住树桩，尖朝外）
+    #
+    # 竖直轴是第三个分量。根是**近乎水平**伸出去的（横向 r，竖向几乎不抬），
+    # 所以锥体底面近乎垂直、竖直跨度约等于底面半径 r0。
+    # 宽端要抬到 r0 才不会沉进土里，而尖端落在地面上——
+    # 这样根看着是「从树桩里长出来、压在土上」，不是悬在半空的刺。
+    root_radius = radius * 0.45
     for root in params["roots"]:
         angle = float(root[0])
         scale = float(root[1])
+        # scale 现在用来控制根伸出去多远——根不再往上抬，长短才有差别
+        reach = radius * (1.15 + 0.4 * scale)
         _tube(
             bm,
-            (math.cos(angle) * radius * 0.55, 0.01, math.sin(angle) * radius * 0.55),
-            (math.cos(angle) * radius * 1.55, radius * 0.30 * scale, math.sin(angle) * radius * 1.55),
-            radius * 0.45,
+            (math.cos(angle) * radius * 0.55, math.sin(angle) * radius * 0.55, root_radius),
+            (
+                math.cos(angle) * reach,
+                math.sin(angle) * reach,
+                0.0,
+            ),
+            root_radius,
             0.0,
             5,
             bark_color,
@@ -518,13 +556,19 @@ def build_rock(params: dict) -> bpy.types.Object:
     for lump in params["lumps"]:
         squash = float(lump[3])
         radius = lump_radius * (0.62 + 0.5 * float(lump[4]))
+        # 竖直轴是第三个分量：块体底面贴地，中心抬到 radius * squash。
+        # lump[1] 给一点点额外起伏（最多 4.5 cm），不会把底面压到地下。
         _blob(
             bm,
-            (float(lump[0]), radius * squash, float(lump[2])),
+            (
+                float(lump[0]),
+                float(lump[2]),
+                radius * squash + float(lump[1]) * 0.25,
+            ),
             radius,
             (1.0, 1.0, squash),
             sides,
-            1,
+            2,
             rock_color,
             colors,
         )
@@ -548,13 +592,19 @@ def build_shrub(params: dict) -> bpy.types.Object:
     blob_colors = [leaf_color, leaf_light, leaf_dark]
     for index, blob in enumerate(params["blobs"]):
         radius = blob_radius * float(blob[3])
+        # 竖直轴是第三个分量：叶团底面贴地，中心抬 radius * 0.62，
+        # 再按 blob[1] 再抬一点（最多 8 cm），免得几团叶球完全同高。
         _blob(
             bm,
-            (float(blob[0]), float(blob[1]), float(blob[2])),
+            (
+                float(blob[0]),
+                float(blob[2]),
+                radius * 0.62 + float(blob[1]) * 0.25,
+            ),
             radius,
             (1.0, 1.0, 0.62),
             sides,
-            1,
+            3,
             blob_colors[index % len(blob_colors)],
             colors,
         )
@@ -582,13 +632,14 @@ def build_grass(params: dict) -> bpy.types.Object:
         angle = float(blade[0])
         tilt = math.radians(float(blade[1]))
         height = float(blade[2])
-        # 叶尖朝斜上方倒出去：底在原点附近，顶端偏出 tilt 角
-        base = Vector((math.cos(angle), 0.0, math.sin(angle))) * (0.09 * height / 0.34)
+        # 竖直轴是第三个分量（Blender Z-up）：
+        # 叶根贴在地面（z = 0），叶尖朝斜上方倒出去。
+        base = Vector((math.cos(angle), math.sin(angle), 0.0)) * (0.09 * height / 0.34)
         tip = base + Vector(
             (
                 math.cos(angle) * math.sin(tilt) * height,
-                math.cos(tilt) * height,
                 math.sin(angle) * math.sin(tilt) * height,
+                math.cos(tilt) * height,
             )
         )
         _tube(

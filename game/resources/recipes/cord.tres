@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="RecipeDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/recipe_definition.gd" id="1_recipe"]
+
+[resource]
+script = ExtResource("1_recipe")
+id = &"cord"
+display_name = "搓绳索"
+description = "把两块木材反复搓捻成一股细绳。"
+output_item_id = &"cord"
+output_amount = 1
+inputs = Array[Dictionary]([{"id": &"wood", "amount": 2}])
+category = &"tool"

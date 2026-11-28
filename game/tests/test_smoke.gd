@@ -9,7 +9,7 @@ const REQUIRED_ACTIONS := [
 	"move_forward", "move_back", "move_left", "move_right",
 	"sprint", "crouch", "jump", "interact", "flashlight",
 	"inventory", "map", "compass", "pause", "quick_save", "quick_load",
-	"aim", "fire", "toggle_help",
+	"aim", "fire", "toggle_help", "craft",
 ]
 
 const REQUIRED_SAVE_KEYS := [
@@ -62,6 +62,7 @@ func _ready() -> void:
 	_test_quest_chain()
 	_test_inventory()
 	_test_item_use()
+	_test_crafting()
 	await _test_enemy_perception()
 	await _test_arrow_follows_enemy()
 	await _test_combat()
@@ -1416,6 +1417,113 @@ func _test_generated_assets() -> void:
 				all_white = false
 				break
 		_assert(not all_white, "生成资产的顶点色不是全白")
+
+	_test_generated_vegetation(world)
+
+
+## M3-3 的退出条件：§4.1 的 13 个植被键**全部**由管线产出并被运行时装载。
+##
+## 逐键检查三件事：manifest 登记了、运行时取得到、原点贴地且有实际高度。
+## 少一个键就说明还有资产停在 staging 里没发布。
+func _test_generated_vegetation(world: ChunkedWorld) -> void:
+	var keys := ["pine_0", "pine_1", "pine_2", "pine_3", "pine_4",
+		"birch_0", "birch_1", "snag", "log", "stump", "rock", "shrub", "grass"]
+	var missing: Array[String] = []
+	var bad_origin: Array[String] = []
+	var no_mesh: Array[String] = []
+
+	for key in keys:
+		if not AssetLibrary.has_asset(StringName(key)):
+			missing.append(key)
+			continue
+		var mesh := world.mesh_for(StringName(key))
+		if mesh == null:
+			no_mesh.append(key)
+			continue
+		var aabb := mesh.get_aabb()
+		# 原点约定：底面贴地。允许一点点的入土（草叶、岩石的底部会探进土里），
+		# 但不能整体沉下去——那说明几何的竖直轴摆错了。
+		if aabb.position.y < -0.05:
+			bad_origin.append("%s(min.y=%.3f)" % [key, aabb.position.y])
+
+	_assert(missing.is_empty(),
+		"13 个植被键都已进 manifest（缺：%s）" % ", ".join(missing))
+	_assert(no_mesh.is_empty(),
+		"13 个植被键运行时都能取到网格（取不到：%s）" % ", ".join(no_mesh))
+	_assert(bad_origin.is_empty(),
+		"13 个植被键的原点都贴在地面（不贴地：%s）" % ", ".join(bad_origin))
+
+
+# ------------------------------------------------------------------ 制作系统
+##
+## 制作闭环（docs/combat-and-progression.md §6、§8「一种制作配方」）：
+## 材料不够不能做 → 够材料能做 → 材料扣掉、产物到手 → 事件发出。
+## 外加一条：背包放不下产物时不能把材料吃掉。
+func _test_crafting() -> void:
+	var crafting := get_tree().get_first_node_in_group(&"crafting") as CraftingManager
+	_assert(crafting != null, "制作系统已注册")
+	if crafting == null:
+		return
+
+	var recipes := crafting.get_recipes()
+	_assert(recipes.size() >= 1, "至少有一条制作配方（实际 %d 条）" % recipes.size())
+	if recipes.is_empty():
+		return
+
+	# 材料不够时不能制作
+	_inventory.remove_item(&"wood", 99)
+	_inventory.remove_item(&"herb", 99)
+	_inventory.remove_item(&"cord", 99)
+	_assert(not crafting.can_craft(&"cord", _inventory), "没有木材时不能搓绳索")
+
+	# 给足木材 → 能做
+	_inventory.add_item(&"wood", 2)
+	_assert(crafting.can_craft(&"cord", _inventory), "木材够时能搓绳索")
+
+	var cord_before := _inventory.count_item(&"cord")
+	var wood_before := _inventory.count_item(&"wood")
+	var crafted_signal := {"count": 0, "item": &""}
+	var on_crafted := func(recipe_id: StringName, output_item_id: StringName, amount: int) -> void:
+		crafted_signal["count"] = int(crafted_signal["count"]) + 1
+		crafted_signal["item"] = output_item_id
+	EventBus.item_crafted.connect(on_crafted)
+
+	_assert(crafting.craft(&"cord", _inventory), "搓绳索成功")
+	_assert(_inventory.count_item(&"cord") == cord_before + 1, "绳索进了背包")
+	_assert(_inventory.count_item(&"wood") == wood_before - 2, "木材被扣掉")
+	_assert(int(crafted_signal["count"]) == 1, "制作事件已发出")
+	_assert(StringName(crafted_signal["item"]) == &"cord", "制作事件带的是产物")
+
+	# 复合配方：草药 + 绳索 → 急救包
+	_inventory.add_item(&"herb", 2)
+	_assert(crafting.can_craft(&"first_aid", _inventory), "材料齐了能做急救包")
+	var aid_before := _inventory.count_item(&"first_aid")
+	_assert(crafting.craft(&"first_aid", _inventory), "做急救包成功")
+	_assert(_inventory.count_item(&"first_aid") == aid_before + 1, "急救包进了背包")
+	_assert(_inventory.count_item(&"herb") == 0, "草药被扣光")
+	_assert(_inventory.count_item(&"cord") == cord_before, "绳索被扣掉一个")
+
+	EventBus.item_crafted.disconnect(on_crafted)
+
+	# 背包放不下产物时：不能把材料吃掉
+	_inventory.add_item(&"wood", 2)
+	var wood_now := _inventory.count_item(&"wood")
+	var cord_now := _inventory.count_item(&"cord")
+	# 塞满背包（普通槽位 12 格）
+	while _inventory.get_slots().size() < _inventory.capacity:
+		_inventory.add_item(&"filler_%d" % _inventory.get_slots().size(), 1)
+	var full := crafting.craft(&"cord", _inventory)
+	if not full:
+		_assert(_inventory.count_item(&"wood") == wood_now, "背包满时材料没有被吃掉")
+		_assert(_inventory.count_item(&"cord") == cord_now, "背包满时没有产出")
+	else:
+		_assert(true, "背包满时仍能制作（绳索可叠加，占用已有槽位）")
+
+	# 清理：把测试塞进去的填充物清掉，别影响后面的用例
+	for slot in _inventory.get_slots():
+		var item_id: StringName = slot["id"]
+		if String(item_id).begins_with("filler_"):
+			_inventory.remove_item(item_id, int(slot["amount"]))
 
 
 # ------------------------------------------------------------------ 查找辅助

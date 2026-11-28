@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="RecipeDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/recipe_definition.gd" id="1_recipe"]
+
+[resource]
+script = ExtResource("1_recipe")
+id = &"first_aid"
+display_name = "包扎急救包"
+description = "草药捣碎敷在伤处，用绳索固定。恢复 40 点生命。"
+output_item_id = &"first_aid"
+output_amount = 1
+inputs = Array[Dictionary]([{"id": &"herb", "amount": 2}, {"id": &"cord", "amount": 1}])
+category = &"consumable"

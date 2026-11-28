@@ -24,6 +24,15 @@ const ITEM_DEFINITIONS := [
 	"res://resources/items/ranger_note.tres",
 	"res://resources/items/ranger_recording.tres",
 	"res://resources/items/charm_ward.tres",
+	"res://resources/items/wood.tres",
+	"res://resources/items/herb.tres",
+	"res://resources/items/cord.tres",
+]
+
+## 制作配方（docs/combat-and-progression.md §6「掉落与制作」）。
+const RECIPE_DEFINITIONS := [
+	"res://resources/recipes/cord.tres",
+	"res://resources/recipes/first_aid.tres",
 ]
 
 ## 出发时携带的装备：一张弓、若干补给。
@@ -39,6 +48,7 @@ const STARTING_GEAR := {
 
 @onready var player: Player = $Player as Player
 @onready var inventory: Inventory = $Player/Inventory as Inventory
+@onready var crafting: CraftingManager = $Player/CraftingManager as CraftingManager
 @onready var quest_manager: QuestManager = $QuestManager as QuestManager
 @onready var world_manager: WorldManager = $WorldManager as WorldManager
 @onready var spawn_manager: SpawnManager = $SpawnManager as SpawnManager
@@ -49,6 +59,7 @@ func _ready() -> void:
 	_grab_window_focus()
 	_register_save_handlers()
 	_load_items()
+	_load_recipes()
 	_grant_starting_gear()
 	_load_quests()
 	_place_player_at_spawn()
@@ -261,6 +272,25 @@ func _load_items() -> void:
 		inventory.register_definition(definition)
 		loaded += 1
 	GameLog.info("物品定义已加载", {"count": loaded})
+
+
+# ------------------------------------------------------------------ 制作配方
+
+func _load_recipes() -> void:
+	if crafting == null:
+		return
+	var loaded := 0
+	for path in RECIPE_DEFINITIONS:
+		if not ResourceLoader.exists(path):
+			GameLog.warn("配方资源不存在", {"path": path})
+			continue
+		var definition := load(path) as RecipeDefinition
+		if definition == null:
+			GameLog.error("配方资源类型不正确", {"path": path})
+			continue
+		crafting.register_definition(definition)
+		loaded += 1
+	GameLog.info("制作配方已加载", {"count": loaded})
 
 
 # ------------------------------------------------------------------ 任务

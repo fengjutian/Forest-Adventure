@@ -105,6 +105,10 @@ toggle_view={
 "deadzone": 0.5,
 "events": [Object(InputEventKey,"physical_keycode":86)]
 }
+craft={
+"deadzone": 0.5,
+"events": [Object(InputEventKey,"physical_keycode":71)]
+}
 
 [layer_names]
 

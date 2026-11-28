@@ -1,4 +1,4 @@
-[gd_scene load_steps=12 format=3]
+[gd_scene load_steps=13 format=3]
 
 [ext_resource type="Script" path="res://scripts/gameplay/player.gd" id="1_player"]
 [ext_resource type="Script" path="res://scripts/gameplay/player_state_machine.gd" id="2_state"]
@@ -8,6 +8,7 @@
 [ext_resource type="Script" path="res://scripts/gameplay/bow.gd" id="6_bow"]
 [ext_resource type="Script" path="res://scripts/gameplay/player_body.gd" id="7_body"]
 [ext_resource type="Script" path="res://scripts/gameplay/third_person_body.gd" id="8_third_body"]
+[ext_resource type="Script" path="res://scripts/gameplay/crafting_manager.gd" id="9_crafting"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_body"]
 radius = 0.35
@@ -84,6 +85,9 @@ script = ExtResource("4_interaction")
 
 [node name="Inventory" type="Node" parent="."]
 script = ExtResource("5_inventory")
+
+[node name="CraftingManager" type="Node" parent="."]
+script = ExtResource("9_crafting")
 
 [node name="Bow" type="Node3D" parent="."]
 script = ExtResource("6_bow")

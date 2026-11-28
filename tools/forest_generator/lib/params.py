@@ -97,13 +97,17 @@ _VARIANT_TEMPLATES: dict[str, dict] = {
         "color_variation": 0.22,
     },
     # 白桦：浅色树干 + 几团圆润树冠。与松林混交能拉开树种层次。
+    #
+    # 比例是按「几何高度 = height_m」反推的：主冠顶落在 height_m 上，
+    # 树干伸进树冠里。所以 trunk_height_ratio 必须大于
+    # 1 - crown_radius_ratio * 0.78，否则树干够不到树冠，树会散架。
     "birch": {
         "kind": KIND_BROADLEAF,
         "sides": 6,
         "height_range": (8.0, 13.0),
-        "trunk_height_ratio": 0.52,
+        "trunk_height_ratio": 0.72,
         "trunk_radius_ratio": 0.0185,
-        "crown_radius_ratio": 0.135,
+        "crown_radius_ratio": 0.19,
         "crown_blobs": 4,
         "bark_marks": 3,
         "bark_color": (0.76, 0.73, 0.66),
