@@ -94,6 +94,9 @@
 > - [`docs/forest-pipeline-spec.md`](./docs/forest-pipeline-spec.md)
 >   —— M3 管线规格。**含一个已签字的架构决策 D1：Blender 生产资产、运行时生产世界**，
 >   避免与已跑通的分块世界系统产生两套高度真相。
+> - [`docs/performance-and-stability.md`](./docs/performance-and-stability.md)
+>   —— M4 的长跑稳定性与性能基线：60 分钟长跑、内存斜率与孤儿节点的机器无关阈值、
+>   帧时间的同机基线比较，以及「无头模式测不出渲染帧率」这条口径。
 > - [`tools/forest_generator/README.md`](./tools/forest_generator/README.md)
 >   —— 管线工具链：SceneSpec 校验、种子派生、预算检查、manifest 读写、Blender 构建。
 >

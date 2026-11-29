@@ -31,6 +31,9 @@ M4 退出条件里有两条**此前完全没有工具支撑**的要求：
 分工的理由与仓库里其它工具一致：阈值和基线放在 Python 侧，
 改阈值不用重新编译 Godot，而且判定逻辑能被单测盯着。
 
+配套还有第三个（静态的）：`tools/scan_scene_parents.py`，
+扫全仓库的 `.tscn` 找「父路径指向孙节点」的写法——见 §7。
+
 ---
 
 ## 3. 跑法
@@ -61,6 +64,19 @@ python tools\perf_baseline.py --current build\perf\soak.json
 `--max-orphan`、`--record`（把本次结果记成基线）、`--json`。
 
 退出码：`0` 全过；`1` 有不达标项；`2` 数据不可用。
+
+### 3.1 接进发布构建
+
+`tools/build_windows.ps1` 有个可选参数，把长跑变成发布前的闸门：
+
+```powershell
+.\tools\build_windows.ps1 -PerfMinutes 60
+```
+
+大于 0 时会在导出前跑一次长跑并判定，**不达标直接终止构建**。
+默认 0（不跑），免得每次日常构建都等一小时。
+
+这是 M4 退出条件「完整垂直切片通过内部测试」在发布链路上的验证入口。
 
 ---
 
@@ -131,6 +147,12 @@ python tools\perf_baseline.py --current build\perf\soak.json
 
 这不是保守，是准确——用无头的数字去判 30 FPS，等于拿逻辑开销冒充渲染开销。
 
+> **还没定的事**：M4 退出条件写的是「**最低配置**达到 30 FPS」，
+> 但「最低 / 推荐」两档硬件**至今没有定义**——目标机器由项目负责人定。
+> 在这之前，`max_avg_frame_ms = 33.4ms`（30 FPS）只是个**绝对下限**，
+> 它不能替代「最低配置」这个概念：同一个 33.4ms，在一台机器上算达标，
+> 在另一台上可能是跑不满的信号。定档位之后，还要按档位分别定基线。
+
 ---
 
 ## 6. 基线怎么记
@@ -167,6 +189,13 @@ WARNING: Parent path './CreekUpperRegion' for node 'CollisionShape3D' has vanish
 
 **顺带留下一个静态扫描器**：`tools/scan_scene_parents.py` 把全仓库的场景扫一遍，
 找出所有「父路径指向孙节点」的写法。它是纯文本检查，不需要 Godot，进 CI 的第一道闸门。
+
+> 另有一条**已知的潜在陷阱**（目前没有触发，但值得记住）：
+> `enemies/wolf.tscn` 的根节点自带 `stable_id = "wolf_01"` 作为默认值，
+> 而 `camp_site.tscn` 实例化了它三次（Wolf01/02/03）——**每一次都必须覆盖 stable_id**，
+> 现在覆盖了，所以没事。但哪天加了第四只狼忘了覆盖，
+> 就会有两只狼共用一个 stable_id：存档按 stable_id 记「已击败」，
+> 打死一只，另一只也跟着变成已击败。
 
 ---
 

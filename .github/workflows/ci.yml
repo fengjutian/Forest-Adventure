@@ -224,6 +224,12 @@ jobs:
           chmod +x "/tmp/godot/Godot_v${GODOT_VERSION}_linux.x86_64"
           echo "GODOT_EXE=/tmp/godot/Godot_v${GODOT_VERSION}_linux.x86_64" >> "$GITHUB_ENV"
 
+      # 全新 checkout 没有 .godot/ 类缓存，class_name 声明的脚本
+      # （Player / ChunkedWorld / WorldEventManager）解析不了，
+      # 脚本加载失败时场景照常运行却没有任何退出逻辑 → 挂到 job 超时。
+      - name: Godot 导入资源
+        run: timeout 600 "${GODOT_EXE}" --headless --path game --import
+
       # 短跑（CI 上没有 60 分钟的余量）。
       # **只报告不当闸门**：基线是在本机拍的，CI 是另一台机器，
       # 内存与帧时间的绝对值天然不同，拿它当闸门只会天天误报——
@@ -233,7 +239,7 @@ jobs:
       - name: 长跑
         run: |
           timeout 600 "${GODOT_EXE}" --headless --path game res://tests/soak_world.tscn -- \
-            --minutes 5 --sample-seconds 10 --out build/perf/soak.json
+            --minutes 5 --warmup-seconds 60 --sample-seconds 10 --out build/perf/soak.json
 
       - name: 长跑判定（仅报告）
         run: python tools/perf_baseline.py --current build/perf/soak.json || true
