@@ -5,7 +5,7 @@
 
 判定分两类，区别很重要：
 
-- **机器无关的绝对阈值**：内存增长斜率、孤儿节点数。
+- **机器无关的绝对阈值**：内存漂移（逐周期峰值漂移）、孤儿节点数、最差帧 P99。
   这些在任何机器上都该成立，可以直接当闸门。
 - **机器相关的相对阈值**：平均/最差帧时间。
   它取决于显卡和 CPU，只能跟**同机型的入库基线**比。
@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -43,15 +45,34 @@ BASELINE_SCHEMA = "perf-baseline/1"
 #: 把它算进斜率会把「预热」误判成「泄漏」。
 WARMUP_RATIO = 0.2
 
+#: GPU 占用超过这个百分比就算「被别的程序占着」。
+GPU_BUSY_UTILIZATION_PCT = 50
+
+#: 显存占用超过这个比例也算「被占着」。
+GPU_BUSY_MEMORY_RATIO = 0.85
+
 
 @dataclass
 class Thresholds:
     """绝对阈值。与机器无关的那几条可以当闸门。"""
 
-    #: 稳态内存增长斜率上限（MB/分钟）。
-    max_growth_mb_per_min: float = 0.2
+    #: 内存漂移上限（MB/分钟）。
+    #:
+    #: 实测 56 分钟健康长跑是 **0.009 MB/分钟**（内存 123.6 → 124.3 MB），
+    #: 阈值取 0.1，留 11 倍余量：既能抓住真实泄漏（通常 ≥ 0.5 MB/分钟），
+    #: 又不会被测量噪声误伤。
+    max_growth_mb_per_min: float = 0.1
+    #: 线性斜率判定时要求的统计显著性（几倍标准误）。
+    #: 短跑的噪声能到 ±0.5 MB/分钟，不要求显著性就会天天误报。
+    min_significance_sigma: float = 2.0
     #: 孤儿节点数上限。孤儿节点只增不减，是泄漏的冒烟枪。
     max_orphan_nodes: int = 64
+    #: 最差帧的 P99 上限（毫秒）。
+    #:
+    #: 瞬移会让落点区块**同步**重建，天然产生几百毫秒的尖峰——那是代价不是缺陷。
+    #: 用 P99 而不是最大值：一次外部进程抢占造成的 9 秒卡顿不该把指标带偏，
+    #: 但系统性尖峰（P99 也很高）必须被抓住。
+    max_systematic_spike_ms: float = 1500.0
     #: 平均帧时间上限（毫秒）。33.4ms ≈ 30 FPS，对应 M4 的「最低配置 30 FPS」。
     max_avg_frame_ms: float = 33.4
     #: 相对基线的帧时间劣化容差（倍数）。
@@ -79,8 +100,14 @@ class Summary:
     avg_frame_ms: float = 0.0
     worst_frame_ms: float = 0.0
     p95_frame_ms: float = 0.0
+    p99_worst_frame_ms: float = 0.0
+    median_worst_frame_ms: float = 0.0
     growth_mb_per_min: float = 0.0
     growth_steady_mb_per_min: float = 0.0
+    growth_steady_se_mb_per_min: float = 0.0
+    cycle_drift_mb_per_min: float = 0.0
+    cycle_seconds: float = 0.0
+    cycle_count: int = 0
     static_mem_start_mb: float = 0.0
     static_mem_end_mb: float = 0.0
     static_mem_peak_mb: float = 0.0
@@ -89,6 +116,9 @@ class Summary:
     loaded_chunks_max: int = 0
     teleports: int = 0
     events_forced: int = 0
+    forced_event_starts: int = 0
+    natural_event_starts: int = 0
+    condition_met_frames: int = 0
     extra: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
@@ -99,8 +129,14 @@ class Summary:
             "avg_frame_ms": round(self.avg_frame_ms, 3),
             "worst_frame_ms": round(self.worst_frame_ms, 3),
             "p95_frame_ms": round(self.p95_frame_ms, 3),
+            "p99_worst_frame_ms": round(self.p99_worst_frame_ms, 3),
+            "median_worst_frame_ms": round(self.median_worst_frame_ms, 3),
             "growth_mb_per_min": round(self.growth_mb_per_min, 4),
             "growth_steady_mb_per_min": round(self.growth_steady_mb_per_min, 4),
+            "growth_steady_se_mb_per_min": round(self.growth_steady_se_mb_per_min, 4),
+            "cycle_drift_mb_per_min": round(self.cycle_drift_mb_per_min, 4),
+            "cycle_seconds": round(self.cycle_seconds, 1),
+            "cycle_count": self.cycle_count,
             "static_mem_start_mb": round(self.static_mem_start_mb, 2),
             "static_mem_end_mb": round(self.static_mem_end_mb, 2),
             "static_mem_peak_mb": round(self.static_mem_peak_mb, 2),
@@ -109,6 +145,9 @@ class Summary:
             "loaded_chunks_max": self.loaded_chunks_max,
             "teleports": self.teleports,
             "events_forced": self.events_forced,
+            "forced_event_starts": self.forced_event_starts,
+            "natural_event_starts": self.natural_event_starts,
+            "condition_met_frames": self.condition_met_frames,
         }
         data.update(self.extra)
         return data
@@ -132,6 +171,122 @@ def load_payload(path: Path) -> dict:
     if not isinstance(payload.get("samples"), list):
         raise ValueError("长跑结果缺少 samples 数组")
     return payload
+
+
+def detect_cycle_seconds(samples: list[dict], sample_interval: float) -> float:
+    """用自相关估计内存序列的**周期**（秒）。估不出来就返回 0。
+
+    为什么需要它：内存随区块装卸**周期性**起伏（实测一轮 120 秒）。
+    对周期信号做最小二乘线性回归，斜率取决于**窗口与周期的相位对齐**——
+    同样健康的系统，窗口切在哪儿能算出 +1.0 MB/分钟。
+    所以泄漏指标必须**相位无关**：按周期切块，比较每块的峰值。
+    """
+    values = [float(s["static_mem_mb"]) for s in samples if "static_mem_mb" in s]
+    n = len(values)
+    if n < 8:
+        return 0.0
+    mean = sum(values) / n
+    dev = [v - mean for v in values]
+    denom = sum(d * d for d in dev)
+    if denom <= 0.0:
+        return 0.0
+    mean_sq = denom / n
+    if mean_sq <= 0.0:
+        return 0.0
+    best_lag = 0
+    best_corr = 0.0
+    for lag in range(2, max(3, n // 2 + 1)):
+        num = sum(dev[i] * dev[i + lag] for i in range(n - lag))
+        # **无偏**估计：除以重叠窗口的平均平方，而不是全部样本的平方和。
+        # 有偏估计在真实周期处只能到 0.5（周期信号两两配对只覆盖一半样本），
+        # 正好卡在阈值边界上——这是个很难查的 off-by-one。
+        corr = num / (n - lag) / mean_sq
+        if corr > best_corr:
+            best_corr = corr
+            best_lag = lag
+    if best_lag == 0 or best_corr < 0.5:
+        return 0.0
+    # 取**基本周期**：最强相关可能在整数倍周期上（周期信号在 720 秒处也能到 0.99），
+    # 但泄漏指标要按最短的完整一轮来切，否则一轮里的多个波峰会被当成「多个周期」。
+    for lag in range(2, best_lag + 1):
+        num = sum(dev[i] * dev[i + lag] for i in range(n - lag))
+        corr = num / (n - lag) / mean_sq
+        if corr >= max(0.8, 0.9 * best_corr):
+            return lag * sample_interval
+    return best_lag * sample_interval
+
+
+def cycle_peak_drift_mb_per_min(
+    samples: list[dict], cycle_seconds: float, sample_interval: float = 0.0
+) -> tuple[float, int]:
+    """按周期切块比较内存峰值，返回 (每分钟漂移, 完整周期数)。
+
+    **每轮峰值之间的抬升就是泄漏**——与窗口相位无关。
+    首尾各取三分之一的周期峰值做中位数，避免端点那个不完整周期的干扰。
+
+    **不完整的周期必须丢掉**：分桶边界跟周期没对齐时，
+    末尾那个只装了几个样本的桶，其「峰值」根本不是一轮的峰值——
+    实测 4 分钟那次就是这样算出了 −0.63 MB/分钟的假漂移。
+
+    **时间归一化必须按「中位数到中位数」的距离算**，不能按整段跨度算：
+    首尾三分之一的中位数落在各自那段的中点，两个中点之间才是差值对应的真实时间。
+    早先按整段跨度归一化，线性增长的真实斜率会被系统性低估约三分之一
+    （中位数之间的距离只有跨度的 2/3），阈值也跟着被放宽——
+    这是个「看着没事、实际漏判」的错，必须按中点到中点算。
+    """
+    if cycle_seconds <= 0.0 or not samples:
+        return 0.0, 0
+    buckets: dict[int, list[float]] = {}
+    for sample in samples:
+        index = int(float(sample.get("t", 0.0)) // cycle_seconds)
+        buckets.setdefault(index, []).append(float(sample.get("static_mem_mb", 0.0)))
+    expected = 1
+    if sample_interval > 0.0:
+        expected = max(1, int(round(cycle_seconds / sample_interval)))
+    peaks = [
+        (index, max(values))
+        for index, values in sorted(buckets.items())
+        if len(values) >= expected * 0.6
+    ]
+    if len(peaks) < 2:
+        return 0.0, len(peaks)
+    third = max(1, len(peaks) // 3)
+    early = peaks[:third]
+    late = peaks[-third:]
+    early_median = _median([value for _, value in early])
+    early_index = _median([float(index) for index, _ in early])
+    late_median = _median([value for _, value in late])
+    late_index = _median([float(index) for index, _ in late])
+    minutes = (late_index - early_index) * cycle_seconds / 60.0
+    if minutes <= 0.0:
+        return 0.0, len(peaks)
+    return (late_median - early_median) / minutes, len(peaks)
+
+
+def slope_with_error(samples: list[dict]) -> tuple[float, float]:
+    """返回 (斜率 MB/分钟, 斜率的标准误)。
+
+    标准误用来判断「这个斜率是不是真的」——短跑的噪声能到 ±0.5 MB/分钟，
+    拿固定阈值去卡短跑必然误报。
+    """
+    points = [
+        (float(s["t"]) / 60.0, float(s["static_mem_mb"]))
+        for s in samples
+        if "t" in s and "static_mem_mb" in s
+    ]
+    n = len(points)
+    if n < 3:
+        return 0.0, 0.0
+    mean_x = sum(p[0] for p in points) / n
+    mean_y = sum(p[1] for p in points) / n
+    sxx = sum((p[0] - mean_x) ** 2 for p in points)
+    if sxx <= 0.0:
+        return 0.0, 0.0
+    slope = sum((p[0] - mean_x) * (p[1] - mean_y) for p in points) / sxx
+    intercept = mean_y - slope * mean_x
+    sse = sum((y - (intercept + slope * x)) ** 2 for x, y in points)
+    variance = sse / (n - 2)
+    return slope, math.sqrt(max(variance, 0.0) / sxx)
 
 
 def slope_mb_per_min(samples: list[dict]) -> float:
@@ -164,6 +319,17 @@ def _percentile(values: list[float], ratio: float) -> float:
     return ordered[index]
 
 
+def _median(values: list[float]) -> float:
+    """中位数。偶数个时取中间两个的平均值。"""
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    if len(ordered) % 2 == 1:
+        return float(ordered[mid])
+    return (ordered[mid - 1] + ordered[mid]) / 2.0
+
+
 def summarize(payload: dict) -> Summary:
     """把样本汇总成一份可比较的摘要。"""
     samples: list[dict] = payload.get("samples", [])
@@ -178,13 +344,16 @@ def summarize(payload: dict) -> Summary:
     weighted_usec = 0.0
     weighted_frames = 0
     frame_avgs: list[float] = []
+    worst_frames: list[float] = []
     for sample in samples:
         frames = int(sample.get("frames", 0))
         avg_ms = float(sample.get("avg_frame_ms", 0.0))
+        worst_ms = float(sample.get("worst_frame_ms", 0.0))
         weighted_usec += avg_ms * 1000.0 * frames
         weighted_frames += frames
         frame_avgs.append(avg_ms)
-        summary.worst_frame_ms = max(summary.worst_frame_ms, float(sample.get("worst_frame_ms", 0.0)))
+        worst_frames.append(worst_ms)
+        summary.worst_frame_ms = max(summary.worst_frame_ms, worst_ms)
         summary.orphan_node_max = max(summary.orphan_node_max, int(sample.get("orphan_node_count", 0)))
         summary.loaded_chunks_max = max(
             summary.loaded_chunks_max, int(sample.get("loaded_chunks", 0))
@@ -193,6 +362,11 @@ def summarize(payload: dict) -> Summary:
     if weighted_frames > 0:
         summary.avg_frame_ms = weighted_usec / weighted_frames / 1000.0
     summary.p95_frame_ms = _percentile(frame_avgs, 0.95)
+    # 最差帧的 P99 与中位数：用来区分「系统性尖峰」和「一次性离群点」。
+    # 实测 56 分钟里出现过**一个** 9.1 秒的孤立卡顿（很可能是外部进程抢占），
+    # 只报最大值会让指标被这一个点带偏。
+    summary.p99_worst_frame_ms = _percentile(worst_frames, 0.99)
+    summary.median_worst_frame_ms = _percentile(worst_frames, 0.50)
 
     summary.static_mem_start_mb = float(samples[0].get("static_mem_mb", 0.0))
     summary.static_mem_end_mb = float(samples[-1].get("static_mem_mb", 0.0))
@@ -204,12 +378,25 @@ def summarize(payload: dict) -> Summary:
     summary.growth_mb_per_min = slope_mb_per_min(samples)
     warmup = int(len(samples) * WARMUP_RATIO)
     steady = samples[warmup:] if warmup > 0 else samples
-    summary.growth_steady_mb_per_min = slope_mb_per_min(steady)
+    summary.growth_steady_mb_per_min, summary.growth_steady_se_mb_per_min = slope_with_error(steady)
+
+    # **泄漏的主指标**：逐周期峰值漂移。相位无关，不受窗口对齐影响。
+    sample_interval = float(payload.get("sample_interval_seconds", 0.0)) or 0.0
+    if sample_interval <= 0.0 and len(samples) >= 2:
+        span = float(samples[-1].get("t", 0.0)) - float(samples[0].get("t", 0.0))
+        sample_interval = span / (len(samples) - 1)
+    summary.cycle_seconds = detect_cycle_seconds(samples, sample_interval)
+    summary.cycle_drift_mb_per_min, summary.cycle_count = cycle_peak_drift_mb_per_min(
+        samples, summary.cycle_seconds, sample_interval
+    )
 
     raw_summary = payload.get("summary", {})
     if isinstance(raw_summary, dict):
         summary.teleports = int(raw_summary.get("teleports", 0))
         summary.events_forced = int(raw_summary.get("events_forced", 0))
+        summary.forced_event_starts = int(raw_summary.get("forced_event_starts", 0))
+        summary.natural_event_starts = int(raw_summary.get("natural_event_starts", 0))
+        summary.condition_met_frames = int(raw_summary.get("condition_met_frames", 0))
     return summary
 
 
@@ -231,19 +418,104 @@ def judge(
         return issues
 
     # --- 机器无关：可以当闸门 ---
-    if summary.growth_steady_mb_per_min > thresholds.max_growth_mb_per_min:
-        issues.append(
-            Issue(
-                "FAIL",
-                f"稳态内存增长 {summary.growth_steady_mb_per_min:.3f} MB/分钟，"
-                f"超过阈值 {thresholds.max_growth_mb_per_min:.3f}（泄漏？）",
+    # 泄漏的主指标是**逐周期峰值漂移**（相位无关）。
+    # 线性斜率只作参考：它对周期信号的取值取决于窗口与周期的相位对齐，
+    # 同样健康的系统能算出 ±1 MB/分钟的假斜率。
+    if summary.cycle_count >= 2:
+        if summary.cycle_drift_mb_per_min > thresholds.max_growth_mb_per_min:
+            issues.append(
+                Issue(
+                    "FAIL",
+                    f"逐周期峰值漂移 {summary.cycle_drift_mb_per_min:.3f} MB/分钟"
+                    f"（{summary.cycle_count} 个周期，周期 {summary.cycle_seconds:.0f} 秒），"
+                    f"超过阈值 {thresholds.max_growth_mb_per_min:.3f}（泄漏？）",
+                )
             )
+    else:
+        # 没有可识别的周期（跑得太短或信号不规则）→ 退回线性斜率，
+        # 但要求斜率**统计显著**（超过两倍标准误），否则只是噪声。
+        threshold = max(
+            thresholds.max_growth_mb_per_min,
+            thresholds.min_significance_sigma * summary.growth_steady_se_mb_per_min,
         )
+        if summary.growth_steady_mb_per_min > threshold:
+            issues.append(
+                Issue(
+                    "FAIL",
+                    f"内存增长 {summary.growth_steady_mb_per_min:.3f} MB/分钟"
+                    f"（标准误 {summary.growth_steady_se_mb_per_min:.3f}），"
+                    f"超过判定线 {threshold:.3f}（泄漏？）",
+                )
+            )
+        else:
+            issues.append(
+                Issue(
+                    "INFO",
+                    f"周期不足（{summary.cycle_count} 个），"
+                    f"内存增长指标按线性斜率判，标准误 ±{summary.growth_steady_se_mb_per_min:.3f} MB/分钟"
+                    "——跑长一点这个指标才可信",
+                )
+            )
     if summary.orphan_node_max > thresholds.max_orphan_nodes:
         issues.append(
             Issue(
                 "FAIL",
                 f"孤儿节点峰值 {summary.orphan_node_max}，超过阈值 {thresholds.max_orphan_nodes}",
+            )
+        )
+
+    # 自然触发路径到底有没有被测到。
+    #
+    # 「自然触发 0 次」本身**不能**当成结论：条件可能压根没凑齐。
+    # 所以长跑脚本会另外记一个「条件成立过多少帧」，
+    # 两者一对照就能分清「没机会触发」和「触发了但没成」。
+    if summary.natural_event_starts == 0 and summary.condition_met_frames > 0:
+        if summary.events_forced == 0:
+            issues.append(
+                Issue(
+                    "FAIL",
+                    f"条件成立过（{summary.condition_met_frames} 帧），却一次自然触发都没有"
+                    "——自然触发路径坏了",
+                )
+            )
+        else:
+            issues.append(
+                Issue(
+                    "INFO",
+                    f"条件成立过（{summary.condition_met_frames} 帧）但自然触发 0 次："
+                    "强制开关把自然触发盖住了，这一轮没验到自然触发路径"
+                    "（要验它请用 --event-seconds 0 另跑一轮）",
+                )
+            )
+    elif summary.events_forced == 0 and summary.natural_event_starts == 0:
+        issues.append(
+            Issue(
+                "INFO",
+                "自然触发模式下没有触发过任何事件：条件在这段时间里没凑齐",
+            )
+        )
+
+    # 尖峰：区分「系统性」与「一次性离群点」。
+    # 瞬移会让落点区块同步重建，天然产生几百毫秒的尖峰，那是代价不是缺陷；
+    # 但如果 P99 也很大，说明是系统性问题。
+    if summary.p99_worst_frame_ms > thresholds.max_systematic_spike_ms:
+        issues.append(
+            Issue(
+                "FAIL",
+                f"最差帧的 P99 达 {summary.p99_worst_frame_ms:.0f}ms，"
+                f"超过阈值 {thresholds.max_systematic_spike_ms:.0f}ms（系统性尖峰，不是个别离群点）",
+            )
+        )
+    if (
+        summary.worst_frame_ms > 3.0 * max(summary.p99_worst_frame_ms, 1.0)
+        and summary.worst_frame_ms > 1000.0
+    ):
+        issues.append(
+            Issue(
+                "INFO",
+                f"最差帧 {summary.worst_frame_ms:.0f}ms 是孤立离群点"
+                f"（P99 只有 {summary.p99_worst_frame_ms:.0f}ms）——"
+                "多半是外部进程抢占，不像游戏自身的问题",
             )
         )
 
@@ -283,6 +555,62 @@ def judge(
     return issues
 
 
+def parse_gpu_state(output: str) -> dict | None:
+    """解析 ``nvidia-smi`` 的输出。纯函数，好单测。
+
+    输出形如 ``"100, 7448, 8188"``（利用率 %, 显存占用 MB, 显存总量 MB）。
+    """
+    for line in output.strip().splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) != 3:
+            continue
+        try:
+            utilization = int(parts[0])
+            used = int(parts[1])
+            total = int(parts[2])
+        except ValueError:
+            continue
+        ratio = (used / total) if total > 0 else 0.0
+        return {
+            "utilization_pct": utilization,
+            "memory_used_mb": used,
+            "memory_total_mb": total,
+            "memory_ratio": round(ratio, 3),
+            "contended": utilization >= GPU_BUSY_UTILIZATION_PCT or ratio >= GPU_BUSY_MEMORY_RATIO,
+        }
+    return None
+
+
+def gpu_state() -> dict | None:
+    """读当前 GPU 的占用状态。读不到就返回 None（不拦任何东西）。
+
+    **为什么需要它**：帧时间基线只有在 **GPU 独占**时才有意义。
+    实测同一台机器、同一份脚本，GPU 空闲时平均 16.6 ms（60 FPS），
+    而同一时刻有别的程序占着 GPU（利用率 100%、显存 7.4/8.2 GB）时测出 31 ms——
+    差的那一倍全是**争用**，不是游戏自己的性能。
+    不检查机器状态就记基线，等于把污染过的数字钉成「正常」。
+
+    只认 nvidia-smi（NVIDIA 卡）。读不到就当没有这项检查，
+    不能因为查不到显卡就把闸门全关了。
+    """
+    try:
+        proc = subprocess.run(
+            [
+                "nvidia-smi",
+                "--query-gpu=utilization.gpu,memory.used,memory.total",
+                "--format=csv,noheader,nounits",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    return parse_gpu_state(proc.stdout)
+
+
 def load_baseline(path: Path, mode: str | None = None) -> dict | None:
     """读入库基线。
 
@@ -311,14 +639,19 @@ def resolve_baseline_path(directory: Path, mode: str) -> Path:
     return directory / "baseline.json"
 
 
-def build_baseline(summary: Summary, note: str = "") -> dict:
+def build_baseline(summary: Summary, note: str = "", machine: dict | None = None) -> dict:
     """把一次跑的结果整理成基线。"""
-    return {
+    data = {
         "schema": BASELINE_SCHEMA,
         "recorded_at": note or "2026-11-29",
         "mode": summary.mode,
         "summary": summary.to_dict(),
     }
+    if machine:
+        # 把**机器状态**也记进去：帧时间只有在 GPU 独占时才有意义，
+        # 不记下来，后来的人根本不知道这个基线是在什么条件下拍的。
+        data["machine"] = machine
+    return data
 
 
 # --- 命令行 ------------------------------------------------------------------
@@ -338,7 +671,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="入库基线；不给则按模式自动找 tools/baselines/perf/ 下的同名文件",
     )
-    parser.add_argument("--max-growth", type=float, default=None, help="稳态内存增长上限 MB/分钟")
+    parser.add_argument(
+        "--max-growth",
+        type=float,
+        default=None,
+        help="内存漂移上限 MB/分钟（逐周期峰值漂移；周期不足时退回线性斜率）",
+    )
     parser.add_argument("--max-avg-frame", type=float, default=None, help="平均帧时间上限 ms")
     parser.add_argument("--max-orphan", type=int, default=None, help="孤儿节点数上限")
     parser.add_argument(
@@ -370,10 +708,34 @@ def main(argv: list[str] | None = None) -> int:
 
     summary = summarize(payload)
 
+    # 机器状态（GPU 占用）。帧时间只在 GPU 独占时才有意义。
+    gpu = gpu_state()
+    if gpu is not None and gpu.get("contended") and summary.mode == "windowed":
+        print(
+            "[warn] GPU 正被别的程序占用：利用率 %d%%，显存 %d/%d MB——"
+            "下面的帧时间数字是被污染的，不能当作基线"
+            % (
+                gpu["utilization_pct"],
+                gpu["memory_used_mb"],
+                gpu["memory_total_mb"],
+            ),
+            file=sys.stderr,
+        )
+        if args.record:
+            print(
+                "[error] GPU 被占用时不记录基线：会把争用造成的帧时间钉成「正常」。"
+                "等 GPU 空闲了再跑一次。",
+                file=sys.stderr,
+            )
+            return 2
+
     # 基线按模式分开：无头基线的帧时间跟带窗口的没有可比性，
     # 拿错模式去比会得出毫无意义的结论。
     if args.baseline:
         baseline_path = Path(args.baseline)
+    elif args.record:
+        # 记录时一律用模式专属文件名，免得把另一种模式的基线覆盖掉。
+        baseline_path = DEFAULT_BASELINE.parent / f"baseline-{summary.mode}.json"
     else:
         baseline_path = resolve_baseline_path(DEFAULT_BASELINE.parent, summary.mode)
     baseline = load_baseline(baseline_path, summary.mode)
@@ -381,7 +743,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.record:
         baseline_path.parent.mkdir(parents=True, exist_ok=True)
         baseline_path.write_text(
-            json.dumps(build_baseline(summary), ensure_ascii=False, indent=2) + "\n",
+            json.dumps(build_baseline(summary, machine=gpu), ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
         print(f"基线已写入：{baseline_path}")
@@ -416,21 +778,40 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
         print(
-            "  内存 %.1f → %.1f MB（峰值 %.1f）｜稳态增长 %.3f MB/分钟（全程 %.3f）"
+            "  事件开始 自然 %d 次｜强制 %d 次｜条件成立 %d 帧"
+            % (
+                summary.natural_event_starts,
+                summary.forced_event_starts,
+                summary.condition_met_frames,
+            )
+        )
+        print(
+            "  内存 %.1f → %.1f MB（峰值 %.1f）｜周期漂移 %.3f MB/分钟（%d 个周期 × %.0f 秒）"
             % (
                 summary.static_mem_start_mb,
                 summary.static_mem_end_mb,
                 summary.static_mem_peak_mb,
-                summary.growth_steady_mb_per_min,
-                summary.growth_mb_per_min,
+                summary.cycle_drift_mb_per_min,
+                summary.cycle_count,
+                summary.cycle_seconds,
             )
         )
         print(
-            "  帧时间 平均 %.2fms｜P95 %.2fms｜最差 %.2fms｜孤儿节点峰值 %d"
+            "  线性斜率 %.3f MB/分钟（稳态 %.3f ± %.3f）"
+            % (
+                summary.growth_mb_per_min,
+                summary.growth_steady_mb_per_min,
+                summary.growth_steady_se_mb_per_min,
+            )
+        )
+        print(
+            "  帧时间 平均 %.2fms｜P95 %.2fms｜最差 %.2fms（P99 %.2fms｜中位 %.2fms）｜孤儿节点峰值 %d"
             % (
                 summary.avg_frame_ms,
                 summary.p95_frame_ms,
                 summary.worst_frame_ms,
+                summary.p99_worst_frame_ms,
+                summary.median_worst_frame_ms,
                 summary.orphan_node_max,
             )
         )

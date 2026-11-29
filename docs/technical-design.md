@@ -148,7 +148,7 @@ Main
 | QuestManager | 任务状态与目标推进 |
 | SaveManager | 持久化稳定 ID 对应的状态 |
 | WeatherController | 天气状态和视觉参数 |
-| AudioManager | 环境声层和空间音效 |
+| WorldAudio | 环境声层和空间音效（详见 [`audio.md`](./audio.md)） |
 
 模块之间通过信号或 EventBus 传递领域事件，避免节点路径硬编码。
 

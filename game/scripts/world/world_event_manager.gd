@@ -160,11 +160,17 @@ func _check_quest_condition(condition: Dictionary) -> bool:
 
 # ------------------------------------------------------------------ 状态流转
 
-func _start_event(definition: WorldEventDefinition) -> void:
+## `source` 记下这次是谁把事件拉起来的：`conditions` 是条件自然成立，
+## `forced` 是测试/压测强制开的。
+##
+## 这个区分不是锦上添花：**长跑脚本每 30 秒强制开一次事件，
+## 会把自然触发完全盖住**，两种来源在日志里长得一模一样时，
+## 没人能看出「自然触发到底有没有真的发生过」。
+func _start_event(definition: WorldEventDefinition, source: StringName = &"conditions") -> void:
 	_set_state(definition, State.ACTIVE)
 	_apply_effect(definition, true)
 	EventBus.world_event_started.emit(definition.event_id)
-	GameLog.info("世界事件开始", {"event": definition.event_id})
+	GameLog.info("世界事件开始", {"event": definition.event_id, "source": source})
 
 
 func _end_event(definition: WorldEventDefinition, reason: StringName) -> void:
@@ -266,7 +272,7 @@ func conditions_met_for(event_id: StringName) -> bool:
 func force_start(event_id: StringName) -> bool:
 	for definition in _definitions:
 		if definition != null and definition.event_id == event_id:
-			_start_event(definition)
+			_start_event(definition, &"forced")
 			return true
 	return false
 

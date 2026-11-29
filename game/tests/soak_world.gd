@@ -19,10 +19,16 @@ extends Node
 ##    「事件开始时造对象、结束时必须释放」是泄漏的头号嫌疑；
 ## 4. 每 `--sample-seconds` 采样一次内存、对象数、帧时间。
 ##
+## `--event-seconds 0` 表示**不强制开关事件**，让事件只按条件自然发生。
+## 这一档必须留着：强制开关会把「条件成立 → 事件自动开始」这条路径
+## 完全盖住（事件一直处于 ACTIVE，根本轮不到自然触发），
+## 于是长跑报告里「自然触发 0 次」看着像正常，其实是**根本没测到**。
+##
 ## 它**不判定**。阈值与基线判定在 `tools/perf_baseline.py`——
 ## 那边才有阈值和单测，这边只负责测量并写 JSON。
 ##
-## 退出码：0 = 跑完并写出了 JSON；2 = 用法错误；3 = 看门狗超时。
+## 退出码：0 = 跑完并写出了 JSON；1 = 区域触发器接线有问题（功能静默失效）；
+## 2 = 用法错误；3 = 看门狗超时。
 ##
 ## 注意：**无头模式测不出渲染帧率**。`--headless` 用的是空渲染器，
 ## 帧时间只反映游戏逻辑与流式加载的开销。30 FPS 那条退出条件要用带窗口的跑法验。
@@ -80,6 +86,9 @@ var _route_index := 0
 var _weather_index := 0
 var _event_phase := 0
 
+## 区域触发器的接线自检结果。整轮只查一次。
+var _wiring: Array[Dictionary] = []
+
 var _window_frames := 0
 var _window_total_usec := 0
 var _window_worst_usec := 0
@@ -90,6 +99,20 @@ var _last_event_at := 0.0
 var _events_forced := 0
 var _teleports := 0
 var _finished := false
+
+## 强制开关事件时置真，用来把「强制开始」和「自然开始」分开计数。
+##
+## `force_start` 内部是**同步**发信号的（`_start_event` 里直接 emit），
+## 所以这里在调用前后包一层就能准确区分，不用去猜。
+var _forcing := false
+var _forced_starts := 0
+var _natural_starts := 0
+
+## 「条件成立过多少帧」。
+##
+## 光看「自然触发 0 次」没法下结论——条件可能压根没凑齐。
+## 记下条件成立过的帧数，才能把「没机会触发」和「触发了但没成」分开。
+var _condition_met_frames := 0
 
 
 func _ready() -> void:
@@ -116,6 +139,10 @@ func _ready() -> void:
 
 	# 长跑不测操作手感，关掉玩家物理，改由脚本驱动位置。
 	_player.set_physics_process(false)
+
+	# 分开统计「强制开始」与「自然开始」。两者在旧日志里长得一模一样，
+	# 根本分不出自然触发到底有没有发生过。
+	EventBus.world_event_started.connect(_on_world_event_started)
 
 	print("=== 长跑稳定性测试 ===")
 	print("时长 %.1f 分钟｜预热 %.1f 秒｜采样 %.1f 秒｜瞬移 %.1f 秒｜事件 %.1f 秒｜天气 %.1f 秒" % [
@@ -162,10 +189,20 @@ func _run() -> void:
 
 		if measure_elapsed - float(_samples.size()) * _sample_seconds >= _sample_seconds:
 			_sample(measure_elapsed)
-
+			# 每采一个样就落一次盘：**中途被打断也不至于丢掉已采到的数据**。
+			# （原来只在整轮结束时写一次，中途崩了就什么都没了。）
+			_write_json(measure_elapsed)
+		_finished = true
+	# 接线自检放在**最后**：预热把整张地图走完了，
+	# 这时候世界的区域触发器一定已经加载出来。
+	_check_wiring()
 	_write_json(measure_elapsed)
-	_finished = true
-	get_tree().quit(0)
+	if _wiring.is_empty():
+		get_tree().quit(0)
+	else:
+		# 区域触发器没接好 = 那个区域从来不会触发 = 功能静默失效。
+		# 这条必须让退出码反映出来，不能只打一行警告就放过。
+		get_tree().quit(1)
 
 
 ## 每帧推进：朝当前路点走、按节奏瞬移、轮换天气与事件。
@@ -200,20 +237,44 @@ func _drive(elapsed: float, warmup: bool) -> void:
 		if _weather != null:
 			_weather.set_weather(weather_id)
 
+	# 记一下条件有没有成立过（每帧查，开销可以忽略）。
+	#
+	# 这一项是「自然触发 0 次」的**对照项**：只有它才能区分
+	# 「条件根本没凑齐」和「条件凑齐了但事件没起来」。
+	if _events != null:
+		if _events.conditions_met_for(&"night_bloom"):
+			_condition_met_frames += 1
+		if _events.conditions_met_for(&"creek_surge"):
+			_condition_met_frames += 1
+
 	# 事件开合：交替开关两个事件，逼出「开始时造对象、结束时释放」这条路径。
 	#
 	# 频率必须受控——早期版本把它写在了每帧里，一分钟触发了 1652 次，
 	# 那不是「压测」，那是「自己制造事件风暴」。
-	if _events != null and elapsed - _last_event_at >= _event_seconds:
+	#
+	# `--event-seconds 0` = 完全不强制，让事件只按条件自然发生。
+	# 这一档是验「自然触发路径」的唯一办法：事件被强制开着的时候，
+	# 它一直处于 ACTIVE，管理器根本没有机会走 IDLE → 条件成立 → 开始。
+	if _events != null and _event_seconds > 0.0 and elapsed - _last_event_at >= _event_seconds:
 		_last_event_at = elapsed
 		_event_phase += 1
 		if _event_phase % 2 == 0:
+			_forcing = true
 			_events.force_start(&"night_bloom")
 			_events.force_start(&"creek_surge")
+			_forcing = false
 			_events_forced += 2
 		else:
 			_events.force_end(&"night_bloom", &"soak")
 			_events.force_end(&"creek_surge", &"soak")
+
+
+## 事件开始的回调：区分是脚本强制开的，还是条件自然成立的。
+func _on_world_event_started(_event_id: StringName) -> void:
+	if _forcing:
+		_forced_starts += 1
+	else:
+		_natural_starts += 1
 
 
 ## 把玩家放到地面上的目标位置。
@@ -235,7 +296,7 @@ func _sample(elapsed: float) -> void:
 		"orphan_node_count": int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)),
 		"render_objects": int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)),
 		"render_primitives": int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
-		"video_mem_mb": Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED),
+		"video_mem_mb": Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / BYTES_PER_MB,
 		"avg_frame_ms": float(_window_total_usec) / float(frames) / 1000.0,
 		"worst_frame_ms": float(_window_worst_usec) / 1000.0,
 		"frames": _window_frames,
@@ -247,11 +308,6 @@ func _sample(elapsed: float) -> void:
 
 
 func _write_json(elapsed: float) -> void:
-	var wiring := _verify_wiring()
-	if not wiring.is_empty():
-		for problem: Dictionary in wiring:
-			print("[warn] %s：%s" % [str(problem.get("location_id", "?")), str(problem.get("issue", ""))])
-
 	var payload: Dictionary = {
 		"schema": "perf-soak/1",
 		"mode": "headless" if DisplayServer.get_name() == "headless" else "windowed",
@@ -262,9 +318,12 @@ func _write_json(elapsed: float) -> void:
 		"summary": {
 			"teleports": _teleports,
 			"events_forced": _events_forced,
+			"forced_event_starts": _forced_starts,
+			"natural_event_starts": _natural_starts,
+			"condition_met_frames": _condition_met_frames,
 			"sample_count": _samples.size(),
 		},
-		"world_wiring": wiring,
+		"world_wiring": _wiring,
 	}
 
 	var path := _resolve_out_path(_out_path)
@@ -285,6 +344,21 @@ func _write_json(elapsed: float) -> void:
 	file.store_string(JSON.stringify(payload, "  "))
 	file.close()
 	print("长跑结果已写入：%s" % ProjectSettings.globalize_path(path))
+
+
+## 跑一次接线自检，并把结果记下来。
+##
+## 整轮只查一次：它要遍历整棵场景树，没必要反复做。
+func _check_wiring() -> void:
+	_wiring = _verify_wiring()
+	for problem: Dictionary in _wiring:
+		print("[warn] %s：%s（%s）" % [
+			str(problem.get("location_id", "?")),
+			str(problem.get("issue", "")),
+			str(problem.get("path", "")),
+		])
+	if not _wiring.is_empty():
+		push_error("区域触发器接线有问题：%d 处" % _wiring.size())
 
 
 ## 检查世界里的区域触发器是不是都接好了。
@@ -363,6 +437,7 @@ func _parse_args(args: PackedStringArray) -> void:
 				+ "[--minutes <分钟>] [--warmup-seconds <秒>] [--sample-seconds <秒>] "
 				+ "[--hop-seconds <秒>] [--event-seconds <秒>] [--weather-seconds <秒>] "
 				+ "[--out <路径>]")
+			print("  --event-seconds 0 = 不强制开关事件，只让事件按条件自然发生")
 			get_tree().quit(0)
 			return
 		if token.begins_with("--") and index + 1 < args.size():

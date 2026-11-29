@@ -31,6 +31,9 @@ var _blocker: CollisionShape3D = null
 func _ready() -> void:
 	_target_level = base_level
 	add_to_group(&"world_event_effect")
+	# 溪水声的**空间音源**按这个分组定位。
+	# 写分组而不是写死坐标：场景挪位置时声音跟着走。
+	add_to_group(&"creek_water")
 	_build_blocker()
 
 

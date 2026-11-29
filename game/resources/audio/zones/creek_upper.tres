@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="AudioZone" format=3]
+
+[ext_resource type="Script" path="res://scripts/audio/audio_layer.gd" id="1_pnyt2"]
+[ext_resource type="AudioStream" path="res://assets/generated/audio/creek_upper.wav" id="2_64mcq"]
+[ext_resource type="Script" path="res://scripts/audio/audio_zone.gd" id="3_tjd7l"]
+
+[sub_resource type="Resource" id="Resource_a77us"]
+script = ExtResource("1_pnyt2")
+layer_id = &"creek_upper"
+zone_id = &"creek_upper"
+stream = ExtResource("2_64mcq")
+volume_db = -0.30000000000000004
+spatial = true
+max_distance = 85.0
+unit_size = 20.0
+
+[resource]
+script = ExtResource("3_tjd7l")
+zone_id = &"creek_upper"
+global_gain_db = -2.0
+layers = Array[ExtResource("1_pnyt2")]([SubResource("Resource_a77us")])

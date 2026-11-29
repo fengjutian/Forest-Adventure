@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="AudioZone" format=3]
+
+[ext_resource type="Script" path="res://scripts/audio/audio_layer.gd" id="1_stbnt"]
+[ext_resource type="AudioStream" path="res://assets/generated/audio/station_creak.wav" id="2_hfpve"]
+[ext_resource type="Script" path="res://scripts/audio/audio_zone.gd" id="3_lu2vc"]
+
+[sub_resource type="Resource" id="Resource_71tc0"]
+script = ExtResource("1_stbnt")
+layer_id = &"station_creak"
+zone_id = &"ranger_station"
+stream = ExtResource("2_hfpve")
+volume_db = -9.1
+
+[resource]
+script = ExtResource("3_lu2vc")
+zone_id = &"ranger_station"
+global_gain_db = -3.0
+layers = Array[ExtResource("1_stbnt")]([SubResource("Resource_71tc0")])

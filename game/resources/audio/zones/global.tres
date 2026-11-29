@@ -1,0 +1,58 @@
+[gd_resource type="Resource" script_class="AudioZone" format=3]
+
+[ext_resource type="Script" path="res://scripts/audio/audio_layer.gd" id="1_g4yxs"]
+[ext_resource type="AudioStream" path="res://assets/generated/audio/wind_forest.wav" id="2_yjp5d"]
+[ext_resource type="AudioStream" path="res://assets/generated/audio/pines.wav" id="3_kpubd"]
+[ext_resource type="AudioStream" path="res://assets/generated/audio/birds.wav" id="4_qk56y"]
+[ext_resource type="AudioStream" path="res://assets/generated/audio/night_insects.wav" id="5_w7a6a"]
+[ext_resource type="AudioStream" path="res://assets/generated/audio/rain.wav" id="6_fw3d7"]
+[ext_resource type="AudioStream" path="res://assets/generated/audio/creek.wav" id="7_kmki6"]
+[ext_resource type="Script" path="res://scripts/audio/audio_zone.gd" id="8_c4svw"]
+
+[sub_resource type="Resource" id="Resource_vjxaq"]
+script = ExtResource("1_g4yxs")
+layer_id = &"wind_forest"
+stream = ExtResource("2_yjp5d")
+volume_db = -2.8000000000000003
+
+[sub_resource type="Resource" id="Resource_0si8o"]
+script = ExtResource("1_g4yxs")
+layer_id = &"pines"
+stream = ExtResource("3_kpubd")
+volume_db = -5.2
+
+[sub_resource type="Resource" id="Resource_dheko"]
+script = ExtResource("1_g4yxs")
+layer_id = &"birds"
+stream = ExtResource("4_qk56y")
+volume_db = -8.6
+condition = &"day"
+
+[sub_resource type="Resource" id="Resource_e2bxp"]
+script = ExtResource("1_g4yxs")
+layer_id = &"night_insects"
+stream = ExtResource("5_w7a6a")
+volume_db = -9.0
+condition = &"night"
+
+[sub_resource type="Resource" id="Resource_daujt"]
+script = ExtResource("1_g4yxs")
+layer_id = &"rain"
+stream = ExtResource("6_fw3d7")
+volume_db = -0.2
+condition = &"rain"
+
+[sub_resource type="Resource" id="Resource_8ep24"]
+script = ExtResource("1_g4yxs")
+layer_id = &"creek"
+stream = ExtResource("7_kmki6")
+volume_db = -0.1
+spatial = true
+position_from_group = &"creek_water"
+max_distance = 70.0
+unit_size = 16.0
+
+[resource]
+script = ExtResource("8_c4svw")
+zone_id = &"global"
+layers = Array[ExtResource("1_g4yxs")]([SubResource("Resource_vjxaq"), SubResource("Resource_0si8o"), SubResource("Resource_dheko"), SubResource("Resource_e2bxp"), SubResource("Resource_daujt"), SubResource("Resource_8ep24")])

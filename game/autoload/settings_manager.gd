@@ -29,6 +29,7 @@ func load_settings() -> void:
 	var config := ConfigFile.new()
 	if config.load(SETTINGS_PATH) != OK:
 		GameLog.warn("设置文件不存在，使用默认值", {"path": SETTINGS_PATH})
+		_apply_master_volume()
 		save_settings()
 		return
 
@@ -37,6 +38,9 @@ func load_settings() -> void:
 	master_volume = float(config.get_value(SECTION, "master_volume", DEFAULT_MASTER_VOLUME))
 	invert_y = bool(config.get_value(SECTION, "invert_y", false))
 	third_person = bool(config.get_value(SECTION, "third_person", DEFAULT_THIRD_PERSON))
+	# **读出来就得用上**：只读不应用的话，存档里的音量在启动时会被忽略，
+	# 玩家改完音量重启，游戏又变回引擎默认的满音量。
+	_apply_master_volume()
 	settings_changed.emit()
 
 
@@ -69,9 +73,17 @@ func set_field_of_view(value: float) -> void:
 
 func set_master_volume(value: float) -> void:
 	master_volume = clampf(value, 0.0, 1.0)
-	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(master_volume, 0.0001)))
+	_apply_master_volume()
 	save_settings()
 	settings_changed.emit()
+
+
+## 把主音量写到总线 0（Master）。
+##
+## 音量 0 时不能写成 -inf（`linear_to_db(0)`），总线会变成静音且不可恢复；
+## 用一个极小的下限代替，实际听感一样，但总线始终可用。
+func _apply_master_volume() -> void:
+	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(master_volume, 0.0001)))
 
 
 func set_invert_y(value: bool) -> void:

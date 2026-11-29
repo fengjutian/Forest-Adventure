@@ -1,0 +1,35 @@
+[gd_resource type="Resource" script_class="AudioZone" format=3]
+
+[ext_resource type="Script" path="res://scripts/audio/audio_layer.gd" id="1_myhlu"]
+[ext_resource type="AudioStream" path="res://assets/generated/audio/campfire.wav" id="2_7fhg6"]
+[ext_resource type="AudioStream" path="res://assets/generated/audio/generator.wav" id="3_xupqo"]
+[ext_resource type="AudioStream" path="res://assets/generated/audio/drips.wav" id="4_gmvjo"]
+[ext_resource type="Script" path="res://scripts/audio/audio_zone.gd" id="5_wxg2y"]
+
+[sub_resource type="Resource" id="Resource_w3nql"]
+script = ExtResource("1_myhlu")
+layer_id = &"campfire"
+zone_id = &"camp"
+stream = ExtResource("2_7fhg6")
+volume_db = 11.4
+
+[sub_resource type="Resource" id="Resource_fglt7"]
+script = ExtResource("1_myhlu")
+layer_id = &"generator"
+zone_id = &"camp"
+stream = ExtResource("3_xupqo")
+volume_db = -18.400000000000002
+
+[sub_resource type="Resource" id="Resource_bs4qs"]
+script = ExtResource("1_myhlu")
+layer_id = &"drips"
+zone_id = &"camp"
+stream = ExtResource("4_gmvjo")
+volume_db = -2.6
+condition = &"rain"
+
+[resource]
+script = ExtResource("5_wxg2y")
+zone_id = &"camp"
+global_gain_db = -4.0
+layers = Array[ExtResource("1_myhlu")]([SubResource("Resource_w3nql"), SubResource("Resource_fglt7"), SubResource("Resource_bs4qs")])

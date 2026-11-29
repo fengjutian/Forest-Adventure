@@ -77,6 +77,7 @@ func _ready() -> void:
 	_test_backup()
 	_test_world_seed_scoping()
 	await _test_m2_content()
+	await _test_audio()
 	_test_navigation_panels()
 	_test_pause_and_settings()
 	_test_ranger_station()
@@ -1117,6 +1118,7 @@ func _test_m2_content() -> void:
 	await _test_guardian()
 	await _test_hidden_location()
 	await _test_world_events()
+	await _test_natural_event_trigger()
 	_test_m2_save_fields()
 
 
@@ -1285,6 +1287,224 @@ func _test_world_events() -> void:
 	# 主线不受涨水影响：营地到守林站的路不经过涉水点
 	var cache := _find_interactable_by_id(&"east_bank_cache")
 	_assert(cache != null, "东岸的猎人补给堆在场景里（涨水关掉的捷径终点）")
+
+
+## 世界事件的**自然触发**路径：条件成立 → 管理器自己把事件拉起来。
+##
+## 这条路径以前**从来没被测过**，三处都绕开了它：
+## - 冒烟测试只验 `conditions_met_for`（条件求值），而且区域信号是伪造的；
+## - 效果验证用 `force_start`，等于把「自动开始」这一步整个跳过去；
+## - 长跑脚本每 30 秒强制开一次事件，事件一直处于 ACTIVE，
+##   管理器根本没有机会走 IDLE → 条件成立 → 开始。
+##
+## 于是「区域检测坏掉」这种问题**不会让任何测试变红**——
+## `creek_upper` 的碰撞体曾经就没挂上，冒烟测试却一直是绿的。
+func _test_natural_event_trigger() -> void:
+	var manager := get_tree().get_first_node_in_group(&"world_event_manager") as WorldEventManager
+	if manager == null:
+		return
+	var time_node := get_tree().get_first_node_in_group(&"time_of_day") as TimeOfDay
+	if time_node == null:
+		return
+
+	# 把时间**锁在夜里**。不锁的话 TimeOfDay 每帧都会把 GameState 的时间
+	# 写回自己的循环值，我设的 22:00 下一帧就没了。
+	var was_locked := time_node.time_locked
+	var was_minutes := time_node.locked_minutes
+	time_node.time_locked = true
+	time_node.locked_minutes = 22.0 * 60.0
+	time_node.set_minutes(22.0 * 60.0)
+
+	GameState.weather_id = &"clear"
+	EventBus.location_entered.emit(&"creek_upper")
+
+	# 回到 IDLE：上一条用例 force_end 之后事件进了冷却，
+	# 而 `night_bloom` 的冷却是 480 分钟，不重置就永远轮不到自然触发。
+	GameState.set_world_event_state(&"night_bloom", {"state": 0})
+
+	# 等管理器自己的求值循环跑一轮（`eval_interval` 是 0.5 秒）。
+	await get_tree().create_timer(0.9).timeout
+	var state := int(GameState.get_world_event_state(&"night_bloom").get("state", -1))
+	_assert(state == 1,
+		"夜间 + 晴天 + 在溪谷上游 → 管理器自己触发了夜间发光（自然触发路径）")
+
+	# 收尾：恢复现场，别影响后面的存档用例。
+	manager.force_end(&"night_bloom", &"test")
+	EventBus.location_exited.emit(&"creek_upper")
+	time_node.time_locked = was_locked
+	time_node.locked_minutes = was_minutes
+
+
+## 环境声层：素材、循环、分区、天气、昼夜、空间音源。
+##
+## **区域这一段走真实检测路径**：玩家出生点就在营地的触发器里，
+## 所以「进了营地」这件事是 Area3D 自己检测出来的，不是伪造的信号。
+## 伪造 `EventBus.location_entered.emit(...)` 只能测「音频怎么响应信号」，
+## 测不到「区域到底会不会被触发」——
+## `creek_upper` 的碰撞体曾经就没挂上，而伪造信号的用例一直是绿的
+## （docs/performance-and-stability.md §7.1）。
+func _test_audio() -> void:
+	var audio := get_tree().get_first_node_in_group(&"world_audio") as WorldAudio
+	_assert(audio != null, "WorldAudio 已挂载")
+	if audio == null:
+		return
+
+	_test_audio_sources(audio)
+	await _test_audio_spatial_source(audio)
+	await _test_audio_weather(audio)
+	await _test_audio_day_night(audio)
+	await _test_audio_zones(audio)
+	_test_audio_master_volume()
+
+
+## 每一层都要有素材，而且素材必须在循环。
+##
+## 「素材不在」和「素材不循环」都是静默失效：
+## 前者那一层永远没声音，后者每 8 秒硬切一次、接缝处「咔」一下。
+func _test_audio_sources(audio: WorldAudio) -> void:
+	_assert(audio.zone_count() >= 5,
+		"音频分区全部加载（%d 个）" % audio.zone_count())
+	var missing: Array[String] = []
+	var not_looping: Array[String] = []
+	for layer_id in audio.layer_ids():
+		if not audio.layer_has_source(layer_id):
+			missing.append(String(layer_id))
+		if not audio.layer_loops(layer_id):
+			not_looping.append(String(layer_id))
+	_assert(missing.is_empty(), "每一层都有音源（缺：%s）" % ", ".join(missing))
+	_assert(not_looping.is_empty(),
+		"每一层的素材都在循环（没循环：%s）" % ", ".join(not_looping))
+
+
+## 溪水声是空间音源，位置从 `creek_water` 分组解析——
+## 写死坐标的话，场景挪一下声音就不在水边了。
+func _test_audio_spatial_source(audio: WorldAudio) -> void:
+	_assert(audio.layer_is_spatial(&"creek"), "溪水声是空间音源")
+	var water := _find_creek_water()
+	if water == null:
+		_fail("场景里找不到溪流水面，无法验证空间音源定位")
+		return
+	# 位置是「第一次真正要响的时候」才解析的，得等它开始播。
+	for i in 30:
+		await get_tree().process_frame
+		if audio.layer_position(&"creek").distance_to(water.global_position) < 0.5:
+			break
+	var distance := audio.layer_position(&"creek").distance_to(water.global_position)
+	_assert(distance < 0.5,
+		"溪水声钉在溪流水面上（偏差 %.2f m）" % distance)
+
+
+## 天气驱动的层：下雨才有雨声。
+func _test_audio_weather(audio: WorldAudio) -> void:
+	var weather := get_tree().get_first_node_in_group(&"weather_controller") as WeatherController
+	_assert(weather != null, "天气控制器已挂载")
+	if weather == null:
+		return
+	var was_locked := weather.weather_locked
+	var original := weather.current_weather
+	weather.weather_locked = false
+	weather.set_weather(&"rain")
+	await get_tree().process_frame
+	_assert(audio.layer_wants_audio(&"rain"), "下雨 → 雨声层开始响")
+	weather.set_weather(&"clear")
+	await get_tree().process_frame
+	_assert(not audio.layer_wants_audio(&"rain"), "雨停 → 雨声层不再响")
+	weather.set_weather(original)
+	weather.weather_locked = was_locked
+
+
+## 昼夜驱动的层：白天有林鸟，夜里换成虫鸣。
+func _test_audio_day_night(audio: WorldAudio) -> void:
+	var time_node := get_tree().get_first_node_in_group(&"time_of_day") as TimeOfDay
+	_assert(time_node != null, "昼夜控制器已挂载")
+	if time_node == null:
+		return
+	var was_locked := time_node.time_locked
+	var was_minutes := time_node.locked_minutes
+	# 锁住时间。不锁的话 TimeOfDay 每帧都会把 GameState 的时间写回自己的值。
+	time_node.time_locked = true
+	time_node.set_minutes(22.0 * 60.0)
+	await get_tree().process_frame
+	_assert(audio.layer_wants_audio(&"night_insects"), "夜晚 → 夜虫层开始响")
+	_assert(not audio.layer_wants_audio(&"birds"), "夜晚 → 林鸟层不再响")
+	time_node.set_minutes(12.0 * 60.0)
+	await get_tree().process_frame
+	_assert(audio.layer_wants_audio(&"birds"), "白天 → 林鸟层开始响")
+	_assert(not audio.layer_wants_audio(&"night_insects"), "白天 → 夜虫层不再响")
+	time_node.time_locked = was_locked
+	time_node.locked_minutes = was_minutes
+
+
+## 分区：进营地 → 营地的层响、全局层被压低；走出去 → 复原。
+##
+## 这一段**不伪造信号**：靠把玩家挪进 / 挪出触发器，
+## 让 Area3D 自己报 `location_entered` / `location_exited`。
+func _test_audio_zones(audio: WorldAudio) -> void:
+	# 每个区域触发器都得有碰撞体。
+	# 没有碰撞体的 Area3D 永远不会触发——那种坏法不会有任何测试变红。
+	for node in get_tree().get_nodes_in_group(&"location_trigger"):
+		var trigger := node as LocationTrigger
+		if trigger == null:
+			continue
+		var shapes := 0
+		for child in trigger.get_children():
+			var shape := child as CollisionShape3D
+			if shape != null and not shape.disabled and shape.shape != null:
+				shapes += 1
+		_assert(shapes > 0,
+			"区域 '%s' 的触发器挂了可用的碰撞体" % trigger.location_id)
+
+	# 玩家出生就在营地里 → 这时音频已经知道玩家在营地了。
+	_assert(audio.active_locations().has(&"camp"),
+		"玩家出生在营地里 → 触发器真的报了 location_entered（真实检测路径）")
+	_assert(audio.layer_wants_audio(&"campfire"), "营地里营火声在响")
+	# 「该响」和「真的在播」是两回事：音量算对了但播放器没启动，一样是哑的。
+	_assert(audio.layer_is_playing(&"campfire"), "营火声真的在播（播放器已启动）")
+	var camp_gain := audio.zone_gain_db(&"camp")
+	_assert(is_equal_approx(audio.layer_target_db(&"wind_forest"),
+			audio.layer_base_db(&"wind_forest") + camp_gain),
+		"营地里全局层被压低 %.1f dB" % camp_gain)
+
+	# 走出营地（挪到触发器盒子外面，但还在营地附近，不动地形）。
+	var saved_transform := _player.global_transform
+	_player.global_position = Vector3(26.0, 2.0, 0.0)
+	_player.velocity = Vector3.ZERO
+	for i in 8:
+		await get_tree().physics_frame
+	_assert(not audio.active_locations().has(&"camp"),
+		"走出营地 → 触发器报了 location_exited（真实检测路径）")
+	_assert(not audio.layer_wants_audio(&"campfire"), "离开营地后营火声不再响")
+	_assert(is_equal_approx(audio.layer_target_db(&"wind_forest"),
+			audio.layer_base_db(&"wind_forest")),
+		"离开营地后全局层不再被压低")
+
+	# 走回营地。
+	_player.global_position = Vector3(0.0, 2.0, 8.0)
+	_player.velocity = Vector3.ZERO
+	for i in 8:
+		await get_tree().physics_frame
+	_assert(audio.active_locations().has(&"camp"), "走回营地 → 重新触发 location_entered")
+	_assert(audio.layer_wants_audio(&"campfire"), "走回营地后营火声又响起来")
+	_assert(audio.layer_is_playing(&"campfire"), "走回营地后营火声真的在播")
+
+	# 交叉淡化：音量是渐变的，不是啪地一下跳到目标。
+	var before := audio.layer_current_db(&"campfire")
+	for i in 10:
+		await get_tree().process_frame
+	var after := audio.layer_current_db(&"campfire")
+	_assert(after > before,
+		"营火声在交叉淡化（音量从 %.1f 升到 %.1f dB）" % [before, after])
+
+	_player.global_transform = saved_transform
+	_player.velocity = Vector3.ZERO
+
+
+## 存档里的主音量必须在启动时就生效。
+## 之前 `load_settings()` 只读不应用，玩家改完音量重启就变回引擎默认。
+func _test_audio_master_volume() -> void:
+	var expected := linear_to_db(maxf(SettingsManager.master_volume, 0.0001))
+	_assert(is_equal_approx(AudioServer.get_bus_volume_db(0), expected),
+		"存档里的主音量已经应用到总线（%.2f dB）" % expected)
 
 
 ## 新增的两段存档字段。

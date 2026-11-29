@@ -69,6 +69,11 @@ jobs:
       - name: 场景 parent 路径扫描
         run: python tools/scan_scene_parents.py
 
+      # 音频资产一致性：清单 / 文件 / 分区表 / 导入预设四者要对得上。
+      # 抓的是「声明了但其实没生效」——素材不在了、循环被关了、响度补偿没跟上。
+      - name: 音频资产校验
+        run: python tools/check_audio_assets.py
+
       # 不装 Blender，所以需要 Blender 的用例自动跳过（它们本来就 skip 而不是 fail）。
       # 这一层跑的是纯逻辑：种子派生、schema 校验、预算、manifest 读写、夹具。
       - name: 单测
@@ -123,6 +128,12 @@ jobs:
       # 检查器自带 60 秒看门狗；timeout 是第二层保险（脚本加载失败时它自己不会退）。
       - name: Godot 导入资源
         run: timeout 600 "${GODOT_EXE}" --headless --path game --import
+
+      # 音频资源一致性：分区表（zones.json）与生成的 .tres 必须对得上，
+      # 每一层的素材都得在、都得在循环、响度补偿都得跟上素材的响度。
+      # **必须在导入之后跑**：它要加载导入后的 .sample 才能查循环区间。
+      - name: 音频资源校验
+        run: timeout 300 "${GODOT_EXE}" --headless --path game --script res://tools/validate_audio.gd
 
       # 真产物必须零 P0 / 零 P1。退出码 0 才算过。
       - name: 导入检查器（真实产物应零 P0/P1）
@@ -236,6 +247,10 @@ jobs:
       # 跟视觉回归一样的道理。真正的闸门在本地跑。
       # 外层的 timeout 是墙钟上限：脚本解析失败时场景没有退出逻辑，
       # 没有它 Godot 会带着空窗口一直转到 job 超时。
+      #
+      # 但长跑脚本的**退出码**仍然是有效的闸门：区域触发器接线有问题
+      # （碰撞体没挂上 = 那个区域永远不会触发 = 功能静默失效）时退出码是 1，
+      # 这一类不用 `|| true` 兜。
       - name: 长跑
         run: |
           timeout 600 "${GODOT_EXE}" --headless --path game res://tests/soak_world.tscn -- \

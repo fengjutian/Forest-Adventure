@@ -128,7 +128,7 @@ def test_memory_leak_fails() -> None:
     samples = [_sample(float(i * 10), 100.0 + 2.0 * i) for i in range(20)]
     summary = perf.summarize(_payload(samples))
     issues = perf.judge(summary, perf.Thresholds())
-    assert any(i.level == "FAIL" and "内存增长" in i.message for i in issues)
+    assert any(i.level == "FAIL" and "泄漏" in i.message for i in issues)
 
 
 def test_orphan_node_spike_fails() -> None:
@@ -214,7 +214,104 @@ def test_realistic_leak_fails() -> None:
     samples = _cyclic_samples(drift_mb_per_min=1.5)
     summary = perf.summarize(_payload(samples, mode="headless"))
     issues = perf.judge(summary, perf.Thresholds())
-    assert any(i.level == "FAIL" and "内存增长" in i.message for i in issues)
+    assert any(i.level == "FAIL" and "泄漏" in i.message for i in issues)
+
+
+def test_cycle_drift_of_linear_ramp_equals_slope() -> None:
+    """纯线性增长时，「逐周期峰值漂移」必须等于真实斜率。
+
+    这条守的是**时间归一化**：早先按整段跨度归一化，
+    首尾三分之一的中位数其实落在各自那段的中点——
+    两个中点之间的距离只有跨度的三分之二，
+    于是真实斜率被系统性低估约三分之一，阈值也跟着被放宽。
+    """
+    rate = 2.0  # MB/分钟
+    samples = [
+        _sample(float(i * 10), 100.0 + rate * (float(i) * 10.0 / 60.0)) for i in range(120)
+    ]
+    summary = perf.summarize(_payload(samples, mode="headless"))
+    assert summary.cycle_count >= 2
+    assert summary.cycle_drift_mb_per_min == pytest.approx(rate, rel=0.05)
+
+
+def test_natural_trigger_missing_fails_when_conditions_were_met() -> None:
+    """条件成立过却一次自然触发都没有 → 必须判 FAIL。
+
+    只看「自然触发 0 次」没法下结论——条件可能压根没凑齐。
+    有了「条件成立过多少帧」这个对照项，才能把两种情况分开。
+    """
+    samples = _flat_samples(30)
+    payload = _payload(samples, mode="headless")
+    payload["summary"]["events_forced"] = 0
+    payload["summary"]["natural_event_starts"] = 0
+    payload["summary"]["condition_met_frames"] = 120
+    summary = perf.summarize(payload)
+    issues = perf.judge(summary, perf.Thresholds())
+    assert any(i.level == "FAIL" and "自然触发" in i.message for i in issues)
+
+
+def test_forced_run_reports_masked_natural_trigger_as_info() -> None:
+    """强制开关会把自然触发盖住——这种情况只报 INFO，不该当失败。"""
+    samples = _flat_samples(30)
+    payload = _payload(samples, mode="headless")
+    payload["summary"]["events_forced"] = 40
+    payload["summary"]["natural_event_starts"] = 0
+    payload["summary"]["condition_met_frames"] = 120
+    summary = perf.summarize(payload)
+    issues = perf.judge(summary, perf.Thresholds())
+    assert [i for i in issues if i.level == "FAIL"] == []
+    assert any(i.level == "INFO" and "盖住" in i.message for i in issues)
+
+
+def test_natural_mode_without_met_conditions_is_only_info() -> None:
+    """条件一次都没成立过 → 只是覆盖不足，不能当成故障。"""
+    samples = _flat_samples(30)
+    payload = _payload(samples, mode="headless")
+    payload["summary"]["events_forced"] = 0
+    payload["summary"]["natural_event_starts"] = 0
+    payload["summary"]["condition_met_frames"] = 0
+    summary = perf.summarize(payload)
+    issues = perf.judge(summary, perf.Thresholds())
+    assert [i for i in issues if i.level == "FAIL"] == []
+    assert any(i.level == "INFO" for i in issues)
+
+
+# --- 机器状态（GPU 争用）----------------------------------------------------
+
+
+def test_parse_gpu_state_marks_busy_gpu_as_contended() -> None:
+    """GPU 被别的程序占满时必须被认出来。
+
+    实测：同一台机器、同一份脚本，GPU 空闲 16.6 ms、被占满 31 ms。
+    不认出来的话，被污染的数字会被当成基线钉住。
+    """
+    state = perf.parse_gpu_state("100, 7448, 8188")
+    assert state is not None
+    assert state["utilization_pct"] == 100
+    assert state["memory_used_mb"] == 7448
+    assert state["contended"] is True
+
+
+def test_parse_gpu_state_marks_idle_gpu_as_clean() -> None:
+    state = perf.parse_gpu_state("3, 410, 8188")
+    assert state is not None
+    assert state["contended"] is False
+
+
+def test_parse_gpu_state_handles_garbage() -> None:
+    """读不到显卡信息时不能当成「干净」以外的任何东西，也不能崩。"""
+    assert perf.parse_gpu_state("") is None
+    assert perf.parse_gpu_state("N/A, N/A, N/A") is None
+    assert perf.parse_gpu_state("无法识别的输出") is None
+
+
+def test_baseline_records_machine_state() -> None:
+    """基线里要带上机器状态——否则后来的人不知道这数字是在什么条件下拍的。"""
+    baseline = perf.build_baseline(
+        perf.summarize(_payload(_flat_samples(10), mode="windowed")),
+        machine={"utilization_pct": 0, "contended": False},
+    )
+    assert baseline["machine"]["utilization_pct"] == 0
 
 
 def test_swing_alone_is_not_treated_as_leak() -> None:
@@ -309,10 +406,35 @@ def test_main_exit_codes(tmp_path: Path, capsys) -> None:
     assert perf.main(["--current", str(current)]) == 1
 
 
-def test_main_record_writes_baseline(tmp_path: Path) -> None:
+def test_main_record_writes_baseline(tmp_path: Path, monkeypatch) -> None:
+    # 机器状态要可控：测试不能依赖宿主机此刻有没有别的程序在占 GPU。
+    monkeypatch.setattr(perf, "gpu_state", lambda: None)
     current = tmp_path / "soak.json"
     baseline = tmp_path / "perf" / "baseline.json"
     current.write_text(json.dumps(_payload(_flat_samples(10))), encoding="utf-8")
     assert perf.main(["--current", str(current), "--baseline", str(baseline), "--record"]) == 0
     assert baseline.is_file()
     assert json.loads(baseline.read_text(encoding="utf-8"))["schema"] == "perf-baseline/1"
+
+
+def test_main_refuses_to_record_baseline_when_gpu_is_busy(tmp_path: Path, monkeypatch) -> None:
+    """GPU 被占着的时候**不许**记录基线。
+
+    被污染的帧时间一旦钉成基线，后面的每次跑都会被它判成「劣化」。
+    """
+    monkeypatch.setattr(
+        perf,
+        "gpu_state",
+        lambda: {
+            "utilization_pct": 100,
+            "memory_used_mb": 7448,
+            "memory_total_mb": 8188,
+            "memory_ratio": 0.91,
+            "contended": True,
+        },
+    )
+    current = tmp_path / "soak.json"
+    baseline = tmp_path / "perf" / "baseline.json"
+    current.write_text(json.dumps(_payload(_flat_samples(10), mode="windowed")), encoding="utf-8")
+    assert perf.main(["--current", str(current), "--baseline", str(baseline), "--record"]) == 2
+    assert not baseline.is_file()

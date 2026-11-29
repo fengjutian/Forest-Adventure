@@ -1,0 +1,60 @@
+{
+  "schema": "audio-zones/1",
+  "note": "环境声分区表（单一事实源）。`game/tools/build_audio_zones.gd` 读它生成 .tres，`tools/check_audio_assets.py` 读它做一致性校验——两边读同一份文件，混音表不会各说各话。artistic_db 是这一层**听感上想要的响度**（dB RMS）；写进资源的 volume_db 会扣掉音源自身的响度（manifest 里的 rms_db），所以「营火」（素材本身很轻）与「发电机」（素材本身很响）能处在同一量级上。",
+  "global_zone_id": "global",
+  "zones": [
+    {
+      "zone_id": "global",
+      "global_gain_db": 0.0,
+      "layers": [
+        {"id": "wind_forest", "artistic_db": -18.0},
+        {"id": "pines", "artistic_db": -23.0},
+        {"id": "birds", "artistic_db": -26.0, "condition": "day"},
+        {"id": "night_insects", "artistic_db": -24.0, "condition": "night"},
+        {"id": "rain", "artistic_db": -16.0, "condition": "rain"},
+        {
+          "id": "creek",
+          "artistic_db": -15.0,
+          "spatial": true,
+          "position_from_group": "creek_water",
+          "max_distance": 70.0,
+          "unit_size": 16.0
+        }
+      ]
+    },
+    {
+      "zone_id": "camp",
+      "global_gain_db": -4.0,
+      "layers": [
+        {"id": "campfire", "artistic_db": -20.0},
+        {"id": "generator", "artistic_db": -27.0},
+        {"id": "drips", "artistic_db": -22.0, "condition": "rain"}
+      ]
+    },
+    {
+      "zone_id": "creek_upper",
+      "global_gain_db": -2.0,
+      "layers": [
+        {
+          "id": "creek_upper",
+          "artistic_db": -15.0,
+          "spatial": true,
+          "max_distance": 85.0,
+          "unit_size": 20.0
+        }
+      ]
+    },
+    {
+      "zone_id": "ranger_station",
+      "global_gain_db": -3.0,
+      "layers": [
+        {"id": "station_creak", "artistic_db": -24.0}
+      ]
+    },
+    {
+      "zone_id": "ranger_camp",
+      "global_gain_db": -2.0,
+      "layers": []
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+[gd_resource type="Resource" script_class="AudioZone" format=3]
+
+[ext_resource type="Script" path="res://scripts/audio/audio_layer.gd" id="1_pju7l"]
+[ext_resource type="Script" path="res://scripts/audio/audio_zone.gd" id="2_ryejy"]
+
+[resource]
+script = ExtResource("2_ryejy")
+zone_id = &"ranger_camp"
+global_gain_db = -2.0

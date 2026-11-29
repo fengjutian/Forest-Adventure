@@ -1,0 +1,29 @@
+{
+  "schema": "perf-baseline/1",
+  "recorded_at": "2026-11-29",
+  "mode": "windowed",
+  "summary": {
+    "samples": 24,
+    "duration_seconds": 240.01,
+    "mode": "windowed",
+    "avg_frame_ms": 16.623,
+    "worst_frame_ms": 51.875,
+    "p95_frame_ms": 16.659,
+    "p99_worst_frame_ms": 51.875,
+    "median_worst_frame_ms": 20.534,
+    "growth_mb_per_min": 1.8024,
+    "growth_steady_mb_per_min": 0.9977,
+    "growth_steady_se_mb_per_min": 1.6579,
+    "cycle_drift_mb_per_min": 0.0117,
+    "cycle_seconds": 120.0,
+    "cycle_count": 2,
+    "static_mem_start_mb": 163.49,
+    "static_mem_end_mb": 163.55,
+    "static_mem_peak_mb": 166.1,
+    "orphan_node_max": 0,
+    "orphan_node_end": 0,
+    "loaded_chunks_max": 225,
+    "teleports": 51,
+    "events_forced": 22
+  }
+}

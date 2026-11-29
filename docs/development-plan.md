@@ -238,10 +238,21 @@ AI 接入晚于确定性的 Blender 生成器，避免调试时无法区分模�
 
 接下来（M4）：
 
-12. **音频内容落地**。空间音频框架（`game/scripts/world/world_audio.gd`）与主音量设置
-    都已就位，但仓库里**一条音轨都没有**，分区也只有 camp / forest 两处。
-    要先定音轨来源（自制 / 素材库 / 生成），再补环境声层
-    （雨、风、溪流、营火、针叶林），并把分区扩到溪谷与守林站。
+12. **音频内容落地**：环境声层已实现（[`audio.md`](./audio.md)）。
+    `game/scripts/world/world_audio.gd` 重写：分区复用世界的 `LocationTrigger`（不另加触发器），
+    交叉淡化 8 dB/秒，天气 / 昼夜驱动条件层，空间音源（溪水）按分组解析位置——
+    它同时是导航线索（`first-scene-design.md` §12）。
+    音轨按「**音源是可替换的一层**」实现：11 层程序化合成（`tools/audio_synth.py`，
+    环形滤波保证首尾相接），`manifest.json` 记响度 / 峰值 / sha256；
+    分区表 `game/resources/audio/zones/zones.json` 是唯一事实源，
+    生成器写 `.tres`、校验器核一致，响度补偿跟着 manifest 走（换素材不用重调混音）。
+    分区扩到 global / camp / creek_upper / ranger_station / ranger_camp 五处。
+    三道校验：文件级 `tools/check_audio_assets.py`、资源级 `game/tools/validate_audio.gd`、
+    运行时冒烟测试 `_test_audio`（区域那一段**走真实检测路径**，不伪造 `EventBus` 输入）。
+    顺带修掉一个真缺陷：`SettingsManager.load_settings()` 只读不应用，
+    存档里的主音量在启动时被忽略。
+    **仍待裁决**：音轨来源（自制 / 素材库 / AI 生成）——本轮用程序化合成先顶上，
+    换素材库的四步见 `audio.md` §9。交互音效、角色语音与音乐还没做。
 13. **长跑稳定性与性能基线**：已实现（[`performance-and-stability.md`](./performance-and-stability.md)）。
     `game/tests/soak_world.gd` 跑 60 分钟：先预热 3 分钟把世界加载完，
     再测区块反复加载/卸载时的内存斜率、孤儿节点与帧时间；
@@ -249,6 +260,18 @@ AI 接入晚于确定性的 Blender 生成器，避免调试时无法区分模�
     内存斜率与孤儿节点是**机器无关的绝对阈值**，帧时间只跟同机基线比，
     无头模式不判帧率（空渲染器测不出渲染性能）。
     CI 里跑 5 分钟短跑并上传结果，**只报告不当闸门**（基线是本机拍的）。
+    **首次跑满 60 分钟**：逐周期峰值漂移 0.009 MB/分钟、孤儿节点 0、最差帧 P99 473 ms
+    ——「连续运行 60 分钟无严重内存增长」这条退出条件已可验证，
+    `.\tools\build_windows.ps1 -PerfMinutes 60` 能把它挂进发布构建。
+    长跑还查出**压测脚本自己把要测的路径盖住**了：每 15 秒强制开关世界事件
+    会让事件一直处于 ACTIVE，「条件成立 → 自动开始」那条路根本没机会走，
+    那一轮自然触发一次都没发生。现在日志带 `source` 区分两种开始、
+    长跑分别计数、`--event-seconds 0` 专门跑自然触发模式，
+    冒烟测试也补了 `_test_natural_event_trigger`。
+    另跑一轮自然触发模式（14 分钟）验证：真实世界里 `night_bloom` 自然触发 1 次。
+    还有第三个：**帧时间基线会被「机器被占」污染**——同一台机器同一份脚本，
+    GPU 空闲时 16.6 ms、被别的程序占满时 31.5 ms。现在基线里记着机器状态，
+    GPU 被占时 `--record` 直接拒绝写基线（退出码 2）。
 14. **场景 parent 路径扫描**：`tools/scan_scene_parents.py`。
     Godot 的 `.tscn` 里 `parent="X"` 只解析场景根的**直接**子节点，
     写成孙节点的话碰撞体会变成孤儿、区域触发器静默失效，而且没有测试会变红。
