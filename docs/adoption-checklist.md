@@ -59,6 +59,8 @@
 | C4 | **固定机位视觉门禁**：锁时间天气、冻结玩家、预热 30 帧、窗口钉死 1280×720，同机位抓图；本次截图与**入库基线**逐像素比对 | `game/tests/capture_quality.gd`、`tools/quality_diff.py`、`tools/baselines/quality/` | ✅ | `capture_quality.tscn` 产出 5 档 × 2 机位；`python tools/quality_diff.py --fail-over 1.0` 比对基线，超阈值退出码 1。基线是 2 张 `q2_ssao`（项目默认的 MSAA4+SSAO），改画面必须连同基线一起提交 |
 | C5 | **性能基准脚本**：瞬移穿越全图、逐帧计时、打印 avg / worst / 最差 step | `game/tests/bench_world.gd` | ✅ | `godot --headless --path game res://tests/bench_world.tscn` |
 | C6 | **一条命令构建**：自动定位引擎、首次导入兜底、无导出模板时降级 `-SkipExport` | `tools/run.ps1`、`tools/build_windows.ps1` | ✅ | 新克隆仓库 `.\tools\build_windows.ps1 -SkipExport` 可跑通 |
+| C7 | **长跑稳定性 + 性能基线**：预热后长时间跑，反复加载/卸载区块与开关世界事件，按**机器无关的绝对阈值**（内存斜率、孤儿节点）判定，帧时间只跟同机基线比 | `game/tests/soak_world.gd`、`tools/perf_baseline.py`、`tools/baselines/perf/` | ✅ | `python tools/perf_baseline.py --current build/perf/soak.json` 退出码 0；无头模式不判帧率（空渲染器测不出渲染性能）；详见 [`performance-and-stability.md`](./performance-and-stability.md) |
+| C8 | **静态扫描 .tscn 的 parent 路径**：Godot 只解析场景根的**直接**子节点，写成孙节点会让碰撞体变孤儿、触发器静默失效 | `tools/scan_scene_parents.py` | ✅ | `python tools/scan_scene_parents.py` 退出码 0；已修 `pine_valley.tscn` 的 `ChunkedWorld/CreekUpperRegion`（此前 `creek_upper` 区域从未生效过，而冒烟测试一直是绿的） |
 
 ### D. 代码模式：小但好用的四个
 
@@ -107,6 +109,8 @@ python -m pytest tools -q
 | 把截图 diff 直接叫「视觉回归测试」 | 基线不入库、无阈值、不返非零时，它只是人工验证。要当回归就必须有基线 + 阈值 + 失败退出 |
 | 把一次性探针脚本留在仓库根目录 | `build/*.py` 里有个人绝对路径；这类脚本要么删，要么移到 `tools/probes/` 并参数化 |
 | 认为「有测试」等于「已生效」 | `budget.py` 就是反例：实现与单测都在，`--build` 却从未调用它 |
+| 用 `EventBus.emit(...)` 代替「真的走到那里」来测区域 | 这类测试**绕过了一半系统**：直接 emit `location_entered` 就不需要区域真的有碰撞体。`creek_upper` 因此从来没生效过，而冒烟一直是绿的。区域类功能必须验证真实检测 |
+| 用无头模式的帧时间判 30 FPS | `--headless` 用空渲染器，帧时间只有逻辑与流式加载的开销，不代表渲染性能。用它冒充渲染开销，闸门就成了摆设 |
 | 把文档当现状读 | 本仓库**曾有** 6 处 P0/P1 级文档–代码矛盾（见 `analysis-report.html` §04）。文档是设计意图，现状以代码与测试为准。其中「主线收尾的两种互斥读法」已于 2026-11-29 按 `docs/game-design.md` §11 决策 D2 裁决并修复 |
 
 ## 4. 回填与维护约定

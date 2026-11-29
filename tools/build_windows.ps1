@@ -3,7 +3,7 @@
     构建 Forest Adventure 的 Windows 发布版本。
 
 .DESCRIPTION
-    流程：导入资源 → 运行冒烟测试 → 导出可执行文件。
+    流程：导入资源 → 运行冒烟测试 → （可选）长跑稳定性测试 → 导出可执行文件。
     首次在新克隆上运行时需要先执行导入步骤，Godot 才会生成全局类缓存，
     否则以 class_name 声明的脚本无法被解析。
 
@@ -22,10 +22,17 @@
 .PARAMETER DebugBuild
     导出调试版本而非发布版本。
 
+.PARAMETER PerfMinutes
+    长跑稳定性测试的时长（分钟）。0 = 不跑（默认）。
+    大于 0 时会在导出前跑一次长跑并做判定，不达标则终止构建。
+    这是 M4 退出条件「连续运行 60 分钟无崩溃或严重内存增长」的验证入口，
+    详见 docs/performance-and-stability.md。
+
 .EXAMPLE
     .\tools\build_windows.ps1
     .\tools\build_windows.ps1 -GodotExe 'D:\Godot\Godot_v4.6-stable_win64.exe'
     .\tools\build_windows.ps1 -SkipExport
+    .\tools\build_windows.ps1 -PerfMinutes 60
 #>
 [CmdletBinding()]
 param(
@@ -33,7 +40,10 @@ param(
     [string]$OutputDir = '',
     [switch]$SkipTest,
     [switch]$SkipExport,
-    [switch]$DebugBuild
+    [switch]$DebugBuild,
+    # 长跑稳定性测试的时长（分钟）。0 = 不跑（默认）。
+    # 发布前跑一次：.\tools\build_windows.ps1 -PerfMinutes 60
+    [int]$PerfMinutes = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -111,7 +121,25 @@ if (-not $SkipTest) {
     Write-Host "冒烟测试通过（$pass 项）" -ForegroundColor Green
 }
 
-# 3. 导出
+# 3. 长跑稳定性（M4 退出条件：连续运行无严重内存增长）。默认不跑。
+#    带窗口跑一次才判得了帧率，所以这里用带窗口的跑法。
+if ($PerfMinutes -gt 0) {
+    $perfOut = Join-Path $OutputDir 'perf'
+    New-Item -ItemType Directory -Force -Path $perfOut | Out-Null
+    $soakJson = Join-Path $perfOut 'soak.json'
+    Write-Host "长跑稳定性测试：$PerfMinutes 分钟（带窗口，1080p）" -ForegroundColor DarkGray
+    & $Godot --path $GameDir 'res://tests/soak_world.tscn' -- --minutes $PerfMinutes --out $soakJson
+    if ($LASTEXITCODE -ne 0) {
+        throw "长跑测试未正常结束（退出码 $LASTEXITCODE），终止构建。"
+    }
+    & python (Join-Path $RepoRoot 'tools\perf_baseline.py') --current $soakJson
+    if ($LASTEXITCODE -ne 0) {
+        throw "长跑判定不达标（退出码 $LASTEXITCODE），终止构建。"
+    }
+    Write-Host '长跑判定通过' -ForegroundColor Green
+}
+
+# 4. 导出
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 $exportPath = Join-Path $OutputDir 'ForestAdventure.exe'
 

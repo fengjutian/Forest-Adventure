@@ -302,6 +302,12 @@ Forest-Adventure/
 # 分块世界压力测试（无头，瞬移穿越全图，打印最差帧时间）
 & $env:GODOT_EXE --headless --path game res://tests/bench_world.tscn
 
+# 长跑稳定性测试（默认 60 分钟；先预热 3 分钟再测量，结果写 build/perf/soak.json）
+& $env:GODOT_EXE --headless --path game res://tests/soak_world.tscn -- --minutes 60 --out build/perf/soak.json
+
+# 长跑判定（内存斜率 / 孤儿节点 / 帧时间；--record 可把本次结果记成基线）
+python tools\perf_baseline.py --current build\perf\soak.json
+
 # 分块世界多机位截图（营地 / 溪谷 / 俯瞰 / 林道 / 山脊）
 & $env:GODOT_EXE --path game res://tests/capture_world.tscn
 
@@ -469,18 +475,37 @@ M3-2 把 `pine_0` 一个资产走通全链路，并把 [`docs/forest-pipeline-sp
 取景确定所以可比对。导入检查器能验结构，但「这个木屋像不像木屋」只能靠眼睛——
 而眼睛看的是渲染结果：顶点全对、法线翻了一面，数字一样，画面全反。
 
-**CI**：`.github/workflows/ci.yml` 三道闸门——纯逻辑单测 / 全量构建 + 导入检查 + 冒烟 /
-截图与预览图上传。Godot 与 Blender 锁版本并校验 sha256。
+**CI**：`.github/workflows/ci.yml` 四道闸门——纯逻辑单测 / 全量构建 + 导入检查 + 冒烟 /
+截图与预览图上传 / 长跑稳定性（仅报告）。Godot 与 Blender 锁版本并校验 sha256。
 
 > 第一道闸门里还挂着两条**跨接缝**的自检：契约自检（键表与黄金向量）
 > 和**主线对齐自检**（`tools/check_mainline_alignment.py`）。
 > 后者把「主线收尾裁决 D2」变成退出码：文档里又冒出完整版专属的道具，
 > 或者代码里的主线目标指向不存在的物品 / 场景对象，都直接失败。
 > `tools/tests/` 里的测试也进 CI 了——它们之前从来没被跑过。
+>
+> 第一道闸门里还有一条**场景 parent 路径扫描**（`tools/scan_scene_parents.py`）。
+> 它抓的是一类静默失效：Godot 的 `.tscn` 里 `parent="X"` 只解析场景根的**直接**子节点，
+> 写成孙节点的话碰撞体会变成孤儿、区域触发器永远不触发，而且没有任何测试会变红。
+
+**长跑稳定性**（[`docs/performance-and-stability.md`](./docs/performance-and-stability.md)）：
+`game/tests/soak_world.gd` 跑 60 分钟——先预热让世界加载完，
+再让玩家在区块之间反复横跳并开合世界事件，测内存斜率、孤儿节点与帧时间；
+`tools/perf_baseline.py` 按阈值与入库基线判定。
+
+> 它第一天上岗就查出一个**从来没生效过**的功能：Godot 的 `.tscn` 里
+> `parent="CreekUpperRegion"` 写成了短路径，但它其实是根的孙节点
+> （`ChunkedWorld/CreekUpperRegion`），碰撞体因此从未挂上——
+> `creek_upper` 区域从来检测不到玩家，`night_bloom` 的自然触发条件**永远不可能成立**。
+> 而冒烟测试是直接 emit 事件来绕过区域检测的，所以**它一直是绿的**。
+>
+> 内存斜率与孤儿节点是**机器无关的绝对阈值**，帧时间只跟同机基线比；
+> 无头模式不判帧率——空渲染器测不出渲染性能。
 
 > 视觉回归**不在 CI 里当闸门**：基线是在 Windows + NVIDIA 上拍的，
 > CI 是 Linux + 软件光栅化，像素不一样是必然的，拿它当闸门只会天天误报。
 > CI 只出图并上传，像素比对留在本机（同一块卡拍出来的基线才有可比性）。
+> 长跑在 CI 里同理：只跑 5 分钟短跑并上传结果。
 
 详见 [`docs/development-plan.md`](./docs/development-plan.md)。
 

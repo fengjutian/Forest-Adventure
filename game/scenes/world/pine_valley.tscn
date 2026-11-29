@@ -36,5 +36,5 @@ collision_mask = 2
 script = ExtResource("6_trigger")
 location_id = &"creek_upper"
 
-[node name="CollisionShape3D" type="CollisionShape3D" parent="CreekUpperRegion"]
+[node name="CollisionShape3D" type="CollisionShape3D" parent="ChunkedWorld/CreekUpperRegion"]
 shape = SubResource("BoxShape3D_creek_upper")

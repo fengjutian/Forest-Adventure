@@ -64,6 +64,11 @@ jobs:
       - name: 主线对齐自检
         run: python tools/check_mainline_alignment.py
 
+      # 场景 parent 路径扫描：Godot 的 .tscn 里 parent="X" 只解析根的直接子节点，
+      # 写成孙节点的话碰撞体会变成孤儿、触发器静默失效，而且没有测试会变红。
+      - name: 场景 parent 路径扫描
+        run: python tools/scan_scene_parents.py
+
       # 不装 Blender，所以需要 Blender 的用例自动跳过（它们本来就 skip 而不是 fail）。
       # 这一层跑的是纯逻辑：种子派生、schema 校验、预算、manifest 读写、夹具。
       - name: 单测
@@ -194,4 +199,48 @@ jobs:
         with:
           name: screenshots
           path: build/screenshots/
+          if-no-files-found: error
+
+  soak:
+    name: 长跑稳定性（仅报告）
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 装依赖
+        run: python -m pip install -r tools/forest_generator/requirements.txt
+
+      - name: 装 Godot
+        run: |
+          curl -fsSL -o /tmp/godot.zip \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          echo "${GODOT_SHA256}  /tmp/godot.zip" | sha256sum -c -
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          chmod +x "/tmp/godot/Godot_v${GODOT_VERSION}_linux.x86_64"
+          echo "GODOT_EXE=/tmp/godot/Godot_v${GODOT_VERSION}_linux.x86_64" >> "$GITHUB_ENV"
+
+      # 短跑（CI 上没有 60 分钟的余量）。
+      # **只报告不当闸门**：基线是在本机拍的，CI 是另一台机器，
+      # 内存与帧时间的绝对值天然不同，拿它当闸门只会天天误报——
+      # 跟视觉回归一样的道理。真正的闸门在本地跑。
+      # 外层的 timeout 是墙钟上限：脚本解析失败时场景没有退出逻辑，
+      # 没有它 Godot 会带着空窗口一直转到 job 超时。
+      - name: 长跑
+        run: |
+          timeout 600 "${GODOT_EXE}" --headless --path game res://tests/soak_world.tscn -- \
+            --minutes 5 --sample-seconds 10 --out build/perf/soak.json
+
+      - name: 长跑判定（仅报告）
+        run: python tools/perf_baseline.py --current build/perf/soak.json || true
+
+      - name: 上传长跑结果
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-soak
+          path: build/perf/
           if-no-files-found: error

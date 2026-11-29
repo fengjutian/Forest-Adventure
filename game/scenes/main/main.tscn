@@ -25,18 +25,18 @@ region_id = &"region_00_camp"
 script = ExtResource("3_chunk")
 initial_scene = "res://scenes/world/pine_valley.tscn"
 
-[node name="TimeOfDay" type="Node3D" parent="WorldManager"]
+[node name="TimeOfDay" type="Node3D" parent="WorldManager" groups=["time_of_day"]]
 script = ExtResource("4_time")
 day_length_seconds = 600.0
 start_minutes = 480.0
 
-[node name="WeatherController" type="Node" parent="WorldManager"]
+[node name="WeatherController" type="Node" parent="WorldManager" groups=["weather_controller"]]
 script = ExtResource("5_weather")
 
-[node name="WorldAudio" type="Node" parent="WorldManager"]
+[node name="WorldAudio" type="Node" parent="WorldManager" groups=["world_audio"]]
 script = ExtResource("6_audio")
 
-[node name="WorldEventManager" type="Node" parent="WorldManager"]
+[node name="WorldEventManager" type="Node" parent="WorldManager" groups=["world_event_manager"]]
 script = ExtResource("11_events")
 
 [node name="Player" parent="." instance=ExtResource("9_player")]
