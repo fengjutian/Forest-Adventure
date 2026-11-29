@@ -1,0 +1,366 @@
+"""主线与文档对齐自检。
+
+背景
+----
+主线收尾曾有两种互斥读法：
+
+- ``docs/game-design.md`` 原 §7/§10：修**山脊信号装置** → 回应 → 解锁雾林道路
+- ``docs/first-scene-design.md`` §4.6：在**营地无线电**装保险丝 → 收到信号
+
+已由 ``docs/game-design.md`` §11 决策 D2 裁决为**垂直切片收在守林站**，
+山脊信号装置属完整版的雾林章节。裁决在文档里被悄悄回退、
+或者代码里的主线目标指向了不存在的东西，这个脚本都会失败。
+
+检查项
+------
+1. 主线任务链的**形状**：两条任务资源、阶段顺序、目标 ID、``auto_start``
+   必须与下面的 ``EXPECTED_QUESTS`` 逐项一致。
+2. 主线目标**可解析**：每个 objective 的 target 必须能落到真实的
+   物品资源、场景对象（stable_id / device_id）或区域（location_id）上。
+3. 文档**不许回退**：垂直切片的两段正文里不得再出现完整版专属的道具，
+   并且必须提到垂直切片实际发生的事。
+4. 裁决记录**不许被删**：``docs/game-design.md`` 必须留着 §11 决策记录。
+
+跑法
+----
+    python tools/check_mainline_alignment.py
+
+退出码：0 = 全过；1 = 有问题（逐条打印）。也可用
+``python -m pytest tools/tests -q`` 跑同一套断言。
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+QUEST_DIR = REPO_ROOT / "game" / "resources" / "quests"
+ITEM_DIR = REPO_ROOT / "game" / "resources" / "items"
+SCENE_DIR = REPO_ROOT / "game" / "scenes"
+DOC_DIR = REPO_ROOT / "docs"
+
+# --- 裁决 D2 的机器可读形态 -------------------------------------------------
+#
+# 垂直切片主线允许出现的目标。改了这里等于改裁决，必须同步改文档。
+#
+# **耦合提醒**：改动主线任务链（加阶段、改目标、改任务资源）时，
+# 本文件的 ``EXPECTED_QUESTS`` 必须一起改，否则这个检查会失败——
+# 那是故意的。它就是防止「代码悄悄跑偏、文档悄悄回退」的那道闸。
+
+EXPECTED_QUESTS: dict[str, dict] = {
+    "camp_comm_radio": {
+        "title": "恢复营地通信",
+        "auto_start": True,
+        "stages": ["collect_fuse", "repair_radio", "return_camp"],
+        "objectives": [
+            ("collect_fuse", "item.collected", "fuse"),
+            ("repair_radio", "device.repaired", "camp_radio"),
+            ("return_camp", "camp.returned", "camp"),
+        ],
+    },
+    "ranger_station_signal": {
+        "title": "守林站的静默",
+        "auto_start": False,
+        "stages": ["survey", "calibrate", "recover"],
+        "objectives": [
+            ("survey_north", "object.inspected", "survey_north"),
+            ("survey_east", "object.inspected", "survey_east"),
+            ("survey_south", "object.inspected", "survey_south"),
+            ("calibrate_radio", "device.repaired", "ranger_station_radio"),
+            ("recover_recording", "item.collected", "ranger_recording"),
+        ],
+    },
+}
+
+# 这些词属于**完整版**（山脊信号装置那一支），垂直切片的正文里不该出现。
+FULL_VERSION_ONLY_TERMS = ("山脊信号装置", "无线电频率记录", "燃料")
+
+# 垂直切片正文必须提到的内容——它们是已实现的主线节拍，漏了就是文档跑偏。
+REQUIRED_IN_SLICE_DOCS: dict[str, tuple[str, ...]] = {
+    "game-design.md::§10": ("营地无线电", "守林站", "守林员的录音"),
+    "first-scene-design.md::§4.6": ("营地无线电", "守林站"),
+}
+
+
+# --- 极简 .tres / .tscn 解析 ------------------------------------------------
+#
+# Godot 的资源文本是行式的，字段形如 ``id = &"fuse"``，
+# 引用形如 ``SubResource("QuestObjective_fuse")``。不需要完整的 Godot 解析器，
+# 只需要把这几种行认出来。
+
+
+@dataclass
+class Section:
+    """一个 ``[resource]`` 或 ``[sub_resource ...]`` 段。"""
+
+    header_id: str
+    kind: str
+    fields: dict[str, str] = field(default_factory=dict)
+    refs: list[str] = field(default_factory=list)
+
+
+_FIELD_RE = re.compile(r"^([a-z_]+)\s*=\s*(.+)$")
+_SUBRES_RE = re.compile(r'SubResource\("([^"]+)"\)')
+
+
+def parse_tres(text: str) -> list[Section]:
+    """把 .tres 文本切成若干段。"""
+    sections: list[Section] = []
+    current: Section | None = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(";"):
+            continue
+        if line.startswith("["):
+            kind = "sub" if line.startswith("[sub_resource") else "resource"
+            match = re.search(r'id="([^"]+)"', line)
+            current = Section(header_id=match.group(1) if match else "", kind=kind)
+            sections.append(current)
+            continue
+        if current is None:
+            continue
+        match = _FIELD_RE.match(line)
+        if not match:
+            continue
+        key, value = match.group(1), match.group(2).strip()
+        refs = _SUBRES_RE.findall(value)
+        if refs:
+            current.refs.extend(refs)
+            current.fields.setdefault(key, value)
+            continue
+        if value.startswith('&"') and value.endswith('"'):
+            current.fields[key] = value[2:-1]
+        elif value.startswith('"') and value.endswith('"'):
+            current.fields[key] = value[1:-1]
+        else:
+            current.fields[key] = value
+    return sections
+
+
+def load_quest(path: Path) -> dict:
+    """读一条任务资源，返回 id / title / auto_start / 阶段与目标。"""
+    sections = parse_tres(path.read_text(encoding="utf-8"))
+    subs = {s.header_id: s for s in sections if s.kind == "sub"}
+    mains = [s for s in sections if s.kind == "resource"]
+    if not mains:
+        raise ValueError(f"{path.name}: 没有 [resource] 段")
+    main = mains[-1]
+
+    stages: list[dict] = []
+    for stage_ref in main.refs:
+        stage = subs.get(stage_ref)
+        if stage is None:
+            raise ValueError(f"{path.name}: 阶段引用 {stage_ref} 找不到")
+        objectives = []
+        for obj_ref in stage.refs:
+            obj = subs.get(obj_ref)
+            if obj is None:
+                raise ValueError(f"{path.name}: 目标引用 {obj_ref} 找不到")
+            objectives.append(
+                (
+                    obj.fields.get("id", ""),
+                    obj.fields.get("event_type", ""),
+                    obj.fields.get("target", ""),
+                )
+            )
+        stages.append({"id": stage.fields.get("id", ""), "objectives": objectives})
+
+    return {
+        "id": main.fields.get("id", ""),
+        "title": main.fields.get("title", ""),
+        "auto_start": main.fields.get("auto_start", "false") == "true",
+        "stages": stages,
+    }
+
+
+def load_item_ids() -> set[str]:
+    """所有物品资源的 id。"""
+    ids: set[str] = set()
+    for path in sorted(ITEM_DIR.glob("*.tres")):
+        sections = parse_tres(path.read_text(encoding="utf-8"))
+        mains = [s for s in sections if s.kind == "resource"]
+        if mains:
+            ids.add(mains[-1].fields.get("id", ""))
+    return {i for i in ids if i}
+
+
+def load_scene_ids() -> set[str]:
+    """场景里出现过的稳定 ID：stable_id / device_id / location_id。"""
+    ids: set[str] = set()
+    pattern = re.compile(r'^\s*(stable_id|device_id|location_id)\s*=\s*&"([^"]+)"', re.M)
+    for path in sorted(SCENE_DIR.rglob("*.tscn")):
+        ids.update(match.group(2) for match in pattern.finditer(path.read_text(encoding="utf-8")))
+    return ids
+
+
+# --- 检查项 -----------------------------------------------------------------
+
+
+def check_quest_shape(quests: dict[str, dict]) -> list[str]:
+    """主线任务链的形状必须与裁决一致。"""
+    errors: list[str] = []
+
+    actual_ids = set(quests)
+    expected_ids = set(EXPECTED_QUESTS)
+    if actual_ids != expected_ids:
+        for missing in sorted(expected_ids - actual_ids):
+            errors.append(f"缺主线任务资源：{missing}")
+        for extra in sorted(actual_ids - expected_ids):
+            errors.append(
+                f"多出任务资源：{extra}——它不在裁决 D2 的清单里，"
+                "要么并入清单，要么确认它不是垂直切片主线"
+            )
+
+    for quest_id, expected in EXPECTED_QUESTS.items():
+        actual = quests.get(quest_id)
+        if actual is None:
+            continue
+
+        if actual["title"] != expected["title"]:
+            errors.append(f"{quest_id}: 标题是「{actual['title']}」，期望「{expected['title']}」")
+        if actual["auto_start"] != expected["auto_start"]:
+            errors.append(
+                f"{quest_id}: auto_start 是 {actual['auto_start']}，期望 {expected['auto_start']}"
+                "（守林站那条必须等玩家真的走到才启动）"
+            )
+
+        actual_stages = [s["id"] for s in actual["stages"]]
+        if actual_stages != expected["stages"]:
+            errors.append(f"{quest_id}: 阶段顺序是 {actual_stages}，期望 {expected['stages']}")
+
+        actual_objectives = [obj for s in actual["stages"] for obj in s["objectives"]]
+        if actual_objectives != expected["objectives"]:
+            errors.append(
+                f"{quest_id}: 目标列表不匹配\n"
+                f"    实际 {actual_objectives}\n"
+                f"    期望 {expected['objectives']}"
+            )
+    return errors
+
+
+def check_targets_resolvable(
+    quests: dict[str, dict],
+    item_ids: set[str] | None = None,
+    scene_ids: set[str] | None = None,
+) -> list[str]:
+    """每个 objective 的 target 必须指向真实存在的东西。"""
+    errors: list[str] = []
+    if item_ids is None:
+        item_ids = load_item_ids()
+    if scene_ids is None:
+        scene_ids = load_scene_ids()
+
+    for quest_id, quest in quests.items():
+        for stage in quest["stages"]:
+            for obj_id, event_type, target in stage["objectives"]:
+                if not target:
+                    errors.append(f"{quest_id}/{stage['id']}/{obj_id}: target 为空")
+                    continue
+                if event_type == "item.collected":
+                    if target not in item_ids:
+                        errors.append(
+                            f"{quest_id}/{stage['id']}/{obj_id}: 物品 `{target}` 没有对应的 "
+                            f"game/resources/items/{target}.tres"
+                        )
+                elif target not in scene_ids:
+                    errors.append(
+                        f"{quest_id}/{stage['id']}/{obj_id}: 目标 `{target}` 在场景里找不到"
+                        "（stable_id / device_id / location_id 都没有）"
+                    )
+    return errors
+
+
+def extract_section(text: str, heading: str) -> str | None:
+    """取出一节正文（不含标题行）。找不到标题返回 None。
+
+    结束位置是**下一个同级或更高级**的标题：``## 11. 决策记录`` 下面挂着
+    ``### 11.1`` 若干子节，那些子节都属于这一节的内容，不能在第一个 ``###``
+    就截断——否则裁决正文会被切空。
+    """
+    match = re.search(rf"^(#{{2,4}}) {re.escape(heading)}\s*$", text, re.M)
+    if not match:
+        return None
+    level = len(match.group(1))
+    rest = text[match.end():]
+    nxt = re.search(rf"^#{{1,{level}}} ", rest, re.M)
+    return rest[: nxt.start()] if nxt else rest
+
+
+def check_docs(doc_dir: Path | None = None) -> list[str]:
+    """文档不许回退，裁决记录不许被删。"""
+    errors: list[str] = []
+    if doc_dir is None:
+        doc_dir = DOC_DIR
+
+    sections: dict[str, str | None] = {
+        "game-design.md::§10": extract_section(
+            (doc_dir / "game-design.md").read_text(encoding="utf-8"),
+            "10. 垂直切片验收场景",
+        ),
+        "first-scene-design.md::§4.6": extract_section(
+            (doc_dir / "first-scene-design.md").read_text(encoding="utf-8"),
+            "4.6 无线电：开启主任务",
+        ),
+    }
+
+    for key, body in sections.items():
+        if body is None:
+            errors.append(f"{key}: 找不到这一节")
+            continue
+        for term in FULL_VERSION_ONLY_TERMS:
+            if term in body:
+                errors.append(
+                    f"{key}: 出现了完整版专属的「{term}」——"
+                    "垂直切片不修山脊信号装置（裁决 D2，见 game-design.md §11）"
+                )
+        for required in REQUIRED_IN_SLICE_DOCS[key]:
+            if required not in body:
+                errors.append(f"{key}: 少了「{required}」，与已实现的主线对不上")
+
+    # 裁决记录本身不许消失。
+    game_design = (doc_dir / "game-design.md").read_text(encoding="utf-8")
+    decision = extract_section(game_design, "11. 决策记录")
+    if decision is None:
+        errors.append("game-design.md: 找不到 §11 决策记录——裁决 D2 不见了")
+    else:
+        for marker in ("垂直切片收在守林站", "被否决"):
+            if marker not in decision:
+                errors.append(f"game-design.md §11: 缺少「{marker}」")
+
+    return errors
+
+
+def run_all() -> list[str]:
+    """跑完所有检查，返回问题列表（空 = 全过）。"""
+    quests: dict[str, dict] = {}
+    for path in sorted(QUEST_DIR.glob("*.tres")):
+        quest = load_quest(path)
+        quests[quest["id"]] = quest
+
+    errors: list[str] = []
+    errors.extend(check_quest_shape(quests))
+    errors.extend(check_targets_resolvable(quests))
+    errors.extend(check_docs())
+    return errors
+
+
+def main() -> int:
+    errors = run_all()
+    if errors:
+        print(f"主线对齐自检：{len(errors)} 个问题")
+        for index, error in enumerate(errors, 1):
+            print(f"  {index}. {error}")
+        return 1
+    print("主线对齐自检：通过")
+    print("  · 主线任务链形状与裁决 D2 一致")
+    print("  · 主线目标全部可解析")
+    print("  · 垂直切片文档未回退，裁决记录在位")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

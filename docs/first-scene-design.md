@@ -45,6 +45,8 @@
 - 营地内部紧凑，主要交互点之间步行不超过 20～30 秒。
 - 外围使用树林、岩壁、溪流和落石形成自然边界。
 - 木屋出口正对中央营火，远处能够看见山脊信号塔。
+  这里的信号塔是**远景地标**（构图与方向引导用），垂直切片不进入、不修复它；
+  主线里被修复的是营地无线电——见 §4.6 与 [`game-design.md`](./game-design.md) §11 决策 D2。
 - 松木深林入口必须形成明显的明暗和空间对比。
 - 主路线清晰，同时提供一条通往隐藏地点的可选小路。
 
@@ -161,6 +163,16 @@
 
 至此教学结束，玩家正式进入开放世界探索。
 
+> **这一步是垂直切片主线的第一段**。装保险丝修的是**营地无线电**，
+> 不是山脊的装置——山脊反射板是完整版雾林章节的入口，垂直切片只留线索不留解法。
+>
+> 主线还有第二段，在守林站：勘测三处地标（北面的山脊 / 东面的溪谷 / 南面的旧路）
+> → 用这三个方向校准守林站的无线电 → 取走守林员的录音。
+> 守林员那句「别再往雾里走，除非你带着三处地标的方向来」把两段接上了，
+> 垂直切片交到「方向」为止。
+>
+> 裁决与理由见 [`game-design.md`](./game-design.md) §11 决策 D2。
+
 ## 5. 环境叙事
 
 营地需要表现“这里刚刚发生过事情”，但不直接解释全部真相。
@@ -246,11 +258,17 @@ PineValley（1 km × 1 km 区域）
 intro_started
 → collect_equipment
 → inspect_radio
-→ find_fuse
-→ return_to_camp
-→ repair_radio
+→ collect_fuse        （camp_comm_radio 阶段 1：拿到备用保险丝）
+→ repair_radio        （camp_comm_radio 阶段 2：装进营地无线电 → 收到守林站求救信号）
+→ return_camp         （camp_comm_radio 阶段 3：回营地确认信号方向）
 → investigate_ranger_station
+→ survey_landmarks    （ranger_station_signal 阶段 1：勘测三处地标）
+→ calibrate_radio     （ranger_station_signal 阶段 2：校准守林站无线电）
+→ recover_recording   （ranger_station_signal 阶段 3：取走守林员录音）
 ~~~
+
+括号里的是 `game/resources/quests/*.tres` 里的真实阶段 ID，
+前四项是教学侧的教学步骤、不是任务阶段。
 
 场景对象必须使用稳定 ID，不能以运行时实例 ID 保存状态。
 

@@ -53,8 +53,8 @@
 
 | 编号 | 做法 | 落点 | 现状 | 验收判据 |
 |---|---|---|---|---|
-| C1 | **完成定义 + 里程碑退出条件 + P0–P3 缺陷等级**：功能要同时满足行为对、错误路径有处理、关键状态可存读、有测试、不破预算、文档已同步才算完成 | `docs/development-plan.md:144-179` | ✅ | 每个里程碑都有「交付 / 退出条件」两段 |
-| C2 | **决策登记制**：裁决 + 理由 + **被否决的方案** + 否决成本 + 签字；冲突显式登记为「已知待裁决」，不在代码里偷偷裁决 | `docs/forest-pipeline-spec.md` §2、`README.md:309-318` | ✅ | D1 决策表；根 README 的「已知待裁决事项」 |
+| C1 | **完成定义 + 里程碑退出条件 + P0–P3 缺陷等级**：功能要同时满足行为对、错误路径有处理、关键状态可存读、有测试、不破预算、文档已同步才算完成 | `docs/development-plan.md` §4–§5 | ✅ | 每个里程碑都有「交付 / 退出条件」两段 |
+| C2 | **决策登记制**：裁决 + 理由 + **被否决的方案** + 否决成本 + 签字；冲突显式登记为「已知待裁决」，不在代码里偷偷裁决 | `docs/forest-pipeline-spec.md` §2、`docs/game-design.md` §11、根 README「已知待裁决事项」 | ✅ | D1 决策表（管线）、D2 决策表（主线）；根 README 的「已知待裁决事项」 |
 | C3 | **零框架冒烟当门禁**：单文件 + `_assert/_fail` + 累计计数 + `quit(0/1)`，构建脚本数 PASS/FAIL 兜底 | `game/tests/test_smoke.gd` 的 `_assert()` / `_finish()` | ✅ | `godot --headless --path game res://tests/test_smoke.tscn` 退出码 0 |
 | C4 | **固定机位视觉门禁**：锁时间天气、冻结玩家、预热 30 帧、窗口钉死 1280×720，同机位抓图；本次截图与**入库基线**逐像素比对 | `game/tests/capture_quality.gd`、`tools/quality_diff.py`、`tools/baselines/quality/` | ✅ | `capture_quality.tscn` 产出 5 档 × 2 机位；`python tools/quality_diff.py --fail-over 1.0` 比对基线，超阈值退出码 1。基线是 2 张 `q2_ssao`（项目默认的 MSAA4+SSAO），改画面必须连同基线一起提交 |
 | C5 | **性能基准脚本**：瞬移穿越全图、逐帧计时、打印 avg / worst / 最差 step | `game/tests/bench_world.gd` | ✅ | `godot --headless --path game res://tests/bench_world.tscn` |
@@ -107,7 +107,7 @@ python -m pytest tools -q
 | 把截图 diff 直接叫「视觉回归测试」 | 基线不入库、无阈值、不返非零时，它只是人工验证。要当回归就必须有基线 + 阈值 + 失败退出 |
 | 把一次性探针脚本留在仓库根目录 | `build/*.py` 里有个人绝对路径；这类脚本要么删，要么移到 `tools/probes/` 并参数化 |
 | 认为「有测试」等于「已生效」 | `budget.py` 就是反例：实现与单测都在，`--build` 却从未调用它 |
-| 把文档当现状读 | 本仓库已有 6 处 P0/P1 级文档–代码矛盾（见 `analysis-report.html` §04）。文档是设计意图，现状以代码与测试为准 |
+| 把文档当现状读 | 本仓库**曾有** 6 处 P0/P1 级文档–代码矛盾（见 `analysis-report.html` §04）。文档是设计意图，现状以代码与测试为准。其中「主线收尾的两种互斥读法」已于 2026-11-29 按 `docs/game-design.md` §11 决策 D2 裁决并修复 |
 
 ## 4. 回填与维护约定
 

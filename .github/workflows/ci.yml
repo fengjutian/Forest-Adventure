@@ -48,7 +48,9 @@ jobs:
           python-version: "3.12"
 
       - name: 装依赖
-        run: python -m pip install -r tools/forest_generator/requirements.txt
+        run: |
+          python -m pip install -r tools/forest_generator/requirements.txt
+          python -m pip install -r tools/requirements-tests.txt
 
       # 契约自检：键表契约与黄金向量必须与源码一致。
       # 这两条是跨语言接缝的底线——漂了就说明两侧对不上了。
@@ -57,10 +59,17 @@ jobs:
           python tools/forest_generator/main.py --check-golden
           python tools/forest_generator/main.py --check-asset-table
 
+      # 主线与文档对齐：裁决 D2（垂直切片收在守林站）不许被悄悄回退。
+      # 文档里又冒出完整版专属的道具，或代码里的主线目标指向不存在的东西，都在这里失败。
+      - name: 主线对齐自检
+        run: python tools/check_mainline_alignment.py
+
       # 不装 Blender，所以需要 Blender 的用例自动跳过（它们本来就 skip 而不是 fail）。
       # 这一层跑的是纯逻辑：种子派生、schema 校验、预算、manifest 读写、夹具。
       - name: 单测
-        run: python -m pytest tools/forest_generator/tests -q
+        run: |
+          python -m pytest tools/forest_generator/tests -q
+          python -m pytest tools/tests -q
 
   verify:
     name: 全量构建 + 导入检查 + 冒烟

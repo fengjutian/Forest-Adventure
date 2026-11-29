@@ -1,0 +1,11 @@
+# tools/ 根目录工具的测试依赖
+#
+# 与 tools/forest_generator/requirements.txt 分开：那份只装生成器依赖
+# （只做「JSON ↔ 生成器」单向引用，不装第三方库），这份是给 tools/tests/
+# 里的图像类工具测试用的。
+#
+# 跑法：python -m pip install -r tools/requirements-tests.txt
+
+pytest==9.0.3
+numpy==2.4.0
+pillow==12.2.0
