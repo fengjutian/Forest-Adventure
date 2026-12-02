@@ -94,8 +94,16 @@ function Invoke-Godot {
     & $Godot @GodotArgs
     $code = $LASTEXITCODE
     if ($null -eq $code) {
-        # GUI 子系统二进制可能不设置退出码，此时以进程是否启动成功为准
-        $code = 0
+        # **取不到退出码 = 这一步的结果无法验证**，不能当成成功。
+        # 早先这里直接当 0 处理，等于「没看见失败」就算过——
+        # 一个失败了的步骤会安静地让构建继续。
+        #
+        # 正常情况下不会走到这里：`Resolve-Godot` 会优先挑同目录下的
+        # `*_win64_console.exe`，console 版一定会设置退出码。
+        # 只有把 GUI 版单独拷走时才会没有退出码。
+        throw ("$Label 无法验证结果：Godot 没有返回退出码。" +
+            "请确认安装目录里有 `*_win64_console.exe`（Godot 官方包自带），" +
+            "或用 -GodotExe 指向它。")
     }
     if ($code -ne 0) {
         throw "$Label 失败（退出码 $code）。"
