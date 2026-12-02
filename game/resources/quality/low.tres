@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="QualityPreset" format=3]
+
+[ext_resource type="Script" path="res://scripts/settings/quality_preset.gd" id="1_preset"]
+
+[resource]
+script = ExtResource("1_preset")
+preset_id = &"low"
+sort_order = 0
+display_name = "低（省资源）"
+resolution_scale = 0.7
+msaa = 0
+shadows_enabled = false
+shadow_distance = 30.0
+terrain_resolution = 24
+terrain_radius_chunks = 4
+collision_radius_chunks = 2
+vegetation_radius_chunks = 1
+sparse_vegetation_radius_chunks = 2
+build_budget_ms = 2.0

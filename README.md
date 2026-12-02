@@ -38,6 +38,13 @@
 - **暂停与设置**：Esc 打开暂停菜单（继续 / 设置 / 保存进度 / 退出），`SceneTree.paused` 真暂停；
   设置页可改鼠标灵敏度、视野、主音量、反转 Y，写 `user://settings.cfg` 并即时生效
   （视野会同时改相机与弓的基础 FOV，否则下次瞄准/收弓会弹回旧值）
+- **画质档位**：低 / 中 / 高三档，一份声明（`.tres`）落在引擎上——
+  渲染分辨率缩放、MSAA、平行光阴影、区块半径与生成预算都是旋钮。
+  档位本身是**纯表现**的事（不碰存档、不碰任务），**低档必须真的比高档便宜**
+  这条性质由 `tools/check_quality_presets.py` 机器守着。
+  「高档」就是引入档位之前的画面，一个像素都不差；
+  地形网格分段属于「下次启动生效」，界面上会写明。
+  见 [`docs/quality-tiers.md`](./docs/quality-tiers.md)
 - **守林站**：垂直切片第四个区域，世界坐标 (40, −240)（8 m 半径高差 1.45 m、植被密度 0.17 的天然空地）。
   木屋 + 地基 + 灯柱 + 无线电桌，周围三根勘测桩分别对着山脊 / 溪谷 / 旧路
 - **守林站谜题链**：勘测三处地标 → 校准无线电（前置条件不满足会被挡下）→ 拿到「守林员的录音」。
@@ -169,15 +176,22 @@
 
 | 层 | 现状 | 代价 |
 |---|---|---|
-| 渲染分辨率 | 窗口多大就渲多大；2560 × 1440 窗口实测输出 2560 × 1440 | 0 |
-| 抗锯齿 | MSAA 4x + 天空抖动去色带（debanding） | 几乎为零 |
+| 渲染分辨率 | 窗口多大就渲多大；2560 × 1440 窗口实测输出 2560 × 1440。**低画质档渲到 70% 再放大** | 0 |
+| 抗锯齿 | MSAA 8x + 天空抖动去色带（debanding）。**低档关、中档 4x、高档 8x** | 几乎为零 |
 | 接触阴影 | SSAO，半径 2.2 m | 1440p 下约 1 ms/帧 |
 | 地形网格 | 1.6 m 一格（40 段 / 64 m 区块） | 流式压力测试平均帧 7.56 → 7.78 ms |
 | 几何 / 材质 | 树冠 8 段锥、顶点色、无贴图 | **这是美术方向，不是渲染参数** |
 
 - **分辨率不是瓶颈**：`window/stretch/mode="canvas_items"` 只缩放 2D，3D 视口跟随窗口尺寸，
   所以高分辨率屏幕上不会把 1080p 拉大糊掉。
-- **MSAA 2x → 4x**：整个场景都是硬边低多边形，斜边最吃采样；这是性价比最高的一档。
+- **MSAA 8x 是当前默认**（`project.godot` 的 `anti_aliasing/quality/msaa_3d=3`）：
+  整个场景都是硬边低多边形，斜边最吃采样。
+  > **枚举不是倍数**：`Viewport.MSAA_DISABLED / 2X / 4X / 8X` = `0 / 1 / 2 / 3`。
+  > 所以 `3` 是 **8x**。仓库里曾长期写着「默认 MSAA 4x」——
+  > 那是把枚举值 3 当成了倍数 4 看错的（源头是截图档位名 `q1_msaa4` 实际取的是 3），
+  > 已按真机探针修正。
+- 抗锯齿现在是**画质档位的一个旋钮**（低档关、中档 4x、高档 8x），
+  见 [`docs/quality-tiers.md`](./docs/quality-tiers.md)。
 - **SSAO**：顶点色材质没有贴图也没有法线细节，物体「贴不贴地」只能靠接触阴影交代。
 - **阴影距离保持 60 m**：拉到 110 m 会把同一张阴影贴图摊到更大范围，近处阴影反而变糊 —— 那是降精度，不是提精度。
 - **不采用**：TAA（运动时糊，低多边形更明显）、超采样 1.25x（1440p 下约 +50% 帧时间，观感更柔）、
@@ -321,6 +335,10 @@ Forest-Adventure/
 # 长跑判定（内存斜率 / 孤儿节点 / 帧时间；--record 可把本次结果记成基线）
 python tools\perf_baseline.py --current build\perf\soak.json
 
+# 想量带渲染的帧时间：必须带窗口 + 关掉垂直同步。
+# 开着同步时帧时间被刷新率钉死（60 Hz 屏上恒定 16.6 ms），
+# 量的是「跟不跟得上刷新率」，不是渲染开销。
+# & $env:GODOT_EXE --disable-vsync --path game res://tests/soak_world.tscn -- --minutes 5 --out build/perf/soak_windowed.json
 # 分块世界多机位截图（营地 / 溪谷 / 俯瞰 / 林道 / 山脊）
 & $env:GODOT_EXE --path game res://tests/capture_world.tscn
 
@@ -344,6 +362,16 @@ python tools\perf_baseline.py --current build\perf\soak.json
 
 # 画质档位对比（同机位、锁时间与天气，窗口锁 1280×720，逐档打印帧时间）
 & $env:GODOT_EXE --disable-vsync --path game res://tests/capture_quality.tscn
+
+# 画质档位：声明校验（低档必须真的比高档便宜；CI 闸门）
+python tools/check_quality_presets.py
+
+# 画质档位：按档位跑长跑（带窗口才有渲染帧率，无头测不出来）
+# --disable-vsync 不能少：开着同步帧时间会被刷新率压平，三档看起来一模一样
+& $env:GODOT_EXE --disable-vsync --path game res://tests/soak_world.tscn -- --minutes 5 --warmup-seconds 120 --quality low --out build/perf/soak_windowed_low.json
+
+# 画质档位：三档对照表（每档离 30 FPS 还有多少余量）
+python tools/quality_bench.py --dir build/perf --pattern "soak_windowed_*.json"
 
 # 视觉回归：本次截图 vs 入库基线，超 1% 像素变化即失败
 python tools\quality_diff.py --fail-over 1.0

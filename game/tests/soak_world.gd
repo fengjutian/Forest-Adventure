@@ -74,6 +74,8 @@ var _weather_seconds := DEFAULT_WEATHER_SECONDS
 var _event_seconds := DEFAULT_EVENT_SECONDS
 var _warmup_seconds := DEFAULT_WARMUP_SECONDS
 var _out_path := DEFAULT_OUT
+## 画质档位 id。空 = 用存档里那一档（默认「高」）。
+var _quality := ""
 
 var _player: Player
 var _world: ChunkedWorld
@@ -113,6 +115,37 @@ var _natural_starts := 0
 ## 光看「自然触发 0 次」没法下结论——条件可能压根没凑齐。
 ## 记下条件成立过的帧数，才能把「没机会触发」和「触发了但没成」分开。
 var _condition_met_frames := 0
+
+
+func _init() -> void:
+	# **档位必须在世界建好之前定下来**：地形分段与区块半径决定这个世界长什么样，
+	# 建完再改就得重建全部区块。
+	# `_init` 在子节点（Main 场景）被创建之前跑，所以这里切档来得及。
+	# 放在 `_ready` 里就晚了——那时候区块已经建好了。
+	_quality = _extract_arg(OS.get_cmdline_user_args(), "--quality")
+	_apply_quality_override()
+
+
+func _extract_arg(args: PackedStringArray, key: String) -> String:
+	for index in range(args.size() - 1):
+		if args[index] == key:
+			return str(args[index + 1])
+	return ""
+
+
+func _apply_quality_override() -> void:
+	if _quality == "":
+		return
+	# `set_startup_override` 而不是 `apply_preset_id`：
+	# 前者是「本次运行用这一档」（不写盘、优先于存档），
+	# 后者是玩家在设置里切档。
+	if not QualityManager.set_startup_override(StringName(_quality)):
+		var known: Array[String] = []
+		for preset_id in QualityManager.preset_ids():
+			known.append(String(preset_id))
+		push_error("没有这个画质档位：%s（可选：%s）" % [_quality, ", ".join(known)])
+		return
+	print("画质档位：%s" % _quality)
 
 
 func _ready() -> void:
@@ -311,6 +344,15 @@ func _write_json(elapsed: float) -> void:
 	var payload: Dictionary = {
 		"schema": "perf-soak/1",
 		"mode": "headless" if DisplayServer.get_name() == "headless" else "windowed",
+		# 跑的是哪一档画质。**帧时间必须跟同档比**——
+		# 低档与高档的数字放在一起比较没有意义。
+		"quality": _effective_quality(),
+		# **垂直同步有没有开**。开着的话帧时间会被刷新率压平
+		# （60 Hz 屏上恒定 16.6 ms），三档测出来一模一样，
+		# 根本反映不出渲染开销的差别。
+		# 判据用 DisplayServer 而不是项目设置：命令行的 --disable-vsync
+		# 只改显示端，项目设置仍然是「开」。
+		"vsync_enabled": _vsync_enabled(),
 		"duration_seconds": snappedf(elapsed, 0.01),
 		"warmup_seconds": snappedf(_warmup_seconds, 0.01),
 		"sample_interval_seconds": _sample_seconds,
@@ -414,6 +456,30 @@ func _on_watchdog() -> void:
 	get_tree().quit(3)
 
 
+## 实际跑的档位 id。没指定就是存档里那一档。
+func _effective_quality() -> String:
+	var preset := QualityManager.current_preset()
+	if preset == null:
+		return ""
+	return String(preset.preset_id)
+
+
+## **垂直同步是不是开着**。
+##
+## 它决定这一轮帧时间有没有意义：开着的时候帧时间被刷新率钉死
+## （60 Hz 屏上恒定 16.6 ms），画质档位之间的真实开销差异**完全测不出来**——
+## 实测低档与中档的平均帧时间一模一样，差别全被同步吞了。
+## 量渲染性能必须加 `--disable-vsync`。
+##
+## 判据取显示端的实际状态，而不是项目设置：命令行的 `--disable-vsync`
+## 只改显示端，项目设置仍然是「开」，读设置会得出相反的结论。
+func _vsync_enabled() -> bool:
+	if DisplayServer.get_name() == "headless":
+		# 无头渲染器没有垂直同步这回事，帧时间只反映逻辑开销。
+		return false
+	return DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED
+
+
 ## `--out` 相对**仓库根目录**解析（Godot 工程根是 `game/`，仓库根在它上面一层）。
 ##
 ## 注意：Godot **不允许**经 `res://../` 写盘，所以这里解析成绝对路径再写。
@@ -436,8 +502,9 @@ func _parse_args(args: PackedStringArray) -> void:
 			print("用法：godot --headless --path game res://tests/soak_world.tscn -- "
 				+ "[--minutes <分钟>] [--warmup-seconds <秒>] [--sample-seconds <秒>] "
 				+ "[--hop-seconds <秒>] [--event-seconds <秒>] [--weather-seconds <秒>] "
-				+ "[--out <路径>]")
+				+ "[--quality <档位>] [--out <路径>]")
 			print("  --event-seconds 0 = 不强制开关事件，只让事件按条件自然发生")
+			print("  --quality low|medium|high = 画质档位（默认用存档里那一档）")
 			get_tree().quit(0)
 			return
 		if token.begins_with("--") and index + 1 < args.size():

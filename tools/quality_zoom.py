@@ -32,7 +32,7 @@ def strip(tiers, box, out_name, zoom):
 
 
 if __name__ == "__main__":
-    strip([("q0_baseline", "path"), ("q1_msaa4", "path"), ("q3_terrain40", "path")],
+    strip([("q0_msaa4", "path"), ("q1_msaa8", "path"), ("q3_terrain40", "path")],
           AA_BOX, "zoom_aa.png", zoom=4)
-    strip([("q1_msaa4", "path"), ("q2_ssao", "path"), ("q3_terrain40", "path")],
+    strip([("q1_msaa8", "path"), ("q2_ssao", "path"), ("q3_terrain40", "path")],
           TERRAIN_BOX, "zoom_terrain.png", zoom=2)

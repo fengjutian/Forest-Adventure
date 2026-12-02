@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw
 ROOT = Path(__file__).resolve().parent.parent
 SHOTS = ROOT / "build" / "screenshots" / "quality"
 
-TIERS = ["q0_baseline", "q1_msaa4", "q2_ssao", "q3_terrain40", "q4_terrain48"]
+TIERS = ["q0_msaa4", "q1_msaa8", "q2_ssao", "q3_terrain40", "q4_terrain48"]
 
 # 机位 -> 裁切区域（左, 上, 右, 下），1:1 像素，取最能看出差异的地方
 CROPS = {
@@ -63,15 +63,19 @@ def compose(view: str) -> None:
 
 
 def before_after(view: str) -> None:
-    """整帧并排：左 = 改动前（q0_baseline），右 = 当前默认（q3_terrain40）。"""
-    before, after = load("q0_baseline", view), load("q3_terrain40", view)
+    """整帧并排：左 = 抗锯齿最低那档（q0_msaa4），右 = 当前默认（q3_terrain40）。
+
+    标签里的采样数是**真值**：引擎枚举 2 = MSAA 4x、3 = MSAA 8x。
+    两档的地形分段都是 40（1.6 m 一格），差别在抗锯齿与 SSAO。
+    """
+    before, after = load("q0_msaa4", view), load("q3_terrain40", view)
     half = (960, 540)
     canvas = Image.new("RGB", (half[0] * 2, 24 + half[1]), (20, 20, 20))
     draw = ImageDraw.Draw(canvas)
     canvas.paste(before.resize(half), (0, 24))
     canvas.paste(after.resize(half), (half[0], 24))
-    draw.text((6, 6), "before: MSAA 2x, no AO, 2.0 m terrain", fill=(235, 235, 235))
-    draw.text((half[0] + 6, 6), "after: MSAA 4x, SSAO, 1.6 m terrain", fill=(235, 235, 235))
+    draw.text((6, 6), "before: MSAA 4x, no AO, 1.6 m terrain", fill=(235, 235, 235))
+    draw.text((half[0] + 6, 6), "after: MSAA 8x, SSAO, 1.6 m terrain", fill=(235, 235, 235))
     out = SHOTS / f"before_after_{view}.png"
     canvas.save(out)
     print(f"wrote {out} {canvas.size}")

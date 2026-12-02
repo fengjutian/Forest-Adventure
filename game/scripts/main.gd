@@ -66,9 +66,14 @@ func _ready() -> void:
 	_wire_death_loop()
 	# 守林站的任务在玩家第一次进入站点时才启动（auto_start = false）
 	EventBus.location_entered.connect(_on_location_entered)
+	# 画质档位的场景级旋钮（阴影）要等场景建好才能落——
+	# 自动加载比场景先就绪，那一刻太阳还不存在。
+	QualityManager.apply_scene()
 	GameLog.info("Main 就绪", {
 		"scene": get_tree().current_scene.scene_file_path if get_tree().current_scene else "",
 		"player": player.global_position if player else Vector3.ZERO,
+		"quality": String(QualityManager.current_preset().preset_id)
+			if QualityManager.current_preset() != null else "",
 	})
 
 

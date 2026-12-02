@@ -81,6 +81,10 @@ func _ready() -> void:
 	# 种子变更会连带丢弃旧世界的区块改动（见 GameState.set_world_seed）
 	GameState.set_world_seed(field.world_seed)
 
+	# **画质档位在建区块之前应用**：地形分段与区块半径决定这个世界长什么样，
+	# 建完再改就得重建全部区块（运行中换地形会「跳变」）。
+	QualityManager.apply_to_world(self, true)
+
 	_build_initial_chunks()
 	EventBus.game_loaded.connect(_on_game_loaded)
 

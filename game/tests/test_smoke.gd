@@ -79,6 +79,7 @@ func _ready() -> void:
 	await _test_m2_content()
 	await _test_audio()
 	_test_navigation_panels()
+	await _test_quality_tiers()
 	_test_pause_and_settings()
 	_test_ranger_station()
 	_test_clue_documents()
@@ -2036,6 +2037,66 @@ func _test_navigation_panels() -> void:
 		"隐藏地点按发现状态决定是否上图（已发现=%s）" % discovered)
 	hud.toggle_map()
 	_assert(not hud.is_map_open(), "地图可关闭")
+
+
+## 画质档位：切档**真的改了引擎状态**，而且档位能落盘回读。
+##
+## 这条的意义在 M4 退出条件里：「最低配置达到 30 FPS」。
+## **没有能调的档位，任何机器上都无从谈「最低配置」**——
+## 所以档位系统本身就是那条退出条件的前提。
+##
+## 断言的是**引擎里的实际状态**（视口缩放、MSAA、太阳阴影、区块半径），
+## 不是「管理器说自己切了」。
+func _test_quality_tiers() -> void:
+	var viewport := get_viewport()
+	var ids := QualityManager.preset_ids()
+	_assert(ids.size() >= 3, "三档画质都在（%d 档）" % ids.size())
+	if ids.size() >= 3:
+		_assert(ids[0] == &"low" and ids[1] == &"medium" and ids[2] == &"high",
+			"档位按低 → 中 → 高排序")
+
+	var sun := get_tree().get_first_node_in_group(&"sun") as DirectionalLight3D
+	_assert(sun != null, "场景里有太阳（阴影旋钮要落在它身上）")
+	var world := get_tree().get_first_node_in_group(&"chunked_world") as ChunkedWorld
+	_assert(world != null, "场景里有分块世界（区块半径旋钮要落在它身上）")
+	if sun == null or world == null:
+		return
+
+	var original := SettingsManager.quality_preset
+
+	# --- 切到低档 ---
+	_assert(QualityManager.apply_preset_id(&"low"), "能切到低档")
+	await get_tree().process_frame
+	_assert(is_equal_approx(viewport.scaling_3d_scale, 0.7),
+		"低档：渲染分辨率缩到 0.7（实际 %.2f）" % viewport.scaling_3d_scale)
+	_assert(viewport.msaa_3d == Viewport.MSAA_DISABLED, "低档：MSAA 关掉")
+	_assert(not sun.shadow_enabled, "低档：阴影关掉")
+	_assert(world.vegetation_radius_chunks == 1,
+		"低档：植被半径缩到 1 圈（实际 %d）" % world.vegetation_radius_chunks)
+	_assert(world.terrain_radius_chunks == 4,
+		"低档：地形半径缩到 4 圈（实际 %d）" % world.terrain_radius_chunks)
+	_assert(QualityManager.is_terrain_pending(),
+		"低档的地形分段要下次启动生效，界面得提示")
+
+	# --- 切回高档 ---
+	_assert(QualityManager.apply_preset_id(&"high"), "能切回高档")
+	await get_tree().process_frame
+	_assert(is_equal_approx(viewport.scaling_3d_scale, 1.0), "高档：渲染分辨率回到 1.0")
+	_assert(viewport.msaa_3d == Viewport.MSAA_8X, "高档：MSAA 回到 8x")
+	_assert(sun.shadow_enabled, "高档：阴影开回来")
+	_assert(world.vegetation_radius_chunks == 2, "高档：植被半径回到 2 圈")
+	_assert(not QualityManager.is_terrain_pending(), "回到高档后没有待生效的地形分段")
+
+	# --- 落盘回读 ---
+	SettingsManager.set_quality_preset(&"medium")
+	SettingsManager.quality_preset = &"low"  # 内存里改成别的，看读盘能不能纠正
+	SettingsManager.load_settings()
+	_assert(SettingsManager.quality_preset == &"medium", "画质档位能落盘并读回")
+	_assert(SettingsManager.to_dict().has("quality_preset"), "设置字典里有画质档位")
+
+	# --- 收尾：复原，别把下一轮跑歪 ---
+	SettingsManager.set_quality_preset(original)
+	QualityManager.apply_preset_id(original)
 
 
 ## 暂停与设置：Esc 打开菜单 → 游戏树真的暂停 → 设置写入并即时生效。

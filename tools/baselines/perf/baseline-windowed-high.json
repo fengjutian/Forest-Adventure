@@ -1,0 +1,43 @@
+{
+  "schema": "perf-baseline/1",
+  "recorded_at": "2026-12-02",
+  "mode": "windowed",
+  "summary": {
+    "samples": 18,
+    "duration_seconds": 180.0,
+    "mode": "windowed",
+    "quality": "high",
+    "vsync_enabled": false,
+    "avg_frame_ms": 3.723,
+    "worst_frame_ms": 30.698,
+    "p95_frame_ms": 3.888,
+    "p99_worst_frame_ms": 30.698,
+    "median_worst_frame_ms": 14.056,
+    "growth_mb_per_min": -0.2949,
+    "growth_steady_mb_per_min": -0.976,
+    "growth_steady_se_mb_per_min": 3.021,
+    "cycle_drift_mb_per_min": 0.0,
+    "cycle_seconds": 0.0,
+    "cycle_count": 0,
+    "static_mem_start_mb": 172.13,
+    "static_mem_end_mb": 172.57,
+    "static_mem_peak_mb": 174.74,
+    "orphan_node_max": 0,
+    "orphan_node_end": 0,
+    "loaded_chunks_max": 225,
+    "teleports": 48,
+    "events_forced": 18,
+    "forced_event_starts": 18,
+    "natural_event_starts": 0,
+    "condition_met_frames": 0
+  },
+  "quality": "high",
+  "vsync_enabled": false,
+  "machine": {
+    "utilization_pct": 14,
+    "memory_used_mb": 1441,
+    "memory_total_mb": 8188,
+    "memory_ratio": 0.176,
+    "contended": false
+  }
+}

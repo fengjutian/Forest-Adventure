@@ -30,6 +30,7 @@ import math
 import subprocess
 import sys
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -97,6 +98,12 @@ class Summary:
     samples: int = 0
     duration_seconds: float = 0.0
     mode: str = "unknown"
+    #: 画质档位 id（low / medium / high）。空 = 这次跑没记录档位。
+    quality: str = ""
+    #: 垂直同步是不是开着。None = 这次跑没记录（老结果）。
+    #: **开着的话帧时间没有意义**：它被刷新率钉死（60 Hz 屏上恒定 16.6 ms），
+    #: 三档测出来一模一样，真实渲染开销的差别全被同步吞掉。
+    vsync_enabled: bool | None = None
     avg_frame_ms: float = 0.0
     worst_frame_ms: float = 0.0
     p95_frame_ms: float = 0.0
@@ -126,6 +133,8 @@ class Summary:
             "samples": self.samples,
             "duration_seconds": round(self.duration_seconds, 2),
             "mode": self.mode,
+            "quality": self.quality,
+            "vsync_enabled": self.vsync_enabled,
             "avg_frame_ms": round(self.avg_frame_ms, 3),
             "worst_frame_ms": round(self.worst_frame_ms, 3),
             "p95_frame_ms": round(self.p95_frame_ms, 3),
@@ -330,6 +339,18 @@ def _median(values: list[float]) -> float:
     return (ordered[mid - 1] + ordered[mid]) / 2.0
 
 
+def _read_vsync(payload: dict) -> bool | None:
+    """读结果里的垂直同步状态。老结果没有这个字段 → None（不知道）。"""
+    if "vsync_enabled" not in payload:
+        return None
+    value = payload.get("vsync_enabled")
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.lower() in ("true", "false"):
+        return value.lower() == "true"
+    return None
+
+
 def summarize(payload: dict) -> Summary:
     """把样本汇总成一份可比较的摘要。"""
     samples: list[dict] = payload.get("samples", [])
@@ -337,6 +358,8 @@ def summarize(payload: dict) -> Summary:
         samples=len(samples),
         duration_seconds=float(payload.get("duration_seconds", 0.0)),
         mode=str(payload.get("mode", "unknown")),
+        quality=str(payload.get("quality", "") or ""),
+        vsync_enabled=_read_vsync(payload),
     )
     if not samples:
         return summary
@@ -521,28 +544,43 @@ def judge(
 
     # --- 机器相关：帧时间 ---
     # 无头模式没有真实渲染，帧时间只反映逻辑开销，不能拿来判 30 FPS。
+    #
+    # **带窗口但开着垂直同步也一样不能判**：帧时间被刷新率钉死
+    # （60 Hz 屏上恒定 16.6 ms），不管这一档实际多慢，
+    # 量出来的都是「60 FPS」。拿它判 30 FPS 是个**假通过**——
+    # 实测低档与中档不开同步时平均帧时间完全一样，差别全被同步吞了。
     if summary.mode == "windowed":
-        if summary.avg_frame_ms > thresholds.max_avg_frame_ms:
+        if summary.vsync_enabled:
             issues.append(
                 Issue(
-                    "FAIL",
-                    f"平均帧时间 {summary.avg_frame_ms:.2f}ms 超过 "
-                    f"{thresholds.max_avg_frame_ms:.2f}ms（≈{1000.0 / max(thresholds.max_avg_frame_ms, 0.001):.0f} FPS）",
+                    "INFO",
+                    "垂直同步开着：帧时间被刷新率压平（60 Hz 屏上恒定约 16.6 ms），"
+                    "量的是「跟不跟得上刷新率」，不是渲染开销——本次不判帧率。"
+                    "要量真实开销请加 --disable-vsync 重跑。",
                 )
             )
-        if baseline:
-            base_avg = float(baseline.get("summary", {}).get("avg_frame_ms", 0.0))
-            if base_avg > 0.0:
-                ratio = summary.avg_frame_ms / base_avg
-                if ratio > thresholds.max_frame_regression_ratio:
-                    issues.append(
-                        Issue(
-                            "FAIL",
-                            f"平均帧时间相对基线劣化到 {ratio:.2f} 倍"
-                            f"（{summary.avg_frame_ms:.2f}ms vs 基线 {base_avg:.2f}ms），"
-                            f"容差 {thresholds.max_frame_regression_ratio:.2f}",
-                        )
+        else:
+            if summary.avg_frame_ms > thresholds.max_avg_frame_ms:
+                issues.append(
+                    Issue(
+                        "FAIL",
+                        f"平均帧时间 {summary.avg_frame_ms:.2f}ms 超过 "
+                        f"{thresholds.max_avg_frame_ms:.2f}ms（≈{1000.0 / max(thresholds.max_avg_frame_ms, 0.001):.0f} FPS）",
                     )
+                )
+            if baseline:
+                base_avg = float(baseline.get("summary", {}).get("avg_frame_ms", 0.0))
+                if base_avg > 0.0:
+                    ratio = summary.avg_frame_ms / base_avg
+                    if ratio > thresholds.max_frame_regression_ratio:
+                        issues.append(
+                            Issue(
+                                "FAIL",
+                                f"平均帧时间相对基线劣化到 {ratio:.2f} 倍"
+                                f"（{summary.avg_frame_ms:.2f}ms vs 基线 {base_avg:.2f}ms），"
+                                f"容差 {thresholds.max_frame_regression_ratio:.2f}",
+                            )
+                        )
     else:
         issues.append(
             Issue(
@@ -611,12 +649,24 @@ def gpu_state() -> dict | None:
     return parse_gpu_state(proc.stdout)
 
 
-def load_baseline(path: Path, mode: str | None = None) -> dict | None:
+def load_baseline(
+    path: Path,
+    mode: str | None = None,
+    quality: str | None = None,
+    vsync: bool | None = None,
+) -> dict | None:
     """读入库基线。
 
     没有基线不算错——只是少了帧时间的相对比较。
     **模式必须对上**：无头基线的帧时间（只有逻辑开销）跟带窗口的
     帧时间（真实渲染）没有可比性，拿错模式去比会得出毫无意义的结论。
+
+    **档位也必须对上**：低档的帧时间天然比高档长（它就是省资源的），
+    拿高档基线去卡低档会把「省资源」判成「劣化」。
+    基线没记档位（老基线）时按通用基线处理，仍然可用。
+
+    **垂直同步状态也必须对上**：开着同步跑出来的帧时间被刷新率钉死
+    （60 Hz 屏上恒定 16.6 ms），拿它当「渲染性能基线」去比毫无意义。
     """
     if not path.is_file():
         return None
@@ -628,11 +678,25 @@ def load_baseline(path: Path, mode: str | None = None) -> dict | None:
         return None
     if mode is not None and str(data.get("mode", "")) != mode:
         return None
+    base_quality = str(data.get("quality", "") or "")
+    if quality and base_quality and base_quality != quality:
+        return None
+    base_vsync = data.get("vsync_enabled")
+    if isinstance(base_vsync, bool) and vsync is not None and base_vsync != vsync:
+        return None
     return data
 
 
-def resolve_baseline_path(directory: Path, mode: str) -> Path:
-    """按模式找基线文件：优先 ``baseline-<mode>.json``，否则用通用的 ``baseline.json``。"""
+def resolve_baseline_path(directory: Path, mode: str, quality: str = "") -> Path:
+    """按模式与档位找基线文件。
+
+    优先级：``baseline-<模式>-<档位>.json`` → ``baseline-<模式>.json`` → ``baseline.json``。
+    档位专属基线优先，是因为**不同档位的帧时间没有可比性**。
+    """
+    if quality:
+        specific_tier = directory / f"baseline-{mode}-{quality}.json"
+        if specific_tier.is_file():
+            return specific_tier
     specific = directory / f"baseline-{mode}.json"
     if specific.is_file():
         return specific
@@ -643,10 +707,20 @@ def build_baseline(summary: Summary, note: str = "", machine: dict | None = None
     """把一次跑的结果整理成基线。"""
     data = {
         "schema": BASELINE_SCHEMA,
-        "recorded_at": note or "2026-11-29",
+        # 时间戳必须是**记录当天**。写死一个日期的话，
+        # 以后每次 --record 都会盖上同一个假日期，后来的人根本不知道基线是新是旧。
+        "recorded_at": note or date.today().isoformat(),
         "mode": summary.mode,
         "summary": summary.to_dict(),
     }
+    if summary.quality:
+        # 记下档位：否则基线文件自己说不清是哪一档拍的，
+        # 而「低档的帧时间比高档长」是设计，不是劣化。
+        data["quality"] = summary.quality
+    if summary.vsync_enabled is not None:
+        # 记下垂直同步状态：开着同步拍出来的帧时间被刷新率钉死，
+        # 拿它当渲染性能基线会得出「永远 60 FPS」这种没意义的结论。
+        data["vsync_enabled"] = summary.vsync_enabled
     if machine:
         # 把**机器状态**也记进去：帧时间只有在 GPU 独占时才有意义，
         # 不记下来，后来的人根本不知道这个基线是在什么条件下拍的。
@@ -729,16 +803,40 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 2
 
+    # 垂直同步开着的时候，帧时间被刷新率钉死——
+    # 拿它当基线等于把「永远 60 FPS」钉成正常值，后面每次真降档都会被判成劣化。
+    if summary.mode == "windowed" and summary.vsync_enabled:
+        print(
+            "[warn] 垂直同步开着：帧时间被刷新率压平，量的是「跟不跟得上刷新率」"
+            "而不是渲染开销。",
+            file=sys.stderr,
+        )
+        if args.record:
+            print(
+                "[error] 垂直同步开着时不记录基线：这样的帧时间恒定在刷新率上，"
+                "钉成基线会让所有真实降档都被判成劣化。"
+                "加 --disable-vsync 重跑一次。",
+                file=sys.stderr,
+            )
+            return 2
+
     # 基线按模式分开：无头基线的帧时间跟带窗口的没有可比性，
-    # 拿错模式去比会得出毫无意义的结论。
+    # 拿错模式去比会得出毫无意义的结论。**档位也分开**：
+    # 低档的帧时间天然更长（它就是省资源的），跟高档基线比会把设计判成劣化。
     if args.baseline:
         baseline_path = Path(args.baseline)
     elif args.record:
-        # 记录时一律用模式专属文件名，免得把另一种模式的基线覆盖掉。
-        baseline_path = DEFAULT_BASELINE.parent / f"baseline-{summary.mode}.json"
+        # 记录时一律用「模式 + 档位」专属文件名，
+        # 免得把另一种模式的基线覆盖掉，也不让不同档位互相覆盖。
+        suffix = f"-{summary.quality}" if summary.quality else ""
+        baseline_path = DEFAULT_BASELINE.parent / f"baseline-{summary.mode}{suffix}.json"
     else:
-        baseline_path = resolve_baseline_path(DEFAULT_BASELINE.parent, summary.mode)
-    baseline = load_baseline(baseline_path, summary.mode)
+        baseline_path = resolve_baseline_path(
+            DEFAULT_BASELINE.parent, summary.mode, summary.quality
+        )
+    baseline = load_baseline(
+        baseline_path, summary.mode, summary.quality, summary.vsync_enabled
+    )
 
     if args.record:
         baseline_path.parent.mkdir(parents=True, exist_ok=True)
@@ -748,7 +846,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"基线已写入：{baseline_path}")
     elif baseline is None:
-        print(f"（没有 {summary.mode} 模式的基线，本次不比较帧时间）")
+        print(
+            "（没有 %s 模式%s的基线，本次不比较帧时间）"
+            % (summary.mode, f"「{summary.quality}」档" if summary.quality else "")
+        )
 
     issues = judge(summary, thresholds, baseline)
     failures = [i for i in issues if i.level == "FAIL"]
@@ -768,9 +869,10 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print("=== 长跑稳定性判定 ===")
         print(
-            "模式 %s｜时长 %.0f 秒｜样本 %d｜瞬移 %d 次｜强制事件 %d 次"
+            "模式 %s｜画质档位 %s｜时长 %.0f 秒｜样本 %d｜瞬移 %d 次｜强制事件 %d 次"
             % (
                 summary.mode,
+                summary.quality or "（未记录）",
                 summary.duration_seconds,
                 summary.samples,
                 summary.teleports,

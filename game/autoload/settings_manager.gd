@@ -11,6 +11,9 @@ const DEFAULT_FIELD_OF_VIEW := 75.0
 const DEFAULT_MASTER_VOLUME := 0.8
 ## 默认第三人称：玩家看得见自己的角色（docs/game-design.md §4.1 的视角约定）。
 const DEFAULT_THIRD_PERSON := true
+## 默认画质档位。**「高」= 引入档位系统之前的默认设置**，
+## 所以老玩家的观感与帧时间不变。
+const DEFAULT_QUALITY_PRESET := &"high"
 
 signal settings_changed()
 
@@ -19,6 +22,8 @@ var field_of_view: float = DEFAULT_FIELD_OF_VIEW
 var master_volume: float = DEFAULT_MASTER_VOLUME
 var invert_y: bool = false
 var third_person: bool = DEFAULT_THIRD_PERSON
+## 画质档位 id（docs/quality-tiers.md）。落在 `QualityManager` 的预设里。
+var quality_preset: StringName = DEFAULT_QUALITY_PRESET
 
 
 func _ready() -> void:
@@ -38,6 +43,9 @@ func load_settings() -> void:
 	master_volume = float(config.get_value(SECTION, "master_volume", DEFAULT_MASTER_VOLUME))
 	invert_y = bool(config.get_value(SECTION, "invert_y", false))
 	third_person = bool(config.get_value(SECTION, "third_person", DEFAULT_THIRD_PERSON))
+	quality_preset = StringName(
+		str(config.get_value(SECTION, "quality_preset", String(DEFAULT_QUALITY_PRESET)))
+	)
 	# **读出来就得用上**：只读不应用的话，存档里的音量在启动时会被忽略，
 	# 玩家改完音量重启，游戏又变回引擎默认的满音量。
 	_apply_master_volume()
@@ -51,6 +59,7 @@ func save_settings() -> bool:
 	config.set_value(SECTION, "master_volume", master_volume)
 	config.set_value(SECTION, "invert_y", invert_y)
 	config.set_value(SECTION, "third_person", third_person)
+	config.set_value(SECTION, "quality_preset", String(quality_preset))
 
 	var err := config.save(SETTINGS_PATH)
 	if err != OK:
@@ -98,6 +107,14 @@ func set_third_person(value: bool) -> void:
 	settings_changed.emit()
 
 
+## 切画质档位。**只管落盘**，实际生效由 `QualityManager` 做——
+## 它才知道每个旋钮该落到引擎的哪里。
+func set_quality_preset(value: StringName) -> void:
+	quality_preset = value
+	save_settings()
+	settings_changed.emit()
+
+
 func to_dict() -> Dictionary:
 	return {
 		"mouse_sensitivity": mouse_sensitivity,
@@ -105,4 +122,5 @@ func to_dict() -> Dictionary:
 		"master_volume": master_volume,
 		"invert_y": invert_y,
 		"third_person": third_person,
+		"quality_preset": String(quality_preset),
 	}

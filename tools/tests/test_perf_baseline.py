@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -385,6 +386,17 @@ def test_build_baseline_round_trip(tmp_path: Path) -> None:
     assert loaded["summary"]["samples"] == 10
 
 
+def test_build_baseline_stamps_todays_date() -> None:
+    """时间戳必须是**记录当天**，不能是写死的某个历史日期。
+
+    写死的话以后每次 --record 都会盖上同一个假日期，
+    后来的人根本不知道这份基线是新是旧。
+    """
+    summary = perf.summarize(_payload(_flat_samples(10)))
+    baseline = perf.build_baseline(summary)
+    assert baseline["recorded_at"] == date.today().isoformat()
+
+
 # --- 命令行 ------------------------------------------------------------------
 
 
@@ -438,3 +450,160 @@ def test_main_refuses_to_record_baseline_when_gpu_is_busy(tmp_path: Path, monkey
     current.write_text(json.dumps(_payload(_flat_samples(10), mode="windowed")), encoding="utf-8")
     assert perf.main(["--current", str(current), "--baseline", str(baseline), "--record"]) == 2
     assert not baseline.is_file()
+
+
+# --- 画质档位：基线必须按档位分开 ----------------------------------------------
+
+def test_summarize_reads_quality_tier() -> None:
+    payload = _payload(_flat_samples(10))
+    payload["quality"] = "low"
+    assert perf.summarize(payload).quality == "low"
+
+
+def test_build_baseline_records_quality_tier() -> None:
+    payload = _payload(_flat_samples(10))
+    payload["quality"] = "medium"
+    baseline = perf.build_baseline(perf.summarize(payload))
+    assert baseline["quality"] == "medium"
+    assert baseline["summary"]["quality"] == "medium"
+
+
+def test_load_baseline_rejects_quality_mismatch(tmp_path: Path) -> None:
+    """**不同档位的帧时间没有可比性**：低档天生比高档慢。
+
+    拿高档基线去卡低档，等于把「省资源」判成「劣化」。
+    """
+    path = tmp_path / "baseline-windowed-high.json"
+    path.write_text(
+        json.dumps(
+            {"schema": "perf-baseline/1", "mode": "windowed", "quality": "high"},
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    assert perf.load_baseline(path, "windowed", "high") is not None
+    assert perf.load_baseline(path, "windowed", "low") is None
+
+
+def test_load_baseline_accepts_legacy_baseline_without_quality(tmp_path: Path) -> None:
+    """老基线没记档位 → 当通用基线，仍然可用（不能因此让历史基线全部失效）。"""
+    path = tmp_path / "baseline-windowed.json"
+    path.write_text(
+        json.dumps({"schema": "perf-baseline/1", "mode": "windowed"}), encoding="utf-8"
+    )
+    assert perf.load_baseline(path, "windowed", "low") is not None
+
+
+def test_resolve_baseline_path_prefers_quality_specific(tmp_path: Path) -> None:
+    (tmp_path / "baseline-windowed.json").write_text("{}", encoding="utf-8")
+    assert perf.resolve_baseline_path(tmp_path, "windowed", "low").name == "baseline-windowed.json"
+
+    (tmp_path / "baseline-windowed-low.json").write_text("{}", encoding="utf-8")
+    assert perf.resolve_baseline_path(tmp_path, "windowed", "low").name == "baseline-windowed-low.json"
+    # 没有低档专属基线时，回落到通用基线
+    assert perf.resolve_baseline_path(tmp_path, "windowed", "high").name == "baseline-windowed.json"
+
+
+def test_low_tier_run_is_not_judged_as_regression_against_high_baseline(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """**负例**：低档 25ms vs 高档基线 16.6ms，比例 1.5 倍（超过 1.25 容差）。
+
+    没有按档位分基线时，这会被判成「相对基线劣化 1.5 倍」直接 FAIL——
+    但它其实是低档的正常表现。按档位分开之后，低档跑出来的数字
+    不该被高档基线卡住。
+
+    数值取 25ms 是有讲究的：它必须**低于**绝对阈值 33.4ms（≈30 FPS），
+    否则先撞上的是「这档自己就没到 30 FPS」，那跟基线比对的逻辑无关。
+    """
+    monkeypatch.setattr(perf, "gpu_state", lambda: None)
+    baseline_dir = tmp_path / "perf"
+    baseline_dir.mkdir(parents=True, exist_ok=True)
+    (baseline_dir / "baseline-windowed-high.json").write_text(
+        json.dumps(
+            {
+                "schema": "perf-baseline/1",
+                "mode": "windowed",
+                "quality": "high",
+                "summary": {"avg_frame_ms": 16.6},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    slow_samples = [_sample(float(i * 10), 100.0, avg_frame_ms=25.0) for i in range(10)]
+    payload = _payload(slow_samples, mode="windowed")
+    payload["quality"] = "low"
+    current = tmp_path / "soak_low.json"
+    current.write_text(json.dumps(payload), encoding="utf-8")
+
+    # 显式指向高档基线时，它仍然会被拒用（档位不匹配）→ 不判劣化。
+    code = perf.main(
+        ["--current", str(current), "--baseline", str(baseline_dir / "baseline-windowed-high.json")]
+    )
+    assert code == 0
+
+
+# --- 垂直同步：开着的话帧时间没有意义 ------------------------------------------
+
+
+def test_summarize_reads_vsync_state() -> None:
+    payload = _payload(_flat_samples(10))
+    assert perf.summarize(payload).vsync_enabled is None  # 老结果没这个字段
+
+    payload["vsync_enabled"] = False
+    assert perf.summarize(payload).vsync_enabled is False
+    payload["vsync_enabled"] = True
+    assert perf.summarize(payload).vsync_enabled is True
+
+
+def test_vsync_locked_windowed_run_is_not_judged_on_frame_time() -> None:
+    """**假通过**要挡住：同步开着时帧时间被刷新率钉死。
+
+    40ms 的平均帧时间在 33.4ms 阈值之下吗？不，40 > 33.4，
+    所以这里用 20ms：它低于阈值，判定会「通过」——
+    但真实情况是这一档根本没跟上刷新率，数字全是同步压出来的。
+    """
+    payload = _payload(_flat_samples(10), mode="windowed")
+    payload["vsync_enabled"] = True
+    samples = [_sample(float(i * 10), 100.0, avg_frame_ms=20.0) for i in range(10)]
+    payload["samples"] = samples
+    summary = perf.summarize(payload)
+    issues = perf.judge(summary, perf.Thresholds(), None)
+    assert not [i for i in issues if i.level == "FAIL"], issues
+    assert any("垂直同步" in i.message for i in issues)
+
+
+def test_main_refuses_to_record_vsync_locked_baseline(tmp_path: Path, monkeypatch) -> None:
+    """同步开着时钉基线 = 把「永远 60 FPS」钉成正常值。
+
+    以后每次真降档都会被它判成劣化。
+    """
+    monkeypatch.setattr(perf, "gpu_state", lambda: None)
+    payload = _payload(_flat_samples(10), mode="windowed")
+    payload["vsync_enabled"] = True
+    current = tmp_path / "soak.json"
+    current.write_text(json.dumps(payload), encoding="utf-8")
+    baseline = tmp_path / "perf" / "baseline.json"
+    assert perf.main(["--current", str(current), "--baseline", str(baseline), "--record"]) == 2
+    assert not baseline.is_file()
+
+
+def test_load_baseline_rejects_vsync_mismatch(tmp_path: Path) -> None:
+    """锁住同步拍的基线不能拿去比关掉同步的跑法。
+
+    基线是同步锁住的（vsync_enabled=true）：
+    - 同样锁着同步的跑法 → 状态一致，可以用；
+    - 关掉同步的跑法 → 状态不一致，拒绝使用（否则会把「更慢」误判成劣化）。
+    """
+    path = tmp_path / "baseline-windowed.json"
+    path.write_text(
+        json.dumps(
+            {"schema": "perf-baseline/1", "mode": "windowed", "vsync_enabled": True},
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    assert perf.load_baseline(path, "windowed", "", True) is not None
+    assert perf.load_baseline(path, "windowed", "", False) is None

@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="QualityPreset" format=3]
+
+[ext_resource type="Script" path="res://scripts/settings/quality_preset.gd" id="1_preset"]
+
+[resource]
+script = ExtResource("1_preset")
+preset_id = &"medium"
+sort_order = 1
+display_name = "中（均衡）"
+resolution_scale = 0.85
+msaa = 4
+shadows_enabled = true
+shadow_distance = 45.0
+terrain_resolution = 32
+terrain_radius_chunks = 6
+collision_radius_chunks = 2
+vegetation_radius_chunks = 2
+sparse_vegetation_radius_chunks = 4
+build_budget_ms = 2.5

@@ -74,6 +74,12 @@ jobs:
       - name: 音频资产校验
         run: python tools/check_audio_assets.py
 
+      # 画质档位声明校验：抓的是「低档不比高档便宜」。
+      # 这条性质反了的话，「切到低档省资源」就是个谎言，
+      # 而这种谎言没有任何测试会变红——只有弱机器上的玩家会默默卡着。
+      - name: 画质档位校验
+        run: python tools/check_quality_presets.py
+
       # 不装 Blender，所以需要 Blender 的用例自动跳过（它们本来就 skip 而不是 fail）。
       # 这一层跑的是纯逻辑：种子派生、schema 校验、预算、manifest 读写、夹具。
       - name: 单测

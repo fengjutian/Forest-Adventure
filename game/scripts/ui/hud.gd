@@ -111,6 +111,8 @@ var _fov_slider: HSlider
 var _volume_slider: HSlider
 var _invert_check: CheckButton
 var _third_person_check: CheckButton
+var _quality_option: OptionButton
+var _quality_hint: Label
 
 ## ---------------------------------------------------------------- 阅读界面
 ##
@@ -1258,6 +1260,25 @@ func _build_pause_menu() -> void:
 	_volume_slider.value_changed.connect(
 		func(value: float) -> void: SettingsManager.set_master_volume(value))
 
+	# 画质档位。低 → 高，切换即时生效（地形密度除外，见提示）。
+	_quality_option = OptionButton.new()
+	_quality_option.custom_minimum_size = Vector2(180.0, 28.0)
+	for preset_id in QualityManager.preset_ids():
+		var preset := QualityManager.preset_by_id(preset_id)
+		if preset == null:
+			continue
+		_quality_option.add_item(preset.display_name)
+		_quality_option.set_item_metadata(_quality_option.item_count - 1, preset_id)
+	_quality_option.item_selected.connect(_on_quality_selected)
+	sbox.add_child(_labeled_row("画质", _quality_option))
+
+	_quality_hint = Label.new()
+	_quality_hint.add_theme_font_size_override("font_size", 11)
+	_quality_hint.add_theme_color_override("font_color", Color(0.72, 0.76, 0.72))
+	_quality_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sbox.add_child(_quality_hint)
+	_refresh_quality_hint()
+
 	_invert_check = CheckButton.new()
 	_invert_check.text = "反转 Y 轴"
 	_invert_check.button_pressed = SettingsManager.invert_y
@@ -1350,6 +1371,41 @@ func _refresh_settings_fields() -> void:
 		_invert_check.set_pressed_no_signal(SettingsManager.invert_y)
 	if _third_person_check != null:
 		_third_person_check.set_pressed_no_signal(SettingsManager.third_person)
+	if _quality_option != null:
+		_select_quality(SettingsManager.quality_preset)
+	_refresh_quality_hint()
+
+
+## 切画质档位。
+##
+## **落盘与生效分开**：生效由 `QualityManager` 做（它才知道每个旋钮该落到引擎哪里），
+## 这里只负责存档与提示。
+func _on_quality_selected(index: int) -> void:
+	var preset_id: StringName = _quality_option.get_item_metadata(index)
+	if not QualityManager.apply_preset_id(preset_id):
+		return
+	SettingsManager.set_quality_preset(preset_id)
+	_refresh_quality_hint()
+
+
+## 回填当前档位。`OptionButton.select()` **不发** `item_selected`，
+## 所以这里不会把「打开面板」变成一次切档。
+func _select_quality(preset_id: StringName) -> void:
+	for index in _quality_option.item_count:
+		if StringName(_quality_option.get_item_metadata(index)) == preset_id:
+			_quality_option.select(index)
+			return
+
+
+## 地形密度这一项是**下次启动才生效**的（改了要重建全部区块）。
+## 不说清楚，玩家会以为设置没生效。
+func _refresh_quality_hint() -> void:
+	if _quality_hint == null:
+		return
+	if QualityManager.is_terrain_pending():
+		_quality_hint.text = "地形密度与远景树下次启动生效（其余立即生效）"
+	else:
+		_quality_hint.text = ""
 
 
 func _on_save_pressed() -> void:

@@ -27,10 +27,16 @@ const VIEWS := [
 ##
 ## 阴影距离固定 60 m：把它拉远会让同样的阴影贴图摊到更大范围，
 ## 近处阴影反而变糊，那不是「提高精度」。
+##
+## **MSAA 那一列是引擎枚举，不是「几倍采样」**：
+## `Viewport.MSAA_DISABLED / 2X / 4X / 8X` = 0 / 1 / 2 / 3。
+## 所以 2 是 **4x**、3 是 **8x**。
+## 档位名以前写成「q1_msaa4」而实际取的是 3（8x），
+## 文档里的「项目默认 MSAA 4x」就是这么看错的——名字按真实采样数写。
 const TIERS := [
-	{"name": "q0_baseline", "msaa": 2, "ssao": false, "shadow_distance": 60.0,
+	{"name": "q0_msaa4", "msaa": 2, "ssao": false, "shadow_distance": 60.0,
 		"render_scale": 1.0, "terrain_resolution": 0},
-	{"name": "q1_msaa4", "msaa": 3, "ssao": false, "shadow_distance": 60.0,
+	{"name": "q1_msaa8", "msaa": 3, "ssao": false, "shadow_distance": 60.0,
 		"render_scale": 1.0, "terrain_resolution": 0},
 	{"name": "q2_ssao", "msaa": 3, "ssao": true, "shadow_distance": 60.0,
 		"render_scale": 1.0, "terrain_resolution": 0},

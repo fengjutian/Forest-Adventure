@@ -15,6 +15,7 @@
   - [管线工具链说明](../tools/forest_generator/README.md)：M3-1 已实现的命令行用法与两层校验结构。
 - [垂直切片收尾设计](./vertical-slice-completion.md)：异常守护者、两个世界事件与一个隐藏地点的可实现规格。
 - [弓箭手感与真实感规格](./archery-and-realism.md)：箭矢无限供应的决策、箭矢留痕机制与真实感提升清单。
+- [画质档位](./quality-tiers.md)：低 / 中 / 高三档的旋钮、生效时机、机器校验与性能基线。
 - [开发计划](./development-plan.md)：里程碑、优先级、完成定义、风险与近期执行顺序。
 - [可借鉴实践落地清单](./adoption-checklist.md)：值得迁移的架构/管线/工程做法，逐条带现状与验收判据。
 - [第一个场景设计](./first-scene-design.md)：林间营地的空间布局、教学流程、任务状态、Godot 结构与验收标准。

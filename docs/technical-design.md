@@ -389,15 +389,19 @@ camp.returned(camp_id)
 
 | 层 | 手段 | 现状 |
 |---|---|---|
-| 采样精度 | 渲染分辨率、MSAA、去色带 | 原生分辨率 + MSAA 4x + debanding |
+| 采样精度 | 渲染分辨率、MSAA、去色带 | 原生分辨率 + MSAA 8x + debanding |
 | 深度精度 | 环境光遮蔽、阴影贴图密度 | SSAO 开；阴影保持 60 m / 4096 |
 | 几何精度 | 地形网格、模型面数 | 地形 1.6 m 一格；物件仍是低多边形灰盒 |
 
 - **渲染分辨率不锁死在 1920 × 1080**：`window/stretch/mode="canvas_items"` 只缩放 2D，
   3D 视口跟随窗口尺寸。实测 2560 × 1440 窗口输出即 2560 × 1440，
   高 DPI 屏幕上不会把 1080p 拉大糊掉。
-- **MSAA 4x**（`anti_aliasing/quality/msaa_3d=3`）：整个场景都是硬边低多边形，
-  2x → 4x 是最便宜的边缘精度提升，代价在中端显卡上可以忽略。
+- **MSAA 8x**（`anti_aliasing/quality/msaa_3d=3`）：整个场景都是硬边低多边形。
+  > **这里的枚举值不是倍数**：`Viewport.MSAA_DISABLED / 2X / 4X / 8X` = `0 / 1 / 2 / 3`，
+  > 所以 `msaa_3d=3` 是 **8x**。仓库早期文档写成「MSAA 4x（msaa_3d=3）」，
+  > 是把枚举当成了倍数，已按真机探针修正。
+  抗锯齿现在是**画质档位的旋钮**（低档关 / 中档 4x / 高档 8x），
+  见 [`quality-tiers.md`](./quality-tiers.md)。
 - **debanding**（`anti_aliasing/quality/use_debanding`）：程序化天空是平滑渐变，
   1080p 下肉眼可见色带；抖动几乎不花钱。
 - **SSAO**（`time_of_day.gd`，半径 2.2 m / 强度 2.0）：顶点色材质没有贴图也没有法线细节，
