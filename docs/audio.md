@@ -1,31 +1,52 @@
 # 环境声与音频
 
-- 文档版本：V1.0
+- 文档版本：V1.1
 - 适用阶段：M4 内容替换与打磨
-- 覆盖：环境声层的结构、音源来源、分区表、运行时行为、校验手段
+- 覆盖：环境声层与交互音效层的结构、音源来源、分区表、运行时行为、校验手段
 - 对应的计划项：`development-plan.md` §7 第 12 项（B1 音频内容落地）
 - 依据：`first-scene-design.md` §9.2（各场景的声音）、§12（声音帮助导航）；`technical-design.md` §4.1
+- V1.1 变化：新增**交互音效层**（§2.2、§3.2、§5）——弓箭、命中分级、狼与守护者的叫声已落地；
+  一次性音按**峰值**补偿，与分区表的 RMS 补偿是两条规则（§3.2）；脚步音效仍未做（§9）
 
 ---
 
 ## 1. 现在是什么状态
 
-一句话：**环境声层已经能跑了；音轨的来源还没裁决。**
+一句话：**环境声层与交互音效层都已经能跑了；音轨的来源还没裁决。**
 
 | 部分 | 状态 |
 |---|---|
-| 播放器与接线（分区、天气、昼夜、交叉淡化、空间音源） | 已实现 |
-| 音轨素材（11 层程序化合成） | 已产出，可直接听 |
+| 环境声播放器与接线（分区、天气、昼夜、交叉淡化、空间音源） | 已实现 |
+| 环境声音轨素材（11 层程序化合成） | 已产出，可直接听 |
+| 交互音效运行时（声音池、循环通道、材质 → 音效映射） | 已实现 |
+| 交互音效素材（15 条：弓 4 / 箭 1 / 命中 6 / 狼 3 / 守护者 2） | 已产出，可直接听 |
 | 音源可替换的接口 | 已实现（换素材库不用改脚本） |
-| 交互音效、角色语音、音乐 | **没做** |
-| 音轨来源（自制 / 素材库 / AI 生成） | **待裁决**（见 §8） |
+| 脚步音效、角色语音、音乐 | **没做**（脚步卡在「没有事件系统」，见 §9） |
+| 音轨来源（自制 / 素材库 / AI 生成） | **待裁决**（见 §10） |
 
-此前仓库里一条音轨都没有，`world_audio.gd` 是个 22 行的空壳（硬切两个分区、没有子播放器、没有任何调用方），
-音频框架整个是空转的。本轮把这条链路从头接通了。
+环境声这一层此前是空转的：`world_audio.gd` 是个 22 行的空壳（硬切两个分区、没有子播放器、
+没有任何调用方），音频框架整个没接上。先把环境声那条链路从头接通，再补上交互音效层。
 
 ---
 
-## 2. 三层结构
+## 2. 两套结构
+
+仓库里现在有**两套**音频。它们的触发方式与生命周期完全不同，所以从根上分开——
+混在一起迟早会出「一次性音开了循环，每 0.35 秒重播一次」这类事故。
+
+| | 环境声 | 交互音效（一次性音） |
+|---|---|---|
+| 什么时候响 | 世界的状态：在哪、什么天气、什么时辰 | 发生的事：拉弦、松手、命中、狼嚎 |
+| 响多久 | 循环，直到条件不成立 | 一次，响完就停 |
+| 分区 | 有（`zones.json`） | 没有 |
+| 混音表 | `game/resources/audio/zones/zones.json` | `game/resources/audio/sfx/sfx.json` |
+| 资源类型 | `AudioLayer` / `AudioZone` | `AudioSfx` |
+| 导入预设 | PCM + 开循环 | PCM；两条循环音开循环，其余**必须关掉** |
+| 总线 | `Ambient` | `Sfx` |
+| 运行时 | `game/scripts/world/world_audio.gd` | `game/autoload/sfx_player.gd`（autoload 名 `Sfx`） |
+| 素材目录 | `game/assets/generated/audio/` | `game/assets/generated/audio/sfx/` |
+
+### 2.1 环境声：三层结构
 
 音频这件事拆成三层，每层都可以单独替换：
 
@@ -52,11 +73,33 @@ game/assets/          game/resources/       game/scripts/
 营地 / 溪谷上游 / 守林站 / 猎人营地遗址 各有一套 zone 资源，
 玩家进没进这个区域，判定逻辑只有一份。
 
+### 2.2 一次性音：三层结构
+
+同样三层，只是中间的「分区层」换成了「混音表层」——一次性音没有分区，
+它要声明的是「这条音效响多大、是不是从某个位置传来」：
+
+```text
+音源层（文件）        混音表层（声明）      运行时层（行为）
+─────────────        ──────────────        ──────────────
+game/assets/          game/resources/       game/autoload/
+  generated/audio/      audio/sfx/            sfx_player.gd
+       sfx/*.wav          sfx.json                │
+       │                    │                    │
+   manifest.json  ──指向──→  .tres  ──加载──→   Sfx.play(...)
+   （oneshots 段）        （唯一的混音事实源）
+```
+
+| 层 | 职责 | 换掉它要动什么 |
+|---|---|---|
+| **音源层** | 声音本身。15 个 WAV + `manifest.json` 的 `oneshots` 段 | 换文件 + 改 manifest 的一行 |
+| **混音表层** | 「这条音效响多大、是不是空间音源」。`sfx.json` 是唯一事实源，`.tres` 由脚本生成 | 改 `sfx.json`，重跑生成器 |
+| **运行时层** | 声音池、循环通道、材质 → 音效映射 | 一般不动 |
+
 ---
 
 ## 3. 音轨从哪来
 
-「音轨从哪来」还没裁决（自制 / 素材库 / AI 生成），所以本轮先用**程序化合成**顶上。
+「音轨从哪来」还没裁决（自制 / 素材库 / AI 生成），所以先用**程序化合成**顶上。
 理由是它确定性强、可复现、能进 CI，而且不占「素材库」这个还没决定的口子。
 
 工具是 `tools/audio_synth.py`，产出在 `game/assets/generated/audio/`：
@@ -100,9 +143,51 @@ volume_db = artistic_db − manifest.rms_db
 运行时还有一层兜底（`world_audio.gd` 的 `_ensure_looping`），
 换素材库的音轨时它的导入预设未必带循环标记。
 
+### 3.2 一次性音的素材
+
+同一条命令产出，落在 `manifest.json` 的 `oneshots` 段（清单 schema 升到 `audio-manifest/3`），
+文件放在 `game/assets/generated/audio/sfx/`：
+
+| id | 合成内容 | 触发 | 循环 | 空间 |
+|---|---|---|---|---|
+| `bow_draw` | 拉弓时弦的张力 | 蓄力中，音高随蓄力 0.8 → 1.3 | 是 | 否 |
+| `bow_release` | 松手 | 发射瞬间 | 否 | 否 |
+| `bow_drop` | 脱手 | 举弓超时脱手 | 否 | 否 |
+| `arrow_whoosh` | 箭矢破空 | 飞行中，音高随速度 0.75 → 1.35，位置跟着箭走 | 是 | 是 |
+| `hit_soil` | 命中泥土 | 箭命中 | 否 | 是 |
+| `hit_wood` | 命中木头 | 箭命中 | 否 | 是 |
+| `hit_stone` | 命中石头 | 箭命中 | 否 | 是 |
+| `hit_metal` | 命中金属 | 箭命中 | 否 | 是 |
+| `hit_water` | 命中水面 | 箭命中 | 否 | 是 |
+| `hit_enemy` | 命中敌人 | 箭命中 | 否 | 是 |
+| `wolf_howl` | 狼嚎 | 狼察觉玩家 | 否 | 是 |
+| `wolf_hurt` | 狼受击 | 受伤 | 否 | 是 |
+| `wolf_death` | 狼死亡 | 死亡 | 否 | 是 |
+| `guardian_hurt` | 守护者受击 | 受伤 | 否 | 是 |
+| `guardian_death` | 守护者死亡 | 死亡 | 否 | 是 |
+
+**一次性音按峰值补偿，不按 RMS**——这是它与环境声最要紧的一条区别：
+
+```text
+volume_db = artistic_db − 20·log10(manifest.peak)
+```
+
+理由：短促音效的响度是**按峰值**听的。按 RMS 补偿的话，一条咔嗒声（RMS 很低）
+会被推到削顶，那一下就是「咔」。峰值补偿自带纠正性质（峰值就是 0 dBFS 的那一下），
+不会过冲。
+
+**两条规则并存不是自相矛盾**：分区表管的是持续性的环境声（该按 RMS 量），
+音效表管的是短促的事件声（该按峰值量）。两份表各自声明自己的规则，
+生成器与校验器分别按各自的规则核对（§8）。
+
+一次性音里只有 `bow_draw` 与 `arrow_whoosh` 是循环的，**其余的必须关掉循环**——
+「弓松手」每 0.35 秒重播一次听着就是机关枪。校验器会挡住这件事（§8）。
+
 ---
 
 ## 4. 分区表
+
+> 本节只管**环境声**。一次性音没有分区，它的混音表见 §5.1。
 
 `game/resources/audio/zones/zones.json` 是**唯一事实源**：
 生成器读它写 `.tres`，校验器读它做一致性校验。两边读同一份文件，混音表不会各说各话。
@@ -147,11 +232,98 @@ volume_db = artistic_db − manifest.rms_db
 
 ---
 
-## 5. 运行时行为
+## 5. 一次性音与 Sfx 运行时
+
+### 5.1 音效表
+
+`game/resources/audio/sfx/sfx.json` 是交互音效的**唯一事实源**，
+和分区表一个套路：生成器读它写 `.tres`，校验器读它做一致性校验。
+
+```json
+{
+  "id": "hit_wood",
+  "artistic_db": -12.0,
+  "spatial": true,
+  "max_distance": 45.0,
+  "pitch_variation": 0.08
+}
+```
+
+| 字段 | 含义 |
+|---|---|
+| `id` | 音效 id，必须在 manifest 的 `oneshots` 段里有同名素材 |
+| `artistic_db` | 这条音效在混音里的目标电平（dB，按峰值） |
+| `spatial` | 空间音源：声音从命中/发声的位置传来。玩家自己的声音（拉弦、松手）不该是空间的 |
+| `max_distance` | 空间音源的可听距离（米） |
+| `pitch_variation` | 随机音高浮动（比例）。0.08 = ±8%——连打十箭音色一模一样听着像机关枪 |
+| `volume_variation` | 随机音量浮动（比例） |
+
+### 5.2 资源与峰值补偿
+
+`game/tools/build_audio_sfx.gd` 读 `sfx.json` + manifest 的 `oneshots` 段，
+生成 `game/resources/audio/sfx/*.tres`（`AudioSfx` 资源）。
+
+**资源不手写**：typed array 的写法很挑，写错了 Godot 只报一句「资源找不到」。
+所以资源由脚本生成再入库，直接改 `.tres` 会被下次重跑覆盖回去。
+表里没有的旧资源会被脚本删掉——留着它等于运行时照样加载，而表里已经没人知道它的存在。
+
+补偿按 §3.2 的公式算（`artistic_db − 20·log10(peak)`），算完写进 `AudioSfx.volume_db`。
+`validate_audio.gd` 会核对这个补偿跟 manifest 里的峰值对不对得上。
+
+### 5.3 运行时：`Sfx`
+
+触发音效的地方到处都是：弓（拉弦、松弦）、箭（破空、命中）、
+狼（嚎叫、受击、死亡）。它们互相不认识，也不该互相认识。
+所以音效服务做成 **autoload**（`game/autoload/sfx_player.gd`，autoload 名 `Sfx`），
+任何脚本一句 `Sfx.play(...)` 就能发声，不用到处找节点、也不用判空。
+
+| 能力 | API | 说明 |
+|---|---|---|
+| 播一条 | `Sfx.play(sfx_id, volume_scale, pitch)` | 贴着耳朵播（玩家自己的声音） |
+| 从某处播 | `Sfx.play_at(sfx_id, position, ...)` | 空间音源：命中音从命中点传来，不是从玩家耳边 |
+| 起循环通道 | `Sfx.start_loop(channel, sfx_id)` / `start_loop_at(...)` | 通道**带名字** |
+| 改循环 | `Sfx.set_loop_pitch(channel, pitch)` / `set_loop_position(channel, pos)` | 拉弦升调、箭飞时位置跟着动 |
+| 停循环 | `Sfx.stop_loop(channel)` | |
+| 查询 | `Sfx.has(id)` / `get_sfx(id)` / `bank_size()` / `is_looping(channel)` / `last_played_id()` | 后两个是给测试断言用的 |
+
+**循环通道为什么带名字**：同一时刻可能有好几支箭在飞，每支箭都要有自己的破空声，
+共用一个循环播放器的话后一支会把前一支顶掉。弓弦声与每支箭各占一个通道。
+
+**运行时纠正循环标志**：换素材库的音轨时，它的导入预设未必带对循环标记。
+所以播放前 `_prepare()` 会按 `AudioSfx.loop` 再纠正一次——
+循环音确保真的循环，一次性音确保真的不循环（否则「弓松手」会一直重复）。
+
+**混音**：一次性音走独立的 `Sfx` 总线（运行时建，与环境声的 `Ambient` 分开），
+主音量照旧走总线 0。将来要压低交互音时有地方下手。
+
+### 5.4 谁在触发它
+
+| 触发点 | 行为 |
+|---|---|
+| `game/scripts/gameplay/bow.gd` | 拉弓起 `bow_draw` 循环（音高随蓄力 0.8 → 1.3），松手播 `bow_release`，脱手播 `bow_drop`，三者都停掉循环通道 |
+| `game/scripts/combat/arrow_projectile.gd` | 每支箭一个循环通道 `arrow_<serial>`，破空音高随速度（0.75 → 1.35）、位置跟随箭；命中或入水时停声 |
+| `game/scripts/combat/enemy_base.gd` | `_set_state` 进 SUSPICIOUS 时叫一声；`apply_damage` 受伤叫；`_die` 死叫。三个 id 都是**可覆盖的钩子**（`alert_sfx_id()` / `hurt_sfx_id()` / `death_sfx_id()`） |
+| `game/scripts/combat/wolf_enemy.gd` | 覆盖成 `wolf_howl` / `wolf_hurt` / `wolf_death` |
+| `game/scripts/combat/guardian_enemy.gd` | 覆盖成（无嚎叫）/ `guardian_hurt` / `guardian_death` |
+
+**狼嚎绑在「察觉玩家」那一刻**（进入 SUSPICIOUS）：嚎叫是给玩家的信号，
+比头顶冒一个感叹号有用。
+
+**守护者不嚎叫**：`alert_sfx_id()` 显式返回空并写明理由（「它是晶体」），
+让「为什么不叫」成为**明示的决定**，而不是「忘了加」。
+
+**命中音按材质分级**：`EventBus.arrow_impact(surface, position)` 带命中点发出来，
+音频层的 `SURFACE_SFX` 表把材质映射到音效 id（`soil/wood/stone/metal/water/enemy`）。
+映射放在**音频层**而不是游戏逻辑里——游戏逻辑只知道「箭打中了木头」，
+「木头该响什么声音」是混音的事。
+
+---
+
+## 6. 环境声的运行时行为
 
 `game/scripts/world/world_audio.gd` 的职责只有一句话：**决定哪一层该响、响多大、什么时候交叉淡化**。
 
-### 5.1 谁在驱动它
+### 6.1 谁在驱动它
 
 | 驱动 | 来源 | 说明 |
 |---|---|---|
@@ -160,13 +332,13 @@ volume_db = artistic_db − manifest.rms_db
 | 昼夜 | `GameState.time_of_day_minutes` | 夜晚 = 21:00 → 04:00（跨零点） |
 | 主音量 | `SettingsManager` → 总线 0 | 存档里的音量，启动时就生效 |
 
-### 5.2 交叉淡化
+### 6.2 交叉淡化
 
 - 速度：8 dB/秒。太小心听得出「切」的那一下，太大会糊在一起。
 - 静音门限：−60 dB（线性域 0.001，耳朵听不见）。淡到那儿就停掉播放器，不空转。
 - 起停与渐变**分开判**：渐变结束的那一帧也要管起停，否则「音量恰好等于目标」的时刻会漏掉启停。
 
-### 5.3 空间音源
+### 6.3 空间音源
 
 溪水声是空间音源，它同时是**导航线索**——玩家靠水声判断哪边是溪流
 （`first-scene-design.md` §12：「理解溪水声、道路和地标可以帮助导航」）。
@@ -181,14 +353,14 @@ volume_db = artistic_db − manifest.rms_db
 解析时机是「**第一次真正要响的时候**」——那时世界场景一定已经加载完了
 （启动早期解析会拿到空场景）。
 
-### 5.4 总线
+### 6.4 总线
 
-运行时建一条 `Ambient` 总线（给环境声专用）。
+运行时建一条 `Ambient` 总线（给环境声专用），一条 `Sfx` 总线（给交互音效专用）。
 将来要压低环境声（对话、无线电）时有地方下手。主音量走总线 0。
 
 ---
 
-## 6. 怎么跑
+## 7. 怎么跑
 
 ```powershell
 # 合成音轨（改了合成函数才需要重跑；结果逐字节可复现）
@@ -204,6 +376,12 @@ python tools\audio_synth.py --check
 & $env:GODOT_EXE --headless --path game --import
 & $env:GODOT_EXE --headless --path game --script res://tools/build_audio_zones.gd
 
+# 生成 / 重建音效资源
+& $env:GODOT_EXE --headless --path game --script res://tools/build_audio_sfx.gd
+
+# 修正新音效的导入预设（PCM 无损；循环音开循环、一次性音关循环）
+python tools\fix_audio_import_presets.py
+
 # 两道音频校验
 python tools\check_audio_assets.py
 & $env:GODOT_EXE --headless --path game --script res://tools/validate_audio.gd
@@ -214,22 +392,23 @@ python tools\check_audio_assets.py
 
 ---
 
-## 7. 三道校验
+## 8. 三道校验
 
 每一道抓的是**不同的失败模式**，缺一道就有一类问题会静悄悄过去。
 
 | 校验 | 位置 | 抓什么 | 何时跑 |
 |---|---|---|---|
-| 文件级 | `tools/check_audio_assets.py` | 素材不在了 / 被换过 / 接缝会咔 / 循环被关了 / 用了有损压缩 / 分区引用了不存在的层 / 素材没人用 / 同一个层 id 被两个分区声明 | CI（python job） |
-| 资源级 | `game/tools/validate_audio.gd` | 分区表与生成的 `.tres` 对不上 / 响度补偿没跟上素材 / 素材的循环区间不对 / 目录里有表外的残留 `.tres` | CI（verify job，导入之后） |
-| 运行时 | `game/tests/test_smoke.gd` 的 `_test_audio` | 每一层有没有素材 / 在不在循环 / 分区切换 / 天气 / 昼夜 / 空间音源定位 / 交叉淡化 / 主音量 | CI（verify job） |
+| 文件级 | `tools/check_audio_assets.py` | 素材不在了 / 被换过 / 接缝会咔 / 循环被关了 / 用了有损压缩 / 分区引用了不存在的层 / 素材没人用 / 同一个层 id 被两个分区声明 / **一次性音缺素材 / 音效表引用不存在的素材 / 一次性音没关循环 / 音效资源缺失或多余** | CI（python job） |
+| 资源级 | `game/tools/validate_audio.gd` | 分区表与生成的 `.tres` 对不上 / 响度补偿没跟上素材 / 素材的循环区间不对 / 目录里有表外的残留 `.tres` / **音效表与音效资源对不上 / 一次性音的峰值补偿算错** | CI（verify job，导入之后） |
+| 运行时 | `game/tests/test_smoke.gd` 的 `_test_audio` / `_test_sfx` | 每一层有没有素材 / 在不在循环 / 分区切换 / 天气 / 昼夜 / 空间音源定位 / 交叉淡化 / 主音量 / **音效库完整 / 命中按材质发音 / 循环通道起停 / 弓与敌人的接线** | CI（verify job） |
 
 三道都配了**负例**：把该坏的东西弄坏，断言它确实被报出来。
 只断言「仓库里通过」是不够的——那样的话，一个因为笔误而静默失效的检查和「检查器有效」看起来一模一样。
 
-`check_audio_assets.py` 的负例在 `tools/tests/test_check_audio_assets.py`（17 条）。
+`check_audio_assets.py` 的负例在 `tools/tests/test_check_audio_assets.py`，
+**每条检查都有对应的负例**（新增检查时必须同时加负例，否则那条检查等于没写）。
 
-### 7.1 区域这一段为什么走真实检测路径
+### 8.1 区域这一段为什么走真实检测路径
 
 冒烟测试里，音频的区域用例**不伪造 `EventBus.location_entered.emit(...)`**，
 而是靠把玩家挪进 / 挪出触发器，让 `Area3D` 自己报事件。
@@ -244,27 +423,42 @@ python tools\check_audio_assets.py
 - 把玩家挪到触发器盒子外面 → 「出了营地」也是真的；
 - 另外逐个检查**每个区域触发器都挂了可用的碰撞体**（没有碰撞体的 `Area3D` 永远不会触发）。
 
+### 8.2 一次性音的接缝只查循环的那两条
+
+`bow_draw` 与 `arrow_whoosh` 是循环的，接缝会「咔」，必须查。
+其余一次性音**本来就要停**，首尾硬切是它正常结束的样子——查它只会制造误报。
+校验器按清单里的 `loop` 标记决定查不查，这条性质也有负例守着。
+
 ---
 
-## 8. 已知限制
+## 9. 已知限制
 
 按重要性排：
 
 1. **音轨来源未裁决。** 程序化合成是「先顶上」，不是结论。
-   换素材库时按 §9 走，接口是通的。
-2. **循环只有 8 秒。** 鸟叫和雨声每 8 秒重复一次，仔细听能听出来。
+   换素材库时按 §10 走，接口是通的。
+2. **脚步音效没做，而且卡的不只是「少两条音效」。**
+   `Player.footstep_detector`（RayCast3D）接了线，但仓库里**没有任何脚步事件系统**——
+   没有事件就没有订阅者，「按地表材质」得先有事件源。这不是加两条音效的事，所以本轮明确排除。
+   角色语音与音乐同样没做。
+3. **一次性音的响度补偿依赖 manifest 的 `peak` 字段。**
+   峰值补偿比 RMS 安全（不会推爆），但也意味着**不同素材之间的响度一致性更弱**——
+   换素材库音轨时必须重跑 `--add` 让它重算峰值，否则补偿还按旧峰值算。
+4. **循环只有 8 秒**（环境声）。鸟叫和雨声每 8 秒重复一次，仔细听能听出来。
    换成素材库音轨时建议 30 秒以上（代价是仓库体积）。
-3. **只有环境声。** 交互音效（脚步、开门、物品）、角色语音、音乐都没有。
-   仓库里连一条音效都没有，`docs/development-plan.md` §7 里这些还是空的。
-4. **空间音源没有遮挡。** 隔着树林听水声不会变闷，只有距离衰减。
-5. **响度用的是 RMS，不是 LUFS。** 对持续性的环境声够用，对短促的音效不够。
-6. **仓库体积增加约 7.7 MB**（11 × 8 秒 × 44.1 kHz × 单声道 × 16 bit）。
-7. **环境声总线 `Ambient` 是运行时建的**，没有落成 `default_bus_layout.tres`。
-   好处是不用动总线布局；代价是编辑器里看不到这条总线。
+5. **空间音源没有遮挡。** 隔着树林听水声不会变闷，只有距离衰减。
+6. **响度用的不是 LUFS。** 环境声按 RMS 补偿、一次性音按**峰值**补偿——
+   两者都不是 LUFS。对持续性的环境声 RMS 够用；对短促的音效，按峰值比按 RMS 更贴近听感（§3.2）。
+7. **命中材质的映射是手写表**（`SfxPlayer.SURFACE_SFX`）。
+   新增一种可命中的材质时，**必须同时改表**，否则命中没有声音。
+   这是刻意的：不想靠字符串猜测音效该是什么。
+8. **仓库体积增加约 8.7 MB**（环境声 11 × 8 秒 + 一次性音 15 条，44.1 kHz 单声道 16 bit）。
+9. **两条音频总线都是运行时建的**（`Ambient` / `Sfx`），没有落成 `default_bus_layout.tres`。
+   好处是不用动总线布局；代价是编辑器里看不到这两条总线。
 
 ---
 
-## 9. 换成素材库的音轨
+## 10. 换成素材库的音轨
 
 四步：
 
@@ -294,21 +488,47 @@ python tools\check_audio_assets.py
 素材文件必须放在 `game/assets/` 下面（清单里的路径是相对它的），
 否则 `--add` 会直接报错，而不是写一个指向仓库外的路径进去。
 
+### 10.1 换成一次性音素材
+
+交互音效走同一个登记口，多两个开关：
+
+```powershell
+# 一次性音（不进环境声的 layers，进 oneshots 段）
+python tools\audio_synth.py --add game\assets\third_party\audio\bow_release.wav \
+    --id bow_release --oneshot
+
+# 要循环的一次性音（拉弦、破空这种）
+python tools\audio_synth.py --add game\assets\third_party\audio\bow_draw.wav \
+    --id bow_draw --oneshot --loop
+```
+
+然后**跑一次 `fix_audio_import_presets.py`**——素材库带来的 `.import` 预设未必对：
+一次性音必须关掉循环（否则一直重复），要循环的那两条必须开循环，
+两者的压缩都必须是 PCM 无损。最后重跑 `build_audio_sfx.gd` 生成资源，
+并把新 id 写进 `sfx.json`（不写进去的话校验器会报「清单里有、但音效表里没有」）。
+
 ---
 
-## 10. 目录索引
+## 11. 目录索引
 
 | 路径 | 内容 |
 |---|---|
-| `tools/audio_synth.py` | 音轨合成、清单维护、`--check`、`--add` |
-| `game/assets/generated/audio/` | 11 个音轨 + `manifest.json` |
+| `tools/audio_synth.py` | 音轨合成、清单维护、`--check`、`--add`、`--oneshot`、`--loop` |
+| `tools/fix_audio_import_presets.py` | 按清单修正导入预设（PCM 无损 / 循环音开循环 / 一次性音关循环） |
+| `game/assets/generated/audio/` | 11 个环境声音轨 + `manifest.json` |
+| `game/assets/generated/audio/sfx/` | 15 个一次性音轨 |
 | `game/resources/audio/zones/zones.json` | 分区表（唯一事实源） |
 | `game/resources/audio/zones/*.tres` | 生成的分区资源（入库） |
+| `game/resources/audio/sfx/sfx.json` | 音效混音表（唯一事实源） |
+| `game/resources/audio/sfx/*.tres` | 生成的音效资源（入库） |
 | `game/scripts/audio/audio_layer.gd` | 一条环境声层的声明（Resource） |
 | `game/scripts/audio/audio_zone.gd` | 一个分区的声明（Resource） |
 | `game/scripts/audio/audio_channel.gd` | 一条正在播放的层（运行时状态） |
+| `game/scripts/audio/audio_sfx.gd` | 一条交互音效的声明（Resource） |
 | `game/scripts/world/world_audio.gd` | 运行时：分区 × 条件 × 交叉淡化 |
+| `game/autoload/sfx_player.gd` | 运行时：声音池 × 循环通道 × 材质映射 |
 | `game/tools/build_audio_zones.gd` | 分区资源生成器 |
+| `game/tools/build_audio_sfx.gd` | 音效资源生成器 |
 | `game/tools/validate_audio.gd` | 资源级一致性校验 |
 | `tools/check_audio_assets.py` | 文件级一致性校验 |
-| `tools/tests/test_check_audio_assets.py` | 校验器的负例测试（17 条） |
+| `tools/tests/test_check_audio_assets.py` | 校验器的负例测试 |

@@ -104,6 +104,10 @@
   不另加音频触发器；雨、风、溪流、营火、松针、林鸟、夜虫按**天气与昼夜**自动进出，
   交叉淡化 8 dB/秒。溪水是**空间音源**，位置从分组解析（场景挪了声音跟着走），
   同时是导航线索——玩家靠水声判断哪边是溪流
+- **交互音效层**：拉弦（随蓄力升调）、松手、脱手、箭矢破空（随速度变音高，每支箭一个通道）、
+  命中**按材质分级**（木 / 土 / 石 / 金属 / 水 / 敌人，声音从命中点传来）、狼嚎 / 受击 / 死亡、
+  守护者受击 / 死亡，共 15 条；走独立的 `Sfx` 总线，与环境声分开。
+  脚步音效**没做**——仓库里还没有脚步事件系统，缺的是事件源不是音效
 - 无头冒烟测试全绿（检查项数以运行输出为准，不在文档里写死）
 
 > **M2 代码已收尾，M3 管线的 M3-1 ~ M3-4 全部完成。**
@@ -118,8 +122,9 @@
 >   另记了三个靠长跑查出来的真缺陷（区域触发器静默失效、压测盖住自然触发路径、
 >   帧时间基线被 GPU 争用污染）。
 > - [`docs/audio.md`](./docs/audio.md)
->   —— 环境声层：音源 / 分区 / 运行时三层的结构，程序化合成音轨与无缝循环的做法，
->   分区表与响度补偿，以及「音源可替换」的具体换法。
+>   —— **两套**音频：环境声层（音源 / 分区 / 运行时三层的结构，程序化合成音轨与无缝循环的做法，
+>   分区表与响度补偿）与交互音效层（15 条一次性音、按材质分级命中、峰值补偿、带名字的循环通道），
+>   以及「音源可替换」的具体换法。
 >   音轨来源（自制 / 素材库 / AI 生成）**待裁决**，本轮用程序化合成先顶上。
 > - [`tools/forest_generator/README.md`](./tools/forest_generator/README.md)
 >   —— 管线工具链：SceneSpec 校验、种子派生、预算检查、manifest 读写、Blender 构建。
@@ -439,6 +444,15 @@ python tools\audio_synth.py --add game\assets\third_party\audio\xxx.wav --id xxx
 # 音频：生成 / 重建分区资源（读 game/resources/audio/zones/zones.json）
 & $env:GODOT_EXE --headless --path game --script res://tools/build_audio_zones.gd
 
+# 音频：生成 / 重建音效资源（读 game/resources/audio/sfx/sfx.json）
+& $env:GODOT_EXE --headless --path game --script res://tools/build_audio_sfx.gd
+
+# 音频：修正导入预设（PCM 无损；循环音开循环、一次性音关循环）
+python tools\fix_audio_import_presets.py
+
+# 音频：登记一条交互音效素材（--oneshot / --loop 决定它进哪段清单、要不要循环）
+python tools\audio_synth.py --add game\assets\third_party\audio\xxx.wav --id xxx --oneshot
+
 # 音频：两道校验（文件级 / 资源级）
 python tools\check_audio_assets.py
 & $env:GODOT_EXE --headless --path game --script res://tools/validate_audio.gd
@@ -553,9 +567,9 @@ M3-2 把 `pine_0` 一个资产走通全链路，并把 [`docs/forest-pipeline-sp
 > 写成孙节点的话碰撞体会变成孤儿、区域触发器永远不触发，而且没有任何测试会变红。
 >
 > **音频**（[`docs/audio.md`](./docs/audio.md)）也有三道闸门，分工各不相同：
-> 文件级 `tools/check_audio_assets.py`（素材在不在、循环开没开、响度对不对）、
+> 文件级 `tools/check_audio_assets.py`（素材在不在、循环开没开、响度对不对、一次性音的循环标志对不对）、
 > 资源级 `game/tools/validate_audio.gd`（分区表与生成的资源对不对得上）、
-> 运行时冒烟测试 `_test_audio`（分区切换、天气、昼夜、空间音源定位）。
+> 运行时冒烟测试 `_test_audio` / `_test_sfx`（分区切换、天气、昼夜、空间音源定位、命中按材质发音）。
 > 冒烟测试里音频的区域用例**走真实检测路径**——把玩家挪进触发器让 `Area3D` 自己报事件，
 > 而不是伪造 `EventBus` 信号：伪造输入绕过了一半系统，区域检测坏掉时不会有任何测试变红。
 
@@ -623,6 +637,6 @@ M3-2 把 `pine_0` 一个资产走通全链路，并把 [`docs/forest-pipeline-sp
 
 **音轨来源**待裁决（[`docs/audio.md`](./docs/audio.md) §1）：自制 / 素材库 / AI 生成。
 本轮按「程序化合成先顶上 + 音源接口可替换」实现——那是默认推进，不是裁决结论。
-换成别的来源按 `docs/audio.md` §9 的四步走，脚本与分区资源都不用改。
+换成别的来源按 `docs/audio.md` §10 的四步走，脚本与分区资源都不用改。
 
 除这一条外没有其它设计裁决待办（M2 的实测计时与「最低配置」档位是验收条件，不是设计裁决）。

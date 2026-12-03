@@ -20,7 +20,7 @@
 
 登记之后还要让某个分区指向它（改 `game/resources/audio/zones/zones.json`），
 再重跑 `res://tools/build_audio_zones.gd`。详见
-[`docs/audio.md`](../../docs/audio.md) §9。
+[`docs/audio.md`](../../docs/audio.md) §10。
 
 **素材必须开循环且首尾相接**：环境声靠循环撑起整段体验，
 接缝处「咔」一下就会被听见。`tools/check_audio_assets.py` 会检查这两件事。

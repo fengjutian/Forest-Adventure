@@ -48,7 +48,7 @@
 | B5 | **黄金向量三方复现**：Python 与 GDScript 各自对同一份独立算出的 fixture 断言，而不是互相比较 | `lib/seed.py:11-12`、`game/tests/fixtures/seed_golden.json` | ✅ | `main.py --check-golden`；`test_seed.py` 断言重建的 fixture 逐字节相等 |
 | B6 | **契约测试反查运行时源码**：测试去读 `world_chunk.gd` / `prop_kit.gd` 的常量与 match 分支，键表与运行时不一致就失败 | `test_asset_keys.py` 的 `test_*_match_*` 系列 | ✅ | `python -m pytest tools -q`；本次追加「文档 §4.1 表格 ↔ 代码键表」契约（T5） |
 | B7 | **零依赖 schema 校验器**：不引第三方库，并用标准库交叉验证 | `lib/jsonschema_mini.py` | ✅ | `test_jsonschema_mini.py` 与 `jsonschema` 包对同一批用例结果一致（无该包时跳过） |
-| B8 | **素材与用法解耦**：来源（程序化合成 / 素材库 / AI 生成）可换，运行时代码只管「哪层该响、响多大」，具体文件由资源指向；换素材 = 换文件 + 改清单一行 | `tools/audio_synth.py`、`game/assets/generated/audio/manifest.json`、`game/scripts/audio/audio_layer.gd` | ✅ | `python tools/audio_synth.py --add <wav> --id <id>` 登记素材库音轨后，脚本与分区资源不用改；`docs/audio.md` §9 是换素材的四步 |
+| B8 | **素材与用法解耦**：来源（程序化合成 / 素材库 / AI 生成）可换，运行时代码只管「哪层该响、响多大」，具体文件由资源指向；换素材 = 换文件 + 改清单一行 | `tools/audio_synth.py`、`game/assets/generated/audio/manifest.json`、`game/scripts/audio/audio_layer.gd`、`game/scripts/audio/audio_sfx.gd` | ✅ | `python tools/audio_synth.py --add <wav> --id <id>` 登记素材库音轨后，脚本与分区资源不用改；`docs/audio.md` §10 是换素材的四步 |
 
 ### C. 工程方法：把「做完了」变成「可验收」
 
@@ -63,7 +63,7 @@
 | C7 | **长跑稳定性 + 性能基线**：预热后长时间跑，反复加载/卸载区块与开关世界事件，按**机器无关的绝对阈值**（内存漂移、孤儿节点）判定，帧时间只跟同机基线比 | `game/tests/soak_world.gd`、`tools/perf_baseline.py`、`tools/baselines/perf/` | ✅ | `python tools/perf_baseline.py --current build/perf/soak.json` 退出码 0；无头模式不判帧率（空渲染器测不出渲染性能）；基线里记着拍摄时的**机器状态**，GPU 被占时 `--record` 拒绝写基线；详见 [`performance-and-stability.md`](./performance-and-stability.md) |
 | C8 | **静态扫描 .tscn 的 parent 路径**：Godot 只解析场景根的**直接**子节点，写成孙节点会让碰撞体变孤儿、触发器静默失效 | `tools/scan_scene_parents.py` | ✅ | `python tools/scan_scene_parents.py` 退出码 0；已修 `pine_valley.tscn` 的 `ChunkedWorld/CreekUpperRegion`（此前 `creek_upper` 区域从未生效过，而冒烟测试一直是绿的） |
 | C9 | **区分「自然触发」与「强制触发」**：压测脚本自己施加的压力会盖住要测的路径，所以日志必须带来源、计数必须分开 | `world_event_manager.gd`（日志 `source`）、`soak_world.gd`（`natural_event_starts` / `forced_event_starts` / `condition_met_frames`）、`test_smoke.gd`（`_test_natural_event_trigger`） | ✅ | 冒烟测试断言「管理器自己触发了夜间发光」；`--event-seconds 0` 跑自然触发模式，判定工具在「条件成立过却一次没触发」时判 FAIL；此前 60 分钟长跑里自然触发**一次都没发生过**，而报告看着像正常 |
-| C10 | **一份事实源 + 生成的资源 + 分级校验**：设计表写在一处（`zones.json`），资源由脚本生成，校验按「文件级 / 资源级 / 运行时」三级分工，每级都配**负例**证明自己会失败 | `game/resources/audio/zones/zones.json`、`game/tools/build_audio_zones.gd`、`tools/check_audio_assets.py`、`game/tools/validate_audio.gd`、`tools/tests/test_check_audio_assets.py` | ✅ | `python tools/check_audio_assets.py` 与 `godot --script res://tools/validate_audio.gd` 退出码 0；负例 17 条（把该坏的东西弄坏，断言它确实被报出来）。只断言「仓库里通过」是不够的——那和「检查器有效」看起来一模一样 |
+| C10 | **一份事实源 + 生成的资源 + 分级校验**：设计表写在一处（`zones.json` / `sfx.json`），资源由脚本生成，校验按「文件级 / 资源级 / 运行时」三级分工，每级都配**负例**证明自己会失败 | `game/resources/audio/zones/zones.json`、`game/resources/audio/sfx/sfx.json`、`game/tools/build_audio_zones.gd`、`game/tools/build_audio_sfx.gd`、`tools/check_audio_assets.py`、`game/tools/validate_audio.gd`、`tools/tests/test_check_audio_assets.py` | ✅ | `python tools/check_audio_assets.py` 与 `godot --script res://tools/validate_audio.gd` 退出码 0；**每条检查都有对应负例**（把该坏的东西弄坏，断言它确实被报出来）。只断言「仓库里通过」是不够的——那和「检查器有效」看起来一模一样 |
 | C11 | **「最低配置」变成可切换的档位**：档位是一份声明（`.tres`），不是脚本里的常量；旋钮分「即时生效」与「下次启动生效」两类；**低档必须真的比高档便宜**，靠机器校验守住；性能基线**按档位分开**，否则低档会被高档基线判成劣化 | `game/resources/quality/*.tres`、`game/autoload/quality_manager.gd`、`tools/check_quality_presets.py`、`tools/perf_baseline.py`、`docs/quality-tiers.md` | ✅ | `python tools/check_quality_presets.py` 退出码 0；`python tools/quality_bench.py --dir build/perf --pattern "soak_windowed_*.json"` 出一张三档对照表；负例：把低档的渲染缩放改成比高档高，校验器必须报错（`tools/tests/test_check_quality_presets.py`）；档位不匹配的基线不许拿来比帧时间（`tools/tests/test_perf_baseline.py`） |
 
 ### D. 代码模式：小但好用的四个
@@ -132,3 +132,4 @@ python -m pytest tools -q
 | 2026-11-21 | 完成 T6–T7：区块改动按种子归属、材质/纹理预算从 GLB 实测 | `pytest tools -q` 379 passed；冒烟 412 项 / 0 失败 / 退出码 0 |
 | 2026-11-21 | 完成 T8：视觉回归门禁（固定 1280×720 抓图 + 基线入库 + 逐像素比对） | 基线自比 0.00%；调亮 25% 后 changed 99.70%、退出码 1 |
 | 2026-11-29 | 登记 B8（素材与用法解耦）与 C10（一份事实源 + 生成的资源 + 分级校验），落地音频环境声层 | `python tools/check_audio_assets.py` 退出码 0；`validate_audio.gd` 退出码 0；音频校验负例 17 条全过；冒烟含音频 622 项 / 0 失败 |
+| 2026-12-03 | 落地交互音效层（B8 / C10 扩展）：15 条一次性音、`sfx.json` 混音表、`Sfx` autoload 运行时、命中按材质分级、狼与守护者叫声；文件级闸门扩到一次性音并补齐负例 | `python tools/check_audio_assets.py` 退出码 0；`validate_audio.gd` 退出码 0；`python -m pytest tools -q` 全绿；冒烟含音效断言全绿 |
