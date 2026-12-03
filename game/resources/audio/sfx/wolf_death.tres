@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="AudioSfx" format=3]
+
+[ext_resource type="Script" path="res://scripts/audio/audio_sfx.gd" id="1_b28d8"]
+[ext_resource type="AudioStream" path="res://assets/generated/audio/sfx/wolf_death.wav" id="2_x0qms"]
+
+[resource]
+script = ExtResource("1_b28d8")
+sfx_id = &"wolf_death"
+stream = ExtResource("2_x0qms")
+volume_db = -11.600000000000001
+max_distance = 60.0

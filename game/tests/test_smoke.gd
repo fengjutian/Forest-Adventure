@@ -69,6 +69,7 @@ func _ready() -> void:
 	await _test_arrows()
 	await _test_bow_fatigue()
 	await _test_arrow_surfaces()
+	await _test_sfx()
 	_test_seed_consistency()
 	_test_generated_assets()
 	_test_asset_validator()
@@ -1110,6 +1111,7 @@ func _test_arrow_surfaces() -> void:
 	_assert(wood.get("seen", false), "命中木头时箭发出了命中事件")
 	_assert(wood.get("surface", &"") == ArrowProjectile.SURFACE_WOOD,
 		"命中木头时上报的材质是 wood")
+	_assert(wood.get("sound", &"") == &"hit_wood", "命中木头时响的是 hit_wood")
 	_assert(wood.get("stuck", false), "箭钉在木头上")
 	if wood.get("stuck", false):
 		var axis: Vector3 = wood.get("axis", Vector3.ZERO)
@@ -1121,6 +1123,7 @@ func _test_arrow_surfaces() -> void:
 	_assert(soil.get("seen", false), "命中地面时箭发出了命中事件")
 	_assert(soil.get("surface", &"") == ArrowProjectile.SURFACE_SOIL,
 		"没标材质的碰撞体按泥土算")
+	_assert(soil.get("sound", &"") == &"hit_soil", "命中地面时响的是 hit_soil")
 	_assert(soil.get("stuck", false), "箭插在地面上")
 	if soil.get("stuck", false):
 		var axis: Vector3 = soil.get("axis", Vector3.ZERO)
@@ -1134,6 +1137,7 @@ func _test_arrow_surfaces() -> void:
 	_assert(stone.get("seen", false), "命中石头时箭发出了命中事件")
 	_assert(stone.get("surface", &"") == ArrowProjectile.SURFACE_STONE,
 		"命中石头时上报的材质是 stone")
+	_assert(stone.get("sound", &"") == &"hit_stone", "命中石头时响的是 hit_stone")
 	_assert(not stone.get("stuck", true), "石头上的箭不插住")
 	if not stone.get("freed", false):
 		var velocity: Vector3 = stone.get("velocity", Vector3.ZERO)
@@ -1147,7 +1151,75 @@ func _test_arrow_surfaces() -> void:
 	_assert(water.get("seen", false), "命中水面时箭发出了命中事件")
 	_assert(water.get("surface", &"") == ArrowProjectile.SURFACE_WATER,
 		"命中水面时上报的材质是 water")
+	_assert(water.get("sound", &"") == &"hit_water", "命中水面时响的是 hit_water")
 	_assert(water.get("freed", false), "水里的箭沉掉，不留在水面上")
+
+
+## 交互音效（docs/audio.md §5）。
+##
+## 这一组断言四件事：
+## 1. 音效库是完整的——声明的每一条都加载到了，且都有素材；
+## 2. 声音真的能播出去；
+## 3. 循环通道能起能停；
+## 4. 弓与敌人的接线真的接上了。
+##
+## 「命中什么材质就响什么声音」在 `_test_arrow_surfaces` 里断言——
+## 那边的探针本来就对着各种材质射箭，顺手就能验。
+func _test_sfx() -> void:
+	_assert(Sfx != null, "Sfx 服务已注册")
+	if Sfx == null:
+		return
+	_assert(Sfx.bank_size() > 0, "音效库不是空的（实际 %d 条）" % Sfx.bank_size())
+
+	# 1) 声明的每一条都要在，且都有素材
+	for sfx_id in [&"bow_draw", &"bow_release", &"bow_drop", &"arrow_whoosh",
+			&"hit_soil", &"hit_wood", &"hit_stone", &"hit_metal", &"hit_water",
+			&"hit_enemy", &"wolf_howl", &"wolf_hurt", &"wolf_death",
+			&"guardian_hurt", &"guardian_death"]:
+		_assert(Sfx.has(sfx_id), "音效库里有 %s" % sfx_id)
+		var sfx := Sfx.get_sfx(sfx_id)
+		if sfx != null:
+			_assert(sfx.has_source(), "音效 %s 有素材" % sfx_id)
+
+	# 2) 能播
+	_assert(Sfx.play(&"bow_release"), "能播 bow_release")
+	_assert(Sfx.last_played_id() == &"bow_release", "播的是 bow_release")
+
+	# 3) 循环通道：起 → 改音高 → 停
+	_assert(Sfx.start_loop(&"test_loop", &"bow_draw"), "能起循环通道")
+	_assert(Sfx.is_looping(&"test_loop"), "循环通道在响")
+	Sfx.set_loop_pitch(&"test_loop", 1.2)
+	Sfx.stop_loop(&"test_loop")
+	_assert(not Sfx.is_looping(&"test_loop"), "循环通道停了")
+
+	# 4) 弓的接线：拉弓起弦声，松手停
+	var player := _main.get("player") as Player
+	var bow := player.get_node_or_null("Bow") as Bow if player != null else null
+	if bow != null:
+		# 蓄力一点点就够：**不越过发射阈值**，免得这一箭真的飞出去。
+		bow._charge_up(0.01)
+		_assert(Sfx.is_looping(Bow.BOW_DRAW_CHANNEL), "拉弓时弦声在响")
+		bow._release_and_fire()
+		_assert(not Sfx.is_looping(Bow.BOW_DRAW_CHANNEL), "松手后弦声停了")
+
+	# 5) 敌人的叫声：狼会嚎，守护者不会（它是晶体）
+	var wolves := 0
+	var guardians := 0
+	for node in get_tree().get_nodes_in_group(&"enemy"):
+		var enemy := node as EnemyBase
+		if enemy == null:
+			continue
+		if enemy is WolfEnemy:
+			wolves += 1
+			_assert(enemy.alert_sfx_id() == &"wolf_howl", "狼察觉玩家时嚎叫")
+			_assert(enemy.hurt_sfx_id() == &"wolf_hurt", "狼受击时惊叫")
+			_assert(enemy.death_sfx_id() == &"wolf_death", "狼死时呜咽")
+		elif enemy is GuardianEnemy:
+			guardians += 1
+			_assert(enemy.alert_sfx_id() == &"", "守护者不会嚎叫")
+			_assert(enemy.hurt_sfx_id() == &"guardian_hurt", "守护者受击时晶体共鸣")
+			_assert(enemy.death_sfx_id() == &"guardian_death", "守护者死时晶体碎裂")
+	_assert(wolves + guardians > 0, "场上找得到敌人（狼 %d / 守护者 %d）" % [wolves, guardians])
 
 
 ## 朝一个指定材质的方块射一支箭，等命中，返回命中瞬间箭的状态。
@@ -1163,13 +1235,16 @@ func _probe_surface(surface: StringName, center: Vector3) -> Dictionary:
 	var result := {
 		"seen": false,
 		"surface": &"",
+		"sound": &"",
 		"stuck": false,
 		"freed": false,
 		"axis": Vector3.ZERO,
 		"velocity": Vector3.ZERO,
 	}
 	var surfaces: Array[StringName] = []
-	var on_impact := func(s: StringName) -> void:
+	# 命中事件带两个参数：材质与命中点。
+	# **签名必须对上**，对不上信号连不上，材质就一条都收不到。
+	var on_impact := func(s: StringName, _position: Vector3) -> void:
 		surfaces.append(s)
 	EventBus.arrow_impact.connect(on_impact)
 
@@ -1204,7 +1279,10 @@ func _probe_surface(surface: StringName, center: Vector3) -> Dictionary:
 		result["velocity"] = arrow.velocity
 		# 命中事件紧挨着 hit 事件发出，所以最后一个就是这支箭的材质。
 		if surfaces.size() > 0:
-			result["surface"] = surfaces[surfaces.size() - 1])
+			result["surface"] = surfaces[surfaces.size() - 1]
+		# 命中事件先发、hit 后发，所以这时候声音已经播了：
+		# 「命中什么材质就响什么声音」可以直接断言。
+		result["sound"] = Sfx.last_played_id())
 
 	for i in 40:
 		await get_tree().physics_frame

@@ -396,6 +396,10 @@ func apply_damage(amount: float, kind: DamageKind = DamageKind.NORMAL,
 	_flash_timer = 0.18
 	_stagger_timer = stagger_duration
 
+	# 受击叫一声。**死了就不用再叫了**（死时另有那一声）。
+	if _health > 0.0:
+		_play_voice(hurt_sfx_id())
+
 	# 累计普通命中次数：守卫型敌人的弱点要「观察」过才会暴露
 	if weak_point_requires_discovery and not _weak_point_unlocked:
 		if kind == DamageKind.NORMAL:
@@ -460,6 +464,7 @@ func _die() -> void:
 	_set_state(State.DEAD)
 	velocity = Vector3.ZERO
 	set_physics_process(false)
+	_play_voice(death_sfx_id())
 	_on_death()
 	died.emit(self)
 
@@ -525,7 +530,37 @@ func _set_state(new_state: State) -> void:
 	_state_timer = 0.0
 	if new_state == State.ATTACK:
 		_attack_winding = true
+	# **察觉玩家时叫一声**。狼嚎是给玩家的信号：
+	# 森林里突然传来一声嚎，说明你被发现了。
+	if new_state == State.SUSPICIOUS:
+		_play_voice(alert_sfx_id())
 	state_changed.emit(new_state)
+
+
+## 这个敌人察觉玩家时叫什么。子类覆盖；空 = 不出声。
+func alert_sfx_id() -> StringName:
+	return &""
+
+
+## 这个敌人受击时叫什么。子类覆盖；空 = 不出声。
+func hurt_sfx_id() -> StringName:
+	return &""
+
+
+## 这个敌人死时叫什么。子类覆盖；空 = 不出声。
+func death_sfx_id() -> StringName:
+	return &""
+
+
+## 播这个敌人的叫声。
+##
+## **没有这条音效就安静**：不是每个敌人都该有声音——
+## 守护者是晶体，它不会嚎。
+## 声音从敌人身上传来（空间音源），隔着树林能听见狼在那边叫。
+func _play_voice(sfx_id: StringName) -> void:
+	if sfx_id == &"":
+		return
+	Sfx.play_at(sfx_id, global_position)
 
 
 # ------------------------------------------------------------------ 对外接口

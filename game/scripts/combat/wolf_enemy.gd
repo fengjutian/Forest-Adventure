@@ -96,6 +96,24 @@ func _perceive(delta: float) -> void:
 		_set_state(State.CHASE)
 
 
+## 察觉玩家时嚎一声。
+##
+## **狼嚎是给玩家的信号**：森林里突然传来一声嚎，
+## 说明你被发现了——这比头顶冒个感叹号有用得多。
+func alert_sfx_id() -> StringName:
+	return &"wolf_howl"
+
+
+## 受击时的一声惊叫。
+func hurt_sfx_id() -> StringName:
+	return &"wolf_hurt"
+
+
+## 死时的下沉的呜咽。
+func death_sfx_id() -> StringName:
+	return &"wolf_death"
+
+
 ## 包围：不去抢同一个落点，从侧翼绕。
 func _act(delta: float) -> void:
 	if state == State.CHASE and _target != null:

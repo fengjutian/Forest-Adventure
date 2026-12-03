@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="AudioSfx" format=3]
+
+[ext_resource type="Script" path="res://scripts/audio/audio_sfx.gd" id="1_yvmc1"]
+[ext_resource type="AudioStream" path="res://assets/generated/audio/sfx/bow_draw.wav" id="2_sk3to"]
+
+[resource]
+script = ExtResource("1_yvmc1")
+sfx_id = &"bow_draw"
+stream = ExtResource("2_sk3to")
+volume_db = -22.6
+loop = true
+spatial = false

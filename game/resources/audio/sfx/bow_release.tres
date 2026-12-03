@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="AudioSfx" format=3]
+
+[ext_resource type="Script" path="res://scripts/audio/audio_sfx.gd" id="1_uwd2b"]
+[ext_resource type="AudioStream" path="res://assets/generated/audio/sfx/bow_release.wav" id="2_weo0y"]
+
+[resource]
+script = ExtResource("1_uwd2b")
+sfx_id = &"bow_release"
+stream = ExtResource("2_weo0y")
+volume_db = -11.600000000000001
+spatial = false

@@ -32,6 +32,25 @@ func _ready() -> void:
 		global_position = Vector3(g.x, float(_terrain.call("height_at", g.x, g.z)), g.z)
 
 
+## 守护者是晶体，**它不会嚎**。
+##
+## 基类的默认就是空，所以这里不用覆盖 `alert_sfx_id()`——
+## 但写下来是为了让「为什么它不叫」在代码里是个明示的决定，
+## 而不是「忘了加」。
+func alert_sfx_id() -> StringName:
+	return &""
+
+
+## 受击时晶体的共鸣。
+func hurt_sfx_id() -> StringName:
+	return &"guardian_hurt"
+
+
+## 死时晶体碎裂。
+func death_sfx_id() -> StringName:
+	return &"guardian_death"
+
+
 ## 躯干与背部结晶。结晶用自发光材质，弱点就在它上面。
 func _build_visual() -> void:
 	var body_color := Color(0.145, 0.16, 0.145)

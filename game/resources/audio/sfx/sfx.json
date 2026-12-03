@@ -1,0 +1,21 @@
+{
+  "schema": "audio-sfx/1",
+  "note": "交互音效混音表（一次性音的唯一事实源）。`game/tools/build_audio_sfx.gd` 读它生成 .tres，`tools/check_audio_assets.py` 读它做一致性校验——两边读同一份文件，混音表不会各说各话。artistic_db 是这一层**听感上想要的电平**（dB）；与分区表不同，一次性音不做 RMS 补偿，而是按**峰值**补偿（`volume_db = artistic_db - 20·log10(peak)`）：短促音效的响度是按峰值听的，按 RMS 补偿会把咔嗒声推爆。",
+  "sfx": [
+    {"id": "bow_draw", "artistic_db": -24.0, "spatial": false},
+    {"id": "bow_release", "artistic_db": -13.0, "spatial": false},
+    {"id": "bow_drop", "artistic_db": -12.0, "spatial": false},
+    {"id": "arrow_whoosh", "artistic_db": -28.0, "spatial": true, "max_distance": 35.0},
+    {"id": "hit_soil", "artistic_db": -18.0, "spatial": true, "max_distance": 40.0, "pitch_variation": 0.08},
+    {"id": "hit_wood", "artistic_db": -14.0, "spatial": true, "max_distance": 45.0, "pitch_variation": 0.08},
+    {"id": "hit_stone", "artistic_db": -13.0, "spatial": true, "max_distance": 50.0, "pitch_variation": 0.08},
+    {"id": "hit_metal", "artistic_db": -12.0, "spatial": true, "max_distance": 50.0, "pitch_variation": 0.06},
+    {"id": "hit_water", "artistic_db": -16.0, "spatial": true, "max_distance": 40.0, "pitch_variation": 0.08},
+    {"id": "hit_enemy", "artistic_db": -12.0, "spatial": true, "max_distance": 45.0, "pitch_variation": 0.08},
+    {"id": "wolf_howl", "artistic_db": -13.0, "spatial": true, "max_distance": 95.0},
+    {"id": "wolf_hurt", "artistic_db": -13.0, "spatial": true, "max_distance": 60.0, "pitch_variation": 0.1},
+    {"id": "wolf_death", "artistic_db": -13.0, "spatial": true, "max_distance": 60.0},
+    {"id": "guardian_hurt", "artistic_db": -10.0, "spatial": true, "max_distance": 85.0},
+    {"id": "guardian_death", "artistic_db": -9.0, "spatial": true, "max_distance": 95.0}
+  ]
+}

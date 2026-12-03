@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="AudioSfx" format=3]
+
+[ext_resource type="Script" path="res://scripts/audio/audio_sfx.gd" id="1_ji5va"]
+[ext_resource type="AudioStream" path="res://assets/generated/audio/sfx/hit_soil.wav" id="2_qbtsj"]
+
+[resource]
+script = ExtResource("1_ji5va")
+sfx_id = &"hit_soil"
+stream = ExtResource("2_qbtsj")
+volume_db = -16.6
+max_distance = 40.0
+pitch_variation = 0.08

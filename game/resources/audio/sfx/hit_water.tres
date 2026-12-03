@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="AudioSfx" format=3]
+
+[ext_resource type="Script" path="res://scripts/audio/audio_sfx.gd" id="1_4l0g4"]
+[ext_resource type="AudioStream" path="res://assets/generated/audio/sfx/hit_water.wav" id="2_84cly"]
+
+[resource]
+script = ExtResource("1_4l0g4")
+sfx_id = &"hit_water"
+stream = ExtResource("2_84cly")
+volume_db = -14.600000000000001
+max_distance = 40.0
+pitch_variation = 0.08

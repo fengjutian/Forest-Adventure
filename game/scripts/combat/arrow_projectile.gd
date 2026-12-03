@@ -76,6 +76,8 @@ var _wobble_speed: float = 0.0
 ## 命中敌人后箭挂到敌人节点下，狼跑箭跟着跑；
 ## 狼倒下时再脱开，留在它倒下的地方。
 var _host: EnemyBase = null
+## 破空声起了没有。第一帧才起（`launch()` 时箭还没入树）。
+var _whoosh_started: bool = false
 
 
 func _ready() -> void:
@@ -99,6 +101,35 @@ func launch(direction: Vector3, power: float) -> void:
 	velocity = direction.normalized() * lerpf(min_speed, max_speed, clampf(power, 0.0, 1.0))
 
 
+## 破空声的循环通道名。**每支箭一个**——同时有好几支箭在飞，
+## 共用一个通道的话第二支箭会把第一支的声音顶掉。
+func _whoosh_channel() -> StringName:
+	return StringName("arrow_%d" % _serial)
+
+
+## 起破空声，并跟着速度调音高。
+##
+## **第一帧才起**：`launch()` 是在箭入树之前调用的，
+## 那时候播放器还没进场景树，起不来。
+func _update_whoosh() -> void:
+	if _whoosh_started:
+		# 破空声的音高跟着速度走：箭飞得越快，声音越高。
+		var speed_ratio := clampf(velocity.length() / maxf(max_speed, 0.01), 0.0, 1.5)
+		Sfx.set_loop_pitch(_whoosh_channel(), lerpf(0.75, 1.35, speed_ratio / 1.5))
+		Sfx.set_loop_position(_whoosh_channel(), global_position)
+		return
+	_whoosh_started = true
+	Sfx.start_loop_at(_whoosh_channel(), &"arrow_whoosh", global_position)
+
+
+## 停破空声。
+func _stop_whoosh() -> void:
+	if not _whoosh_started:
+		return
+	_whoosh_started = false
+	Sfx.stop_loop(_whoosh_channel())
+
+
 ## 让箭身对准一个世界方向（箭尖是 -Z）。
 ##
 ## 不能直接 look_at(..., Vector3.UP)：方向和 UP 平行时（箭垂直扎进地面、
@@ -113,6 +144,7 @@ func face(direction: Vector3) -> void:
 
 func _physics_process(delta: float) -> void:
 	if _stuck:
+		_stop_whoosh()
 		_stuck_timer -= delta
 		if stuck_duration >= 0.0 and _stuck_timer <= 0.0:
 			queue_free()
@@ -122,8 +154,11 @@ func _physics_process(delta: float) -> void:
 
 	_age += delta
 	if _age >= lifetime:
+		_stop_whoosh()
 		queue_free()
 		return
+
+	_update_whoosh()
 
 	var step := velocity * delta
 	var from := global_position
@@ -189,7 +224,7 @@ func _apply_hit(result: Dictionary) -> void:
 		_follow(enemy)
 		# 事件在命中效果生效之后才发：订阅者（将来的音频层）
 		# 拿到信号时，箭的姿态已经是命中后的样子。
-		EventBus.arrow_impact.emit(SURFACE_ENEMY)
+		EventBus.arrow_impact.emit(SURFACE_ENEMY, hit_point)
 		return
 
 	var surface := _surface_of(collider)
@@ -200,6 +235,7 @@ func _apply_hit(result: Dictionary) -> void:
 			_bounce(hit_point, normal)
 		SURFACE_WATER:
 			# 沉进水里：一支箭浮在水面上是最明显的「假」。
+			_stop_whoosh()
 			queue_free()
 		SURFACE_WOOD:
 			# 垂直于表面钉入。
@@ -211,7 +247,7 @@ func _apply_hit(result: Dictionary) -> void:
 			# 泥土：沿入射方向斜插进去。
 			_stick(hit_point, -velocity.normalized())
 
-	EventBus.arrow_impact.emit(surface)
+	EventBus.arrow_impact.emit(surface, hit_point)
 	hit.emit(null, 0.0, false)
 	missed.emit()
 
@@ -244,6 +280,7 @@ func _bounce(point: Vector3, normal: Vector3) -> void:
 
 
 func _stick(point: Vector3, normal: Vector3) -> void:
+	_stop_whoosh()
 	_stuck = true
 	_stuck_timer = stuck_duration
 	velocity = Vector3.ZERO

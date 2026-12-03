@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="AudioSfx" format=3]
+
+[ext_resource type="Script" path="res://scripts/audio/audio_sfx.gd" id="1_14thu"]
+[ext_resource type="AudioStream" path="res://assets/generated/audio/sfx/wolf_howl.wav" id="2_ve8of"]
+
+[resource]
+script = ExtResource("1_14thu")
+sfx_id = &"wolf_howl"
+stream = ExtResource("2_ve8of")
+volume_db = -11.600000000000001
+max_distance = 95.0

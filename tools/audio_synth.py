@@ -45,6 +45,9 @@ for _stream in (sys.stdout, sys.stderr):
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS_DIR = ROOT / "game" / "assets"
 OUT_DIR = ASSETS_DIR / "generated" / "audio"
+#: 一次性音单独一个目录。环境声是循环的持续声，一次性音是短促的事件声，
+#: 两者的导入预设不一样（循环开不开），混在同一个目录里没法分别设。
+SFX_OUT_DIR = OUT_DIR / "sfx"
 MANIFEST = OUT_DIR / "manifest.json"
 
 #: 素材库音轨的落位。第三方素材放这儿，不跟生成资产混在一起。
@@ -406,9 +409,327 @@ SEEDS: dict[str, int] = {
 }
 
 
+# ---------------------------------------------------------------- 一次性音
+#
+# **一次性音与环境声是两种东西**：
+# 环境声是循环的持续声，按 RMS 混音；一次性音是短促的事件声
+# （弓弦、命中、狼嚎），按峰值混音。
+# 所以它们放在不同的目录、各自一段清单、也各自一套导入预设。
+#
+# 循环的一次性音只有两个——弓弦张力与箭矢破空：
+# 它们要**一直响着**（拉弓时、箭在飞时），所以必须首尾相接。
+
+
+def _timeline(count: int) -> np.ndarray:
+    """时间轴（秒）。长度由调用方给，不写死成 8 秒。"""
+    return np.arange(count) / SAMPLE_RATE
+
+
+def _noise(rng: np.random.Generator, count: int) -> np.ndarray:
+    return rng.standard_normal(count)
+
+
+def _fade_edges(x: np.ndarray, fade_in: float = 0.002, fade_out: float = 0.03) -> np.ndarray:
+    """首尾各淡一点。
+
+    一次性音的硬起硬落会「咔」——循环音更明显：
+    末尾那一下硬切，在循环里每两秒响一次。
+    """
+    count = len(x)
+    head = min(int(fade_in * SAMPLE_RATE), count // 2)
+    tail = min(int(fade_out * SAMPLE_RATE), count // 2)
+    if head > 0:
+        x[:head] *= np.linspace(0.0, 1.0, head)
+    if tail > 0:
+        x[-tail:] *= np.linspace(1.0, 0.0, tail)
+    return x
+
+
+def _exp_env(count: int, decay: float, attack: float = 0.002) -> np.ndarray:
+    """快起慢落包络。"""
+    t = np.arange(count) / SAMPLE_RATE
+    return np.minimum(t / max(attack, 1e-6), 1.0) * np.exp(-t / max(decay, 1e-6))
+
+
+def _tone(count: int, start_hz: float, end_hz: float, curve: str = "linear") -> np.ndarray:
+    """频率从起点滑到终点的正弦。
+
+    **相位必须累加**：直接对 t 求 sin 得到的是「频率随时间跳变」的信号，
+    滑音需要的是连续相位。
+    """
+    t = np.arange(count) / SAMPLE_RATE
+    span = max(count / SAMPLE_RATE, 1e-6)
+    if curve == "exp":
+        slope = math.log(max(end_hz, 1e-6) / max(start_hz, 1e-6)) / span
+        freq = start_hz * np.exp(slope * t)
+    else:
+        freq = start_hz + (end_hz - start_hz) * (t / span)
+    phase = 2.0 * np.pi * np.cumsum(freq) / SAMPLE_RATE
+    return np.sin(phase)
+
+
+def synth_bow_draw(rng: np.random.Generator) -> np.ndarray:
+    """弓弦张力（循环 2 秒）：木质吱呀 + 弓臂的低吟。
+
+    拉弓时的吱呀是**断续**的——木头受力的摩擦不是连续噪声，
+    所以用慢调制把它切成一阵一阵，而不是一条平稳的嘶嘶声。
+    """
+    count = int(2.0 * SAMPLE_RATE)
+    creak = bandpass(_noise(rng, count), 350.0, 2200.0)
+    # 调制频率取循环长度的整数分之一 → 循环边界上完全对齐
+    wobble = np.sin(2.0 * np.pi * (3.0 / 2.0) * _timeline(count))
+    creak *= 0.3 + 0.7 * (0.5 + 0.5 * wobble)
+    groan = _tone(count, 116.0, 110.0)
+    return creak * 0.85 + groan * 0.22
+
+
+def synth_arrow_whoosh(rng: np.random.Generator) -> np.ndarray:
+    """箭矢破空（循环 1.5 秒）：频带在循环里来回扫的滤波噪声。"""
+    count = int(1.5 * SAMPLE_RATE)
+    noise = _noise(rng, count)
+    sweep = np.sin(2.0 * np.pi * (2.0 / 1.5) * _timeline(count))
+    low = bandpass(noise, 600.0, 1800.0)
+    high = bandpass(noise, 1100.0, 3400.0)
+    mix = 0.5 + 0.5 * sweep
+    return low * (1.0 - mix) + high * mix
+
+
+def synth_bow_release(rng: np.random.Generator) -> np.ndarray:
+    """弦松手：短促的弦响 + 弓臂回弹的一声闷响。"""
+    count = int(0.35 * SAMPLE_RATE)
+    noise = _noise(rng, count)
+    snap = highpass(noise, 2200.0) * _exp_env(count, 0.03, 0.001)
+    twang = _tone(count, 280.0, 185.0) * _exp_env(count, 0.11, 0.001)
+    limb = _tone(count, 96.0, 78.0) * _exp_env(count, 0.06, 0.001)
+    out = snap * 0.45 + twang * 0.6 + limb * 0.4
+    return _fade_edges(out)
+
+
+def synth_bow_drop(rng: np.random.Generator) -> np.ndarray:
+    """弓脱手掉到地上：木头磕地 + 一串余响。
+
+    这是玩家**必须听见**的一个反馈：弓掉了，箭没射出去。
+    没有它，玩家只会觉得「按了没反应」。
+    """
+    count = int(0.6 * SAMPLE_RATE)
+    noise = _noise(rng, count)
+    thud = lowpass(noise, 420.0) * _exp_env(count, 0.09, 0.001)
+    knock = _tone(count, 150.0, 92.0) * _exp_env(count, 0.13, 0.001)
+    rattle = bandpass(noise, 900.0, 3000.0) * _exp_env(count, 0.05, 0.002)
+    out = thud * 0.7 + knock * 0.55 + rattle * 0.25
+    return _fade_edges(out)
+
+
+def synth_hit_soil(rng: np.random.Generator) -> np.ndarray:
+    """命中泥土：一声闷噗 + 一点松土的沙沙。"""
+    count = int(0.3 * SAMPLE_RATE)
+    noise = _noise(rng, count)
+    puff = lowpass(noise, 520.0) * _exp_env(count, 0.055, 0.001)
+    grit = bandpass(noise, 1200.0, 3600.0) * _exp_env(count, 0.03, 0.001)
+    body = _tone(count, 84.0, 62.0) * _exp_env(count, 0.05, 0.001)
+    out = puff * 0.75 + grit * 0.3 + body * 0.35
+    return _fade_edges(out)
+
+
+def synth_hit_wood(rng: np.random.Generator) -> np.ndarray:
+    """命中木头：笃的一下，带一点木头的中频共鸣。"""
+    count = int(0.28 * SAMPLE_RATE)
+    noise = _noise(rng, count)
+    knock = bandpass(noise, 500.0, 1600.0) * _exp_env(count, 0.022, 0.001)
+    ring = _tone(count, 220.0, 196.0) * _exp_env(count, 0.09, 0.001)
+    body = _tone(count, 128.0, 118.0) * _exp_env(count, 0.05, 0.001)
+    out = knock * 0.6 + ring * 0.5 + body * 0.45
+    return _fade_edges(out)
+
+
+def synth_hit_stone(rng: np.random.Generator) -> np.ndarray:
+    """命中石头：脆而硬的一声，带一点石头的空腔回响。"""
+    count = int(0.35 * SAMPLE_RATE)
+    noise = _noise(rng, count)
+    tick = highpass(noise, 3200.0) * _exp_env(count, 0.012, 0.0005)
+    chip = bandpass(noise, 1600.0, 5200.0) * _exp_env(count, 0.03, 0.001)
+    ring = _tone(count, 1750.0, 1600.0) * _exp_env(count, 0.08, 0.001)
+    out = tick * 0.5 + chip * 0.45 + ring * 0.3
+    return _fade_edges(out)
+
+
+def synth_hit_metal(rng: np.random.Generator) -> np.ndarray:
+    """命中金属：不谐和的分音 + 一声脆响。
+
+    金属之所以是金属，靠的是**不谐和**：各分音的频率比不是整数。
+    用整数比的话听起来还是木头。
+    """
+    count = int(0.5 * SAMPLE_RATE)
+    noise = _noise(rng, count)
+    tick = highpass(noise, 4000.0) * _exp_env(count, 0.01, 0.0005)
+    out = tick * 0.4
+    for ratio, level, decay in (
+        (1.0, 0.5, 0.22),
+        (2.27, 0.34, 0.16),
+        (3.44, 0.24, 0.11),
+        (4.71, 0.16, 0.08),
+    ):
+        out = out + _tone(count, 520.0 * ratio, 520.0 * ratio * 0.995) * _exp_env(
+            count, decay, 0.001
+        ) * level
+    return _fade_edges(out, 0.001, 0.04)
+
+
+def synth_hit_water(rng: np.random.Generator) -> np.ndarray:
+    """命中水面：一记水花 + 气泡的下沉。"""
+    count = int(0.45 * SAMPLE_RATE)
+    noise = _noise(rng, count)
+    splash = bandpass(noise, 900.0, 5200.0) * _exp_env(count, 0.05, 0.002)
+    bubble = _tone(count, 900.0, 190.0, "exp") * _exp_env(count, 0.09, 0.004)
+    out = splash * 0.55 + bubble * 0.45
+    return _fade_edges(out)
+
+
+def synth_hit_enemy(rng: np.random.Generator) -> np.ndarray:
+    """命中血肉：闷的一声 + 一点撕裂声。"""
+    count = int(0.26 * SAMPLE_RATE)
+    noise = _noise(rng, count)
+    flesh = lowpass(noise, 760.0) * _exp_env(count, 0.045, 0.001)
+    tear = bandpass(noise, 1600.0, 4200.0) * _exp_env(count, 0.022, 0.001)
+    out = flesh * 0.8 + tear * 0.3
+    return _fade_edges(out)
+
+
+def synth_wolf_howl(rng: np.random.Generator) -> np.ndarray:
+    """狼嚎：先扬后落的长啸，带一点气声。"""
+    count = int(1.8 * SAMPLE_RATE)
+    t = _timeline(count)
+    # 狼嚎的轮廓：扬 → 顶住略降 → 落
+    shape = np.interp(t, [0.0, 0.35, 0.7, 1.0], [300.0, 520.0, 470.0, 330.0])
+    vibrato = 1.0 + 0.012 * np.sin(2.0 * np.pi * 5.5 * t)
+    phase = 2.0 * np.pi * np.cumsum(shape * vibrato) / SAMPLE_RATE
+    tone = np.sin(phase) + 0.35 * np.sin(2.0 * phase) + 0.12 * np.sin(3.0 * phase)
+    breath = bandpass(_noise(rng, count), 700.0, 2400.0) * 0.18
+    env = np.clip(np.minimum(t / 0.12, 1.0) * np.minimum((1.8 - t) / 0.25, 1.0), 0.0, 1.0)
+    out = (tone * 0.8 + breath) * env
+    return _fade_edges(out, 0.02, 0.08)
+
+
+def synth_wolf_hurt(rng: np.random.Generator) -> np.ndarray:
+    """狼受击：短促的一声惊叫。"""
+    count = int(0.45 * SAMPLE_RATE)
+    t = _timeline(count)
+    shape = np.interp(t, [0.0, 0.12, 0.45], [520.0, 760.0, 430.0])
+    phase = 2.0 * np.pi * np.cumsum(shape) / SAMPLE_RATE
+    tone = np.sin(phase) + 0.3 * np.sin(2.0 * phase)
+    rasp = bandpass(_noise(rng, count), 900.0, 3000.0) * 0.3
+    env = np.minimum(t / 0.008, 1.0) * np.exp(-t / 0.12)
+    out = (tone * 0.7 + rasp) * env
+    return _fade_edges(out)
+
+
+def synth_wolf_death(rng: np.random.Generator) -> np.ndarray:
+    """狼死亡：一声下沉的呜咽。"""
+    count = int(1.3 * SAMPLE_RATE)
+    t = _timeline(count)
+    shape = np.interp(t, [0.0, 0.3, 1.3], [430.0, 300.0, 110.0])
+    phase = 2.0 * np.pi * np.cumsum(shape) / SAMPLE_RATE
+    tone = np.sin(phase) + 0.25 * np.sin(2.0 * phase)
+    rasp = bandpass(_noise(rng, count), 600.0, 2000.0) * 0.22
+    env = np.minimum(t / 0.02, 1.0) * np.exp(-t / 0.42)
+    out = (tone * 0.75 + rasp) * env
+    return _fade_edges(out, 0.005, 0.12)
+
+
+def synth_guardian_hurt(rng: np.random.Generator) -> np.ndarray:
+    """守护者受击：晶体的共鸣（不谐和分音 + 低频本体）。"""
+    count = int(0.8 * SAMPLE_RATE)
+    out = np.zeros(count)
+    for freq, level, decay in ((1180.0, 0.4, 0.26), (1870.0, 0.28, 0.18), (2630.0, 0.18, 0.12)):
+        out = out + _tone(count, freq, freq * 0.99) * _exp_env(count, decay, 0.002) * level
+    body = _tone(count, 78.0, 70.0) * _exp_env(count, 0.18, 0.002) * 0.5
+    return _fade_edges(out + body, 0.002, 0.06)
+
+
+def synth_guardian_death(rng: np.random.Generator) -> np.ndarray:
+    """守护者死亡：晶体碎裂 + 低频塌陷。"""
+    count = int(2.0 * SAMPLE_RATE)
+    noise = _noise(rng, count)
+    # 碎裂：一串随机瞬态
+    shards = np.zeros(count)
+    for start in (0.0, 0.09, 0.17, 0.26, 0.33):
+        offset = int(start * SAMPLE_RATE)
+        length = int(0.05 * SAMPLE_RATE)
+        if offset + length > count:
+            break
+        env = np.exp(-np.arange(length) / SAMPLE_RATE / 0.012)
+        shards[offset : offset + length] += (
+            bandpass(noise[offset : offset + length], 2200.0, 7000.0) * env * 0.5
+        )
+    collapse = _tone(count, 120.0, 46.0, "exp") * _exp_env(count, 0.6, 0.004) * 0.7
+    shimmer = _tone(count, 2100.0, 900.0, "exp") * _exp_env(count, 0.35, 0.01) * 0.25
+    out = shards + collapse + shimmer
+    return _fade_edges(out, 0.002, 0.1)
+
+
+#: 一次性音的合成函数。
+ONESHOTS: dict[str, callable] = {
+    "bow_draw": synth_bow_draw,
+    "bow_release": synth_bow_release,
+    "bow_drop": synth_bow_drop,
+    "arrow_whoosh": synth_arrow_whoosh,
+    "hit_soil": synth_hit_soil,
+    "hit_wood": synth_hit_wood,
+    "hit_stone": synth_hit_stone,
+    "hit_metal": synth_hit_metal,
+    "hit_water": synth_hit_water,
+    "hit_enemy": synth_hit_enemy,
+    "wolf_howl": synth_wolf_howl,
+    "wolf_hurt": synth_wolf_hurt,
+    "wolf_death": synth_wolf_death,
+    "guardian_hurt": synth_guardian_hurt,
+    "guardian_death": synth_guardian_death,
+}
+
+#: 一次性音的随机种子。同样固定下来 → 结果逐字节可复现。
+ONESHOT_SEEDS: dict[str, int] = {
+    "bow_draw": 3001,
+    "bow_release": 3002,
+    "bow_drop": 3003,
+    "arrow_whoosh": 3004,
+    "hit_soil": 3101,
+    "hit_wood": 3102,
+    "hit_stone": 3103,
+    "hit_metal": 3104,
+    "hit_water": 3105,
+    "hit_enemy": 3106,
+    "wolf_howl": 3201,
+    "wolf_hurt": 3202,
+    "wolf_death": 3203,
+    "guardian_hurt": 3301,
+    "guardian_death": 3302,
+}
+
+#: 要循环播的一次性音。
+#:
+# **它们的导入预设必须开循环，其余的必须关掉**：
+# 一次性音开着循环会一直重复（弓松手的声音每 0.35 秒重播一次）。
+ONESHOT_LOOPS: set[str] = {"bow_draw", "arrow_whoosh"}
+
+
 def render_layer(layer_id: str) -> np.ndarray:
     rng = np.random.default_rng(SEEDS[layer_id])
     samples = LAYERS[layer_id](rng)
+    peak = float(np.max(np.abs(samples)))
+    if peak > 0.0:
+        samples = samples * (PEAK / peak)
+    return samples
+
+
+def render_oneshot(sfx_id: str) -> np.ndarray:
+    """合成一次性音。
+
+    **按峰值归一化，不按 RMS**：短促音效的响度是按峰值听的，
+    按 RMS 归一化的话，咔嗒声会被推到削顶。
+    混音表里按峰值补偿（`artistic_db − peak_db`），见 docs/audio.md。
+    """
+    rng = np.random.default_rng(ONESHOT_SEEDS[sfx_id])
+    samples = ONESHOTS[sfx_id](rng)
     peak = float(np.max(np.abs(samples)))
     if peak > 0.0:
         samples = samples * (PEAK / peak)
@@ -462,13 +783,45 @@ def build_manifest() -> dict:
                 "sha256": sha256_of(path) if path.is_file() else "",
             }
         )
+    oneshots = []
+    for sfx_id in sorted(ONESHOTS):
+        path = SFX_OUT_DIR / f"{sfx_id}.wav"
+        rms_db = 0.0
+        peak = 0.0
+        duration = 0.0
+        if path.is_file():
+            samples = _read_wav(path)
+            rms = float(np.sqrt((samples**2).mean()))
+            rms_db = 20.0 * math.log10(max(rms, 1e-9))
+            peak = float(np.max(np.abs(samples)))
+            duration = len(samples) / SAMPLE_RATE
+        oneshots.append(
+            {
+                "id": sfx_id,
+                "file": f"generated/audio/sfx/{sfx_id}.wav",
+                "source": "procedural",
+                "generator": "tools/audio_synth.py",
+                "seed": ONESHOT_SEEDS[sfx_id],
+                "sample_rate": SAMPLE_RATE,
+                "channels": 1,
+                "duration_seconds": round(duration, 3),
+                # 一次性音要循环播的只有两个（弓弦张力、箭矢破空）。
+                # 导入预设必须与这里一致：循环的关掉就每两秒硬切一次。
+                "loop": sfx_id in ONESHOT_LOOPS,
+                "rms_db": round(rms_db, 2),
+                "peak": round(peak, 4),
+                "sha256": sha256_of(path) if path.is_file() else "",
+            }
+        )
     return {
-        "schema": "audio-manifest/2",
-        "note": "音源是可替换的一层：换素材库时替换文件与本清单，"
-        "zone 资源与脚本不用改。file 相对 game/assets/。",
+        "schema": "audio-manifest/3",
+        "note": "音源是可替换的一层：换素材库时替换文件与本清单，zone 资源与脚本不用改。file 相对 game/assets/。"
+        "layers 是循环的环境声（8 秒一首），oneshots 是一次性音效（各自的时长），"
+        "两者的导入预设不一样：layers 必须开循环，oneshots 里只有 loop=true 的要开。",
         "sample_rate": SAMPLE_RATE,
         "loop_seconds": LOOP_SECONDS,
         "layers": entries,
+        "oneshots": oneshots,
     }
 
 
@@ -498,6 +851,12 @@ def generate() -> int:
         path = OUT_DIR / f"{layer_id}.wav"
         write_wav(path, samples)
         print(f"生成 {path.name}（{path.stat().st_size // 1024} KB）")
+    SFX_OUT_DIR.mkdir(parents=True, exist_ok=True)
+    for sfx_id in sorted(ONESHOTS):
+        samples = render_oneshot(sfx_id)
+        path = SFX_OUT_DIR / f"{sfx_id}.wav"
+        write_wav(path, samples)
+        print(f"生成 sfx/{path.name}（{path.stat().st_size // 1024} KB）")
     MANIFEST.write_text(
         json.dumps(build_manifest(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
@@ -547,23 +906,87 @@ def check() -> int:
     for layer_id in sorted(LAYERS):
         if layer_id not in listed:
             problems.append(f"{layer_id}：合成器里有，但清单里没登记")
+    problems.extend(_check_oneshots(manifest))
     if problems:
         for problem in problems:
             print(f"[error] {problem}")
         return 1
-    print(f"音频清单校验通过（{len(listed)} 层，含循环接缝检查）")
+    print(
+        f"音频清单校验通过（{len(listed)} 层 + {len(manifest.get('oneshots', []))} 一次性音，"
+        "含循环接缝检查）"
+    )
     return 0
 
 
-def add_source(path: Path, layer_id: str) -> int:
+def _check_oneshots(manifest: dict) -> list[str]:
+    """一次性音的清单校验。
+
+    **接缝只查循环的那两个**：其余的一次性音本来就要停，
+    首尾硬切是它正常结束的样子，不是缺陷。
+    """
+    problems: list[str] = []
+    entries = manifest.get("oneshots", [])
+    if not isinstance(entries, list) or not entries:
+        return ["音频清单里没有 oneshots"]
+    listed: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            problems.append("oneshots 里有不是对象的条目")
+            continue
+        sfx_id = str(entry.get("id", ""))
+        if not sfx_id:
+            problems.append("oneshots 里有条目缺 id")
+            continue
+        listed.add(sfx_id)
+        file_name = str(entry.get("file", ""))
+        path = ASSETS_DIR / file_name
+        if not path.is_file():
+            problems.append(f"{sfx_id}：清单里有，但文件不存在（{file_name}）")
+            continue
+        digest = sha256_of(path)
+        if entry.get("sha256") and digest != entry["sha256"]:
+            problems.append(f"{sfx_id}：文件与清单的 sha256 对不上（重新生成会一致）")
+        is_loop = bool(entry.get("loop", False))
+        if is_loop != (sfx_id in ONESHOT_LOOPS):
+            problems.append(
+                f"{sfx_id}：清单里的 loop={is_loop} 与合成器的登记不符"
+                "——导入预设会跟着错"
+            )
+        if is_loop:
+            samples = _read_wav(path)
+            seam, typical = seam_jump(samples)
+            if typical > 0.0 and seam > typical * 3.0:
+                problems.append(
+                    f"{sfx_id}：循环接缝跳变 {seam:.5f} 远大于普通采样间跳变 {typical:.5f}"
+                    "——循环点会「咔」一下"
+                )
+    for sfx_id in sorted(set(ONESHOTS) - listed):
+        problems.append(f"{sfx_id}：合成器里有，但清单里没登记")
+    # 目录里没登记的 .wav
+    if SFX_OUT_DIR.is_dir():
+        declared = {
+            str(entry.get("file", ""))
+            for entry in entries
+            if isinstance(entry, dict)
+        }
+        for path in sorted(SFX_OUT_DIR.glob("*.wav")):
+            relative = path.relative_to(ASSETS_DIR).as_posix()
+            if relative not in declared:
+                problems.append(f"{relative}：文件在目录里，但清单里没有登记")
+    return problems
+
+
+def add_source(path: Path, layer_id: str, oneshot: bool = False, loop: bool = False) -> int:
     """把一条已有音轨登记进清单（换素材库时用）。
 
     做的事：读出响度、峰值、时长与 sha256，写进清单的对应条目。
     文件本身不动——**不替用户改素材**，只把它的「体检数据」记下来。
 
     登记完还要做两件事才算接上：
-    1. 在 `game/resources/audio/zones/zones.json` 里让某一层指向它；
-    2. 重跑 `godot --headless --path game --script res://tools/build_audio_zones.gd`。
+    1. 环境声：在 `game/resources/audio/zones/zones.json` 里让某一层指向它，
+       重跑 `godot --headless --path game --script res://tools/build_audio_zones.gd`；
+    2. 一次性音：在 `game/resources/audio/sfx/sfx.json` 里登记它，
+       重跑 `godot --headless --path game --script res://tools/build_audio_sfx.gd`。
     """
     if not path.is_file():
         print(f"[error] 文件不存在：{path}")
@@ -591,9 +1014,10 @@ def add_source(path: Path, layer_id: str) -> int:
         return 1
 
     manifest = _load_manifest()
-    layers = manifest.get("layers", [])
-    if not isinstance(layers, list):
-        print("[error] 清单里的 layers 不是数组")
+    section_name = "oneshots" if oneshot else "layers"
+    entries = manifest.get(section_name, [])
+    if not isinstance(entries, list):
+        print(f"[error] 清单里的 {section_name} 不是数组")
         return 1
 
     try:
@@ -616,17 +1040,19 @@ def add_source(path: Path, layer_id: str) -> int:
         "peak": round(peak, 4),
         "sha256": sha256_of(path),
     }
+    if oneshot:
+        entry["loop"] = loop
 
     replaced = False
-    for index, existing in enumerate(layers):
+    for index, existing in enumerate(entries):
         if isinstance(existing, dict) and existing.get("id") == layer_id:
-            layers[index] = entry
+            entries[index] = entry
             replaced = True
             break
     if not replaced:
-        layers.append(entry)
-    layers.sort(key=lambda item: str(item.get("id", "")))
-    manifest["layers"] = layers
+        entries.append(entry)
+    entries.sort(key=lambda item: str(item.get("id", "")))
+    manifest[section_name] = entries
 
     MANIFEST.parent.mkdir(parents=True, exist_ok=True)
     MANIFEST.write_text(
@@ -637,19 +1063,23 @@ def add_source(path: Path, layer_id: str) -> int:
         f"已{action}清单条目 {layer_id}：{relative.as_posix()}"
         f"（{rms_db:.2f} dB RMS / 峰值 {peak:.3f}）"
     )
-    print("接着改 zones.json 让某一层指向它，再重跑 build_audio_zones.gd")
+    if oneshot:
+        print("接着在 sfx.json 里登记它，再重跑 build_audio_sfx.gd")
+    else:
+        print("接着改 zones.json 让某一层指向它，再重跑 build_audio_zones.gd")
     return 0
 
 
 def _load_manifest() -> dict:
     if not MANIFEST.is_file():
         return {
-            "schema": "audio-manifest/2",
+            "schema": "audio-manifest/3",
             "note": "音源是可替换的一层：换素材库时替换文件与本清单，"
             "zone 资源与脚本不用改。file 相对 game/assets/。",
             "sample_rate": SAMPLE_RATE,
             "loop_seconds": LOOP_SECONDS,
             "layers": [],
+            "oneshots": [],
         }
     return json.loads(MANIFEST.read_text(encoding="utf-8"))
 
@@ -665,6 +1095,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--id", help="登记时用的层 id（配合 --add）")
     parser.add_argument(
+        "--oneshot",
+        action="store_true",
+        help="登记到一次性音段落（配合 --add）",
+    )
+    parser.add_argument(
+        "--loop",
+        action="store_true",
+        help="登记的一次性音要循环播（配合 --add --oneshot）",
+    )
+    parser.add_argument(
         "--manifest-only",
         action="store_true",
         help="只重建清单，不重新合成音轨",
@@ -674,6 +1114,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.list:
         for layer_id in sorted(LAYERS):
             print(f"{layer_id}  ({LAYERS[layer_id].__name__})")
+        for sfx_id in sorted(ONESHOTS):
+            suffix = "  [循环]" if sfx_id in ONESHOT_LOOPS else ""
+            print(f"{sfx_id}  ({ONESHOTS[sfx_id].__name__}){suffix}")
         return 0
     if args.check:
         return check()
@@ -681,7 +1124,7 @@ def main(argv: list[str] | None = None) -> int:
         if not args.id:
             print("[error] --add 必须配 --id")
             return 2
-        return add_source(Path(args.add), args.id)
+        return add_source(Path(args.add), args.id, args.oneshot, args.loop)
     if args.manifest_only:
         MANIFEST.parent.mkdir(parents=True, exist_ok=True)
         MANIFEST.write_text(

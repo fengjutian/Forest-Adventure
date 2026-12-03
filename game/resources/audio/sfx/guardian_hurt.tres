@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="AudioSfx" format=3]
+
+[ext_resource type="Script" path="res://scripts/audio/audio_sfx.gd" id="1_ktedh"]
+[ext_resource type="AudioStream" path="res://assets/generated/audio/sfx/guardian_hurt.wav" id="2_qxs4n"]
+
+[resource]
+script = ExtResource("1_ktedh")
+sfx_id = &"guardian_hurt"
+stream = ExtResource("2_qxs4n")
+volume_db = -8.6
+max_distance = 85.0

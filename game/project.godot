@@ -20,6 +20,7 @@ GameState="*res://autoload/game_state.gd"
 SettingsManager="*res://autoload/settings_manager.gd"
 QualityManager="*res://autoload/quality_manager.gd"
 SaveManager="*res://autoload/save_manager.gd"
+Sfx="*res://autoload/sfx_player.gd"
 
 [display]
 

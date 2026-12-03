@@ -214,6 +214,10 @@ const HAND_RETURN_TIME := 0.24
 ## 手要是立刻松开，那一瞬间手指和弦是分开的——
 ## 看起来像弦从手里滑出去了。
 const HAND_RELEASE_HOLD := 0.12
+## 拉弓弦声的循环通道名。
+##
+## **带名字是为了不和别的循环抢**：同时在响的循环还有箭矢破空。
+const BOW_DRAW_CHANNEL := &"bow_draw"
 ## 持弓摆动幅度（米 / 度）。
 const BOB_SIDE := 0.009
 const BOB_UP := 0.006
@@ -378,6 +382,8 @@ var _grab_hold: float = 0.0
 ## 箭尖还会离开准星一大截（实测松手后偏出 180 px）。
 ## 重新扣扳机时再搭一支新的。
 var _arrow_nocked: bool = true
+## 拉弓的弦声起了没有（`Sfx` 的循环通道）。
+var _draw_sound_started: bool = false
 
 
 func _ready() -> void:
@@ -785,6 +791,10 @@ func _charge_up(delta: float) -> void:
 	# 上一支已经飞出去了，弦上必须是空的（否则弦上挂着一支
 	# 没有箭尾对应的箭，看着像凭空多了一支）。
 	_arrow_nocked = true
+	# 拉弓的弦声：**起一次就一直在响**，音高跟着蓄力走。
+	if not _draw_sound_started:
+		_draw_sound_started = true
+		Sfx.start_loop(BOW_DRAW_CHANNEL, &"bow_draw")
 	# 体力不足时蓄力变慢，体力耗尽就完全蓄不满
 	var stamina_ratio := 1.0
 	if _player != null and _player.tuning.max_stamina > 0.0:
@@ -797,6 +807,12 @@ func _charge_up(delta: float) -> void:
 		rate *= lerpf(0.35, 1.0, stamina_ratio / 0.3)
 
 	_charge = clampf(_charge + rate * delta, 0.0, 1.0)
+
+	# 弦声随蓄力升调：拉得越满，弦绷得越紧，声音越高。
+	#
+	# **它跟疲劳是同一个动作的两面**：弦声升到最高的那一刻，
+	# 也是手臂最累的时候——玩家听得见自己快撑不住了。
+	Sfx.set_loop_pitch(BOW_DRAW_CHANNEL, lerpf(0.8, 1.3, _charge))
 
 	# **满蓄力后继续举弓，疲劳开始累积**：
 	# 举得越久，手越抖，箭越飘，最后撑不住脱手。
@@ -822,7 +838,19 @@ func _drop() -> void:
 	_charge = 0.0
 	_drop_timer = drop_recovery_seconds
 	EventBus.bow_charge_changed.emit(0.0)
+	_stop_draw_sound()
+	# 弓掉到地上。**这是玩家必须听见的一下**——
+	# 箭没射出去，光靠准星看不出来。
+	Sfx.play(&"bow_drop")
 	fire_failed.emit("fatigue")
+
+
+## 停掉拉弓时的弦声。
+func _stop_draw_sound() -> void:
+	if not _draw_sound_started:
+		return
+	_draw_sound_started = false
+	Sfx.stop_loop(BOW_DRAW_CHANNEL)
 
 
 ## 疲劳与连射手抖的每帧更新。
@@ -870,6 +898,10 @@ func _release_and_fire() -> void:
 	var power := _charge
 	_charge = 0.0
 	EventBus.bow_charge_changed.emit(0.0)
+	_stop_draw_sound()
+	# 弦松手的声音。**误触（点一下就松手）也要有**——
+	# 那一瞬间玩家听见的是「弦抖了一下」，不是「射了一箭」。
+	Sfx.play(&"bow_release")
 
 	# 手还要捏着弦一小会儿：弦得先弹回弓把，手指才能松开。
 	#

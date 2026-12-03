@@ -51,12 +51,15 @@ signal player_died()
 # ---------------------------------------------------------------- 战斗
 ## 蓄力进度 0~1，0 表示未在蓄力。
 signal bow_charge_changed(charge: float)
-## 箭命中某个表面。参数是材质（soil / wood / stone / water / enemy）。
+## 箭命中某个表面。参数是材质（soil / wood / stone / metal / water / enemy）与命中点。
 ##
-## **接口先做，资产后补**（docs/archery-and-realism.md §4 P1-2）：
-## 弓箭音效与按材质的命中反馈靠这条信号接上，
-## 音频层订阅它就能按材质播不同的声音。
-signal arrow_impact(surface: StringName)
+## **音频层订阅它就能按材质播不同的声音**（docs/archery-and-realism.md §4 P1-1 / P1-2）：
+## 材质到音效的映射放在音频层（`SfxPlayer.SURFACE_SFX`），
+## 游戏逻辑只管「打中了木头」。
+##
+## **命中点要一起带过来**：命中音该从命中点传来，
+## 不是从玩家耳边——隔着二十米打在树上，声音就该在树那边。
+signal arrow_impact(surface: StringName, position: Vector3)
 ## 命中反馈，weakpoint 为真表示打在弱点。
 signal hit_confirmed(weakpoint: bool)
 signal enemy_health_changed(enemy_name: String, current: float, maximum: float)

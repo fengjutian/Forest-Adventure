@@ -43,6 +43,10 @@ THIRD_PARTY_DIR = ASSETS_DIR / "third_party" / "audio"
 MANIFEST_PATH = AUDIO_DIR / "manifest.json"
 ZONE_DIR = ROOT / "game" / "resources" / "audio" / "zones"
 ZONE_TABLE_PATH = ZONE_DIR / "zones.json"
+#: 交互音效（一次性音）：另一份清单段、另一张混音表、另一套导入预设。
+SFX_AUDIO_DIR = AUDIO_DIR / "sfx"
+SFX_TABLE_PATH = ROOT / "game" / "resources" / "audio" / "sfx" / "sfx.json"
+SFX_RESOURCE_DIR = ROOT / "game" / "resources" / "audio" / "sfx"
 
 #: 接缝跳变不得超过普通采样点跳变的多少倍。
 #: 合成出来的音轨在数学上就是周期的，这个比值应该接近 1。
@@ -52,6 +56,7 @@ SEAM_LIMIT_RATIO = 3.0
 COMPRESS_PCM = 0
 LOOP_DETECT = 0
 LOOP_DISABLED = 1
+LOOP_FORWARD = 2
 
 
 # ---------------------------------------------------------------- 清单 ↔ 文件
@@ -103,8 +108,12 @@ def check_manifest(manifest: dict, assets_dir: Path) -> list[str]:
     return problems
 
 
-def _check_wave(entry: dict, layer_id: str, path: Path) -> list[str]:
-    """单个音轨文件：哈希、格式参数、循环接缝。"""
+def _check_wave(entry: dict, layer_id: str, path: Path, loop: bool = True) -> list[str]:
+    """单个音轨文件：哈希、格式参数、循环接缝。
+
+    ``loop=False`` 时**不查接缝**：一次性音本来就要停，
+    首尾硬切是它正常结束的样子，不是缺陷。
+    """
     problems: list[str] = []
 
     digest = _sha256(path)
@@ -137,12 +146,13 @@ def _check_wave(entry: dict, layer_id: str, path: Path) -> list[str]:
             )
 
     samples = _to_float_samples(raw)
-    seam, typical = seam_jump(samples)
-    if typical > 0.0 and seam > typical * SEAM_LIMIT_RATIO:
-        problems.append(
-            f"{layer_id}：循环接缝跳变 {seam:.5f} 远大于普通采样间跳变 {typical:.5f}"
-            "——循环点会「咔」一下"
-        )
+    if loop:
+        seam, typical = seam_jump(samples)
+        if typical > 0.0 and seam > typical * SEAM_LIMIT_RATIO:
+            problems.append(
+                f"{layer_id}：循环接缝跳变 {seam:.5f} 远大于普通采样间跳变 {typical:.5f}"
+                "——循环点会「咔」一下"
+            )
 
     # 响度与峰值：清单里的数是生成 zone 资源时做补偿的依据。
     # 对不上 → 混音会跑偏（补偿按旧响度算的）。
@@ -301,6 +311,165 @@ def check_import_presets(audio_dir: Path) -> list[str]:
     return problems
 
 
+# ---------------------------------------------------------------- 一次性音
+
+
+def check_oneshot_manifest(
+    manifest: dict, assets_dir: Path, sfx_audio_dir: Path
+) -> list[str]:
+    """清单里的一次性音：文件、哈希、格式参数、循环接缝。
+
+    **接缝只查循环的那几条**：其余的一次性音本来就要停，
+    首尾硬切是它正常结束的样子，不是缺陷。
+    """
+    problems: list[str] = []
+    entries = manifest.get("oneshots", [])
+    if not isinstance(entries, list) or not entries:
+        return ["音频清单里没有 oneshots"]
+
+    seen_ids: set[str] = set()
+    declared_files: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            problems.append("oneshots 里有不是对象的条目")
+            continue
+        sfx_id = str(entry.get("id", ""))
+        if not sfx_id:
+            problems.append("oneshots 里有条目缺 id")
+            continue
+        if sfx_id in seen_ids:
+            problems.append(f"清单里 {sfx_id} 登记了两次")
+        seen_ids.add(sfx_id)
+
+        file_name = str(entry.get("file", ""))
+        if not file_name:
+            problems.append(f"{sfx_id}：清单里缺 file")
+            continue
+        declared_files.add(file_name)
+        path = assets_dir / file_name
+        if not path.is_file():
+            problems.append(f"{sfx_id}：清单里有，但文件不存在（{file_name}）")
+            continue
+
+        problems.extend(
+            _check_wave(entry, sfx_id, path, bool(entry.get("loop", False)))
+        )
+
+    # 目录里没登记的 .wav：改了文件却没更新清单，校验就成了摆设。
+    if sfx_audio_dir.is_dir():
+        for path in sorted(sfx_audio_dir.glob("*.wav")):
+            relative = path.relative_to(assets_dir).as_posix()
+            if relative not in declared_files:
+                problems.append(f"{relative}：文件在目录里，但清单里没有登记")
+    return problems
+
+
+def check_sfx_table(table: dict, manifest: dict) -> list[str]:
+    """音效表与清单是否对得上。
+
+    **「清单里有但表里没有」也算问题**：那条音效白做了，
+    或者忘了接线——运行时永远不会播它。
+    """
+    problems: list[str] = []
+    entries = table.get("sfx", [])
+    if not isinstance(entries, list) or not entries:
+        return ["音效表里没有 sfx 数组"]
+
+    manifest_ids = {
+        str(entry.get("id", ""))
+        for entry in manifest.get("oneshots", [])
+        if isinstance(entry, dict)
+    }
+    seen: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            problems.append("音效表里有不是对象的条目")
+            continue
+        sfx_id = str(entry.get("id", ""))
+        if not sfx_id:
+            problems.append("音效表里有条目缺 id")
+            continue
+        if sfx_id in seen:
+            problems.append(f"音效表里 {sfx_id} 登记了两次")
+        seen.add(sfx_id)
+        if sfx_id not in manifest_ids:
+            problems.append(f"音效 {sfx_id} 在音频清单里没有对应素材")
+        artistic = entry.get("artistic_db")
+        if not isinstance(artistic, (int, float)) or isinstance(artistic, bool):
+            problems.append(f"音效 {sfx_id} 的 artistic_db 不是数字")
+        spatial = entry.get("spatial")
+        if not isinstance(spatial, bool):
+            problems.append(f"音效 {sfx_id} 的 spatial 不是布尔值")
+
+    for sfx_id in sorted(manifest_ids - seen):
+        problems.append(f"一次性音 {sfx_id} 在清单里，但音效表里没有它")
+    return problems
+
+
+def check_sfx_resources(table: dict, sfx_dir: Path) -> list[str]:
+    """每条音效都要有生成的资源，目录里也不该有多余的。"""
+    problems: list[str] = []
+    entries = table.get("sfx", [])
+    if not isinstance(entries, list):
+        return problems
+    expected: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        sfx_id = str(entry.get("id", ""))
+        if not sfx_id:
+            continue
+        expected.add(sfx_id)
+        if not (sfx_dir / f"{sfx_id}.tres").is_file():
+            problems.append(
+                f"音效 {sfx_id} 没有生成资源（{sfx_id}.tres）——跑一次 "
+                "godot --headless --path game --script res://tools/build_audio_sfx.gd"
+            )
+    for path in sorted(sfx_dir.glob("*.tres")):
+        if path.stem not in expected:
+            problems.append(f"音效目录里有多余的 {path.name}（音效表里没有它）")
+    return problems
+
+
+def check_sfx_import_presets(sfx_dir: Path, manifest: dict) -> list[str]:
+    """一次性音的导入预设：都必须是 PCM；循环的要循环，其余的**必须关掉**。
+
+    **一次性音开着循环会一直重复**：弓松手的声音每 0.35 秒重播一次。
+    """
+    problems: list[str] = []
+    loops = {
+        str(entry.get("id", ""))
+        for entry in manifest.get("oneshots", [])
+        if isinstance(entry, dict) and entry.get("loop")
+    }
+    for path in sorted(sfx_dir.glob("*.wav")):
+        import_path = path.with_suffix(".wav.import")
+        if not import_path.is_file():
+            problems.append(f"{path.name}：没有 .import 文件，游戏加载不了它")
+            continue
+        params = _read_import_params(import_path)
+        compress = _int_param(params, "compress/mode", COMPRESS_PCM)
+        if compress != COMPRESS_PCM:
+            problems.append(
+                f"{path.name}：导入用了有损压缩（compress/mode={compress}）"
+                "——实际播出来的波形就不是被检查过的那条"
+            )
+        loop_mode = _int_param(params, "edit/loop_mode", LOOP_DETECT)
+        sfx_id = path.stem
+        if sfx_id in loops:
+            if loop_mode != LOOP_FORWARD:
+                problems.append(
+                    f"{path.name}：它是要循环的一次性音，导入预设却没开循环"
+                    f"（edit/loop_mode={loop_mode}）——循环点会「咔」一下"
+                )
+        elif loop_mode != LOOP_DISABLED:
+            problems.append(
+                f"{path.name}：一次性音的导入预设必须关掉循环"
+                f"（edit/loop_mode={loop_mode}）——它会一直重复"
+            )
+    return problems
+
+
 def _read_import_params(path: Path) -> dict[str, str]:
     params: dict[str, str] = {}
     in_params = False
@@ -366,18 +535,34 @@ def _load_json(path: Path) -> tuple[dict, list[str]]:
 
 
 def run(
-    assets_dir: Path = ASSETS_DIR,
-    manifest_path: Path = MANIFEST_PATH,
-    zone_table_path: Path = ZONE_TABLE_PATH,
-    zone_dir: Path = ZONE_DIR,
+    assets_dir: Path | None = None,
+    manifest_path: Path | None = None,
+    zone_table_path: Path | None = None,
+    zone_dir: Path | None = None,
+    sfx_table_path: Path | None = None,
+    sfx_dir: Path | None = None,
+    sfx_audio_dir: Path | None = None,
 ) -> list[str]:
-    """跑一遍全部检查，返回问题列表（空列表 = 通过）。"""
+    """跑一遍全部检查，返回问题列表（空列表 = 通过）。
+
+    **默认值在调用时才解析**（而不是定义时）：这样测试可以把模块级常量
+    换成临时目录，跑的是同一套代码路径。
+    """
+    assets_dir = ASSETS_DIR if assets_dir is None else assets_dir
+    manifest_path = MANIFEST_PATH if manifest_path is None else manifest_path
+    zone_table_path = ZONE_TABLE_PATH if zone_table_path is None else zone_table_path
+    zone_dir = ZONE_DIR if zone_dir is None else zone_dir
+    sfx_table_path = SFX_TABLE_PATH if sfx_table_path is None else sfx_table_path
+    sfx_dir = SFX_RESOURCE_DIR if sfx_dir is None else sfx_dir
+    sfx_audio_dir = SFX_AUDIO_DIR if sfx_audio_dir is None else sfx_audio_dir
+
     problems: list[str] = []
 
     manifest, manifest_problems = _load_json(manifest_path)
     problems.extend(manifest_problems)
     if manifest:
         problems.extend(check_manifest(manifest, assets_dir))
+        problems.extend(check_oneshot_manifest(manifest, assets_dir, sfx_audio_dir))
 
     table, table_problems = _load_json(zone_table_path)
     problems.extend(table_problems)
@@ -385,6 +570,15 @@ def run(
         problems.extend(check_zone_table(table, manifest))
     if table:
         problems.extend(check_zone_resources(table, zone_dir))
+
+    sfx_table, sfx_table_problems = _load_json(sfx_table_path)
+    problems.extend(sfx_table_problems)
+    if sfx_table and manifest:
+        problems.extend(check_sfx_table(sfx_table, manifest))
+    if sfx_table:
+        problems.extend(check_sfx_resources(sfx_table, sfx_dir))
+    if manifest:
+        problems.extend(check_sfx_import_presets(sfx_audio_dir, manifest))
 
     problems.extend(check_import_presets(assets_dir / "generated" / "audio"))
     problems.extend(check_import_presets(assets_dir / "third_party" / "audio"))
