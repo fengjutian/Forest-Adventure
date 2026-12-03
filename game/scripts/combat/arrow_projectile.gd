@@ -36,6 +36,28 @@ const STUCK_GROUP := &"stuck_arrow"
 ## 森林里插满几千支箭既不真实也会拖垮场景。
 const MAX_STUCK_ARROWS := 40
 
+# --- 命中面材质（docs/archery-and-realism.md §4 P0-2）------------------------
+#
+# **同一支箭插在不同东西上，表现应该不一样**：
+# 插进土里是斜的，钉在树干上是垂直的，砸在石头上会弹开，掉进水里会沉。
+# 不区分材质的话，箭插在哪都一样——玩家就看不出自己射得好不好。
+#
+# 材质由碰撞体上的 `arrow_surface` 元数据决定；
+# 没标的（地形）按泥土算。
+
+## 泥土 / 草地：沿入射方向斜插进去。
+const SURFACE_SOIL := &"soil"
+## 树干 / 木质：垂直于表面钉入。
+const SURFACE_WOOD := &"wood"
+## 石头：硬目标，箭弹开掉落。
+const SURFACE_STONE := &"stone"
+## 金属：发电机、灯柱、无线电这类硬目标，箭弹开掉落。
+const SURFACE_METAL := &"metal"
+## 水面：箭沉进去，不留下。
+const SURFACE_WATER := &"water"
+## 敌人：留在命中点，随敌人移动。
+const SURFACE_ENEMY := &"enemy"
+
 ## 发射序号。用来判断哪支箭更早插下。
 static var _spawn_serial: int = 0
 
@@ -109,7 +131,12 @@ func _physics_process(delta: float) -> void:
 
 	var space := get_world_3d().direct_space_state
 	var query := PhysicsRayQueryParameters3D.create(from, to)
-	query.collision_mask = 1 | 8   # 世界层 + 敌人层
+	# 世界层 + 敌人层 + 树（相机遮挡层）。
+	#
+	# **树这一层以前是不打箭的**：树只在近景有碰撞体，而且挂在第 16 层
+	# （相机遮挡用），箭的掩码里没有它 → 箭直接穿过树干。
+	# 「射偏的箭插在树干上，玩家能看见自己偏了多少」这条设计根本没兑现。
+	query.collision_mask = 1 | 8 | 16
 	query.collide_with_areas = false
 
 	var result := space.intersect_ray(query)
@@ -143,6 +170,9 @@ func _apply_wobble(delta: float) -> void:
 func _apply_hit(result: Dictionary) -> void:
 	var collider: Object = result.get("collider")
 	var hit_point: Vector3 = result.get("position", global_position)
+	# **碰撞法线**以前没读——箭一律顺着入射方向插进去，
+	# 于是钉在树干上时箭是斜的，看起来像蹭上去而不是钉进去。
+	var normal: Vector3 = result.get("normal", Vector3.ZERO)
 
 	if collider is EnemyBase:
 		var enemy := collider as EnemyBase
@@ -150,14 +180,67 @@ func _apply_hit(result: Dictionary) -> void:
 		var kind := EnemyBase.DamageKind.WEAKPOINT if is_weak else EnemyBase.DamageKind.NORMAL
 		enemy.apply_damage(damage, kind, hit_point)
 		hit.emit(enemy, damage, is_weak)
-		_stick(hit_point, -velocity.normalized())
+		# 插在敌人身上：垂直于体表，箭尾露在外面。
+		# 法线拿不到时退回入射方向。
+		if normal.length_squared() > 0.01:
+			_stick(hit_point, normal)
+		else:
+			_stick(hit_point, -velocity.normalized())
 		_follow(enemy)
+		# 事件在命中效果生效之后才发：订阅者（将来的音频层）
+		# 拿到信号时，箭的姿态已经是命中后的样子。
+		EventBus.arrow_impact.emit(SURFACE_ENEMY)
 		return
 
-	# 命中环境：钉在表面
+	var surface := _surface_of(collider)
+
+	match surface:
+		SURFACE_STONE, SURFACE_METAL:
+			# 硬目标不该插住：箭弹开，掉到别的地方去。
+			_bounce(hit_point, normal)
+		SURFACE_WATER:
+			# 沉进水里：一支箭浮在水面上是最明显的「假」。
+			queue_free()
+		SURFACE_WOOD:
+			# 垂直于表面钉入。
+			if normal.length_squared() > 0.01:
+				_stick(hit_point, normal)
+			else:
+				_stick(hit_point, -velocity.normalized())
+		_:
+			# 泥土：沿入射方向斜插进去。
+			_stick(hit_point, -velocity.normalized())
+
+	EventBus.arrow_impact.emit(surface)
 	hit.emit(null, 0.0, false)
 	missed.emit()
-	_stick(hit_point, -velocity.normalized())
+
+
+## 命中面的材质。优先读碰撞体上的 `arrow_surface` 元数据，没标的按泥土算。
+func _surface_of(collider: Object) -> StringName:
+	if collider == null:
+		return SURFACE_SOIL
+	if collider is EnemyBase:
+		return SURFACE_ENEMY
+	var tagged: Variant = collider.get_meta("arrow_surface", null)
+	if tagged != null:
+		return StringName(tagged)
+	return SURFACE_SOIL
+
+
+## 在硬表面上弹开。
+##
+## 箭不插住，改成沿法线反射后继续飞——
+## 掉到别处（比如地上）再插住，这本身就是「打偏了」的证据。
+func _bounce(point: Vector3, normal: Vector3) -> void:
+	if normal.length_squared() < 0.01:
+		return
+	var n := normal.normalized()
+	velocity = velocity.bounce(n) * 0.35
+	# 沿法线推出一点，避免下一帧的射线又撞在同一张表面上。
+	global_position = point + n * 0.05
+	if velocity.length_squared() > 0.01:
+		face(velocity)
 
 
 func _stick(point: Vector3, normal: Vector3) -> void:

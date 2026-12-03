@@ -69,6 +69,12 @@ jobs:
       - name: 场景 parent 路径扫描
         run: python tools/scan_scene_parents.py
 
+      # 箭矢命中面材质校验：抓的是「碰撞体没标 arrow_surface，箭按泥土算」。
+      # 这类问题不会让任何测试变红——箭照样飞、照样插住，只是插错了角度，
+      # 钉在树干上的箭变成斜的、石头上也会插住。
+      - name: 命中面材质校验
+        run: python tools/check_arrow_surfaces.py
+
       # 音频资产一致性：清单 / 文件 / 分区表 / 导入预设四者要对得上。
       # 抓的是「声明了但其实没生效」——素材不在了、循环被关了、响度补偿没跟上。
       - name: 音频资产校验

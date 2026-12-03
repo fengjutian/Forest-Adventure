@@ -12,9 +12,13 @@ extends Control
 @export var aim_spread: float = 5.0
 ## 蓄力时的收拢量。
 @export var charge_spread: float = 3.0
+## 手臂疲劳/手抖带来的额外张开量（稳定度 0 时全开）。
+@export var fatigue_spread: float = 9.0
 
 var _aiming: bool = false
 var _charge: float = 0.0
+## 稳不稳：1 = 完全稳，0 = 最不稳。
+var _stability: float = 1.0
 
 
 func _ready() -> void:
@@ -34,6 +38,25 @@ func set_charge(charge: float) -> void:
 		return
 	_charge = clamped
 	queue_redraw()
+
+
+## 手臂疲劳 / 连射手抖 → 准星张开。
+##
+## **必须和箭实际的散布用同一个数值**（`Bow.get_stability()`）：
+## 箭的散布角是由同一个稳定度算出来的，所以玩家看到的开合
+## 真的对应着箭会偏出去的方向。
+## 只画不散是骗人——玩家会以为是自己手滑。
+func set_stability(stability: float) -> void:
+	var clamped := clampf(stability, 0.0, 1.0)
+	if is_equal_approx(clamped, _stability):
+		return
+	_stability = clamped
+	queue_redraw()
+
+
+## 当前的稳定度。供测试断言「准星与箭用的是同一个数」。
+func get_stability() -> float:
+	return _stability
 
 
 ## 准星在控件局部坐标里的中心。
@@ -63,6 +86,10 @@ func _draw() -> void:
 	if _aiming:
 		current_gap += aim_spread
 	current_gap -= charge_spread * _charge
+	# 疲劳与手抖：稳定度越低，张开越大。
+	# 蓄力的收拢先算，再叠疲劳——满蓄力死举时张开量会盖过收拢量，
+	# 准星**确实会散开**，这就是玩家能看见的代价。
+	current_gap += fatigue_spread * (1.0 - _stability)
 	current_gap = maxf(1.0, current_gap)
 
 	var alpha := 0.75 + 0.25 * _charge

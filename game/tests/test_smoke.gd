@@ -24,7 +24,6 @@ var _player: Player
 var _inventory: Inventory
 var _quest_manager: QuestManager
 
-
 func _ready() -> void:
 	await get_tree().process_frame
 
@@ -68,6 +67,8 @@ func _ready() -> void:
 	await _test_arrow_follows_enemy()
 	await _test_combat()
 	await _test_arrows()
+	await _test_bow_fatigue()
+	await _test_arrow_surfaces()
 	_test_seed_consistency()
 	_test_generated_assets()
 	_test_asset_validator()
@@ -982,6 +983,241 @@ func _test_arrows() -> void:
 		if is_instance_valid(extra):
 			extra.queue_free()
 	await get_tree().process_frame
+
+
+## 手臂疲劳（docs/archery-and-realism.md §4 P0-1）。
+##
+## 这一组断言的不是数值好不好看，而是**机制有没有真的接上**：
+## 散布为 0 时偏移必须严格为 0（手稳必中准星中心），
+## 疲劳与连射必须真的让箭偏出去，满蓄力死举必须会脱手。
+func _test_bow_fatigue() -> void:
+	var player := _main.get("player") as Player
+	if player == null:
+		return
+	var bow := player.get_node_or_null("Bow") as Bow
+	if bow == null:
+		_fail("玩家身上没有弓")
+		return
+	var camera := player.get_node_or_null("Head/Camera3D") as Camera3D
+
+	# 1) 手稳时散布为 0：箭精确命中准星中心
+	bow.set_fatigue(0.0)
+	bow.set_recent_shots(0)
+	_assert(is_zero_approx(bow.get_spread_degrees()), "手稳时散布为 0")
+	_assert(is_equal_approx(bow.get_stability(), 1.0), "手稳时稳定度为 1")
+	if camera != null:
+		var forward := -camera.global_transform.basis.z
+		var exact := bow._apply_spread(forward)
+		_assert(exact.distance_to(forward) < 0.0001,
+			"散布为 0 时发射方向严格不变（手稳必中准星中心）")
+
+	# 2) 疲劳会让箭真的变飘，而且偏得在声明的范围内
+	bow.set_fatigue(1.0)
+	_assert(bow.get_spread_degrees() > 0.0, "疲劳时箭会飘")
+	_assert(bow.get_stability() < 0.05, "疲劳时稳定度掉到底")
+	if camera != null:
+		var forward := -camera.global_transform.basis.z
+		var spread := bow._apply_spread(forward)
+		var deviation := rad_to_deg(forward.angle_to(spread))
+		_assert(deviation > 0.1,
+			"疲劳时发射方向真的偏了（实际 %.2f 度）" % deviation)
+		_assert(deviation <= bow.fatigue_spread_deg + 0.5,
+			"偏差不超过声明的疲劳散布上限 %.2f 度（实际 %.2f 度）"
+			% [bow.fatigue_spread_deg, deviation])
+	bow.set_fatigue(0.0)
+
+	# 3) 连射手抖：刚好到阈值不抖，超过就开始抖
+	bow.set_recent_shots(bow.recent_shot_threshold)
+	_assert(is_zero_approx(bow.get_spread_degrees()),
+		"连射刚好到阈值还不抖")
+	bow.set_recent_shots(bow.recent_shot_threshold + 1)
+	_assert(bow.get_spread_degrees() > 0.0, "连射超过阈值开始手抖")
+	bow.set_recent_shots(0)
+	_assert(is_zero_approx(bow.get_spread_degrees()), "停手后散布归零")
+
+	# 4) 满蓄力死举会脱手，脱手过一会儿能重新搭箭
+	#
+	# 蓄力要花体力，所以先把体力补满并在结束时还原：
+	# 否则这条测试会把玩家的体力吃掉，后面几条测试的蓄力速率就不对了。
+	var saved_stamina := player.stamina
+	player.stamina = player.tuning.max_stamina
+	for i in 400:
+		bow._charge_up(0.05)
+		if bow.get_charge() >= 1.0:
+			break
+	_assert(bow.get_charge() >= 1.0, "弓能蓄满")
+	var dropped := false
+	for i in 400:
+		bow._charge_up(0.05)
+		if bow.is_dropped():
+			dropped = true
+			break
+	_assert(dropped, "满蓄力后继续举弓会脱手")
+	_assert(is_zero_approx(bow.get_charge()), "脱手时弦上的蓄力清空")
+	await get_tree().create_timer(bow.drop_recovery_seconds + 0.3).timeout
+	_assert(not bow.is_dropped(), "脱手过一会儿可以重新搭箭")
+	player.stamina = saved_stamina
+
+	# 5) 准星张开与箭的散布用的是同一个稳定度
+	var hud := _main.get_node_or_null("UI") as HUD
+	var crosshair := hud.get_node_or_null("Crosshair") as Crosshair if hud != null else null
+	if crosshair != null:
+		_assert(hud.get("_bow") != null, "HUD 拿到了弓")
+		# 比较期间先关掉疲劳消退。
+		#
+		# 消退是逐帧的（0.55/s，一帧约 0.009）：HUD 采样和我这边采样
+		# 不在同一帧的话，两个数会差这么一点——
+		# 断言的是「准星和箭用的是同一个数」，不是「差不多」，
+		# 所以要让这个数在比较期间保持不变。
+		var saved_recovery := bow.fatigue_recovery
+		bow.fatigue_recovery = 0.0
+		bow.set_fatigue(0.4)
+		# HUD 每帧把弓的稳定度刷到准星上，等它刷到。
+		#
+		# `process_frame` 信号在 `_process` 之前发出，只等一帧的话，
+		# 读到的还是上一帧刷进去的旧值。
+		for i in 8:
+			await get_tree().process_frame
+			if is_equal_approx(crosshair.get_stability(), bow.get_stability()):
+				break
+		_assert(is_equal_approx(crosshair.get_stability(), bow.get_stability()),
+			"准星张开与箭的散布用的是同一个稳定度（准星=%.4f 弓=%.4f）"
+			% [crosshair.get_stability(), bow.get_stability()])
+		bow.fatigue_recovery = saved_recovery
+		bow.set_fatigue(0.0)
+		await get_tree().process_frame
+
+
+## 箭矢落点反馈（docs/archery-and-realism.md §4 P0-2）。
+##
+## 同一支箭插在不同东西上应该不一样：
+## 木头垂直钉入、泥土斜插、石头弹开掉落、水里沉掉。
+##
+## 这里用带 `arrow_surface` 元数据的方块来验证：
+## 真实场景里地形与道具各自标了自己的材质，
+## 但那些位置会被地形起伏和树挡住，测不出姿态差异。
+func _test_arrow_surfaces() -> void:
+	# 探针放在高空，避开地形、树和营地道具。
+	var base := Vector3(0.0, 150.0, 0.0)
+	# 方块 -Z 面的外法线。箭从 -Z 方向射过去，打到的就是这一面。
+	var face_normal := Vector3(0.0, 0.0, -1.0)
+	# 斜着射：飞行方向与表面法线不平行，
+	# 这样「垂直钉入」与「沿入射方向斜插」才区分得开。
+	var direction := Vector3(0.35, 0.0, 1.0).normalized()
+
+	# 1) 木头：垂直于表面钉入
+	var wood := await _probe_surface(ArrowProjectile.SURFACE_WOOD, base)
+	_assert(wood.get("seen", false), "命中木头时箭发出了命中事件")
+	_assert(wood.get("surface", &"") == ArrowProjectile.SURFACE_WOOD,
+		"命中木头时上报的材质是 wood")
+	_assert(wood.get("stuck", false), "箭钉在木头上")
+	if wood.get("stuck", false):
+		var axis: Vector3 = wood.get("axis", Vector3.ZERO)
+		_assert(axis.dot(face_normal) > 0.99,
+			"木头上的箭垂直于表面钉入（dot=%.3f）" % axis.dot(face_normal))
+
+	# 2) 泥土（没标材质时按泥土算）：沿入射方向斜插
+	var soil := await _probe_surface(&"", base + Vector3(30.0, 0.0, 0.0))
+	_assert(soil.get("seen", false), "命中地面时箭发出了命中事件")
+	_assert(soil.get("surface", &"") == ArrowProjectile.SURFACE_SOIL,
+		"没标材质的碰撞体按泥土算")
+	_assert(soil.get("stuck", false), "箭插在地面上")
+	if soil.get("stuck", false):
+		var axis: Vector3 = soil.get("axis", Vector3.ZERO)
+		_assert(axis.dot(face_normal) < 0.99,
+			"地面上的箭不是垂直钉入，是斜插（dot=%.3f）" % axis.dot(face_normal))
+		_assert(axis.dot(direction) < -0.99,
+			"地面上的箭沿入射方向插进去")
+
+	# 3) 石头：弹开掉落，不插住
+	var stone := await _probe_surface(ArrowProjectile.SURFACE_STONE, base + Vector3(60.0, 0.0, 0.0))
+	_assert(stone.get("seen", false), "命中石头时箭发出了命中事件")
+	_assert(stone.get("surface", &"") == ArrowProjectile.SURFACE_STONE,
+		"命中石头时上报的材质是 stone")
+	_assert(not stone.get("stuck", true), "石头上的箭不插住")
+	if not stone.get("freed", false):
+		var velocity: Vector3 = stone.get("velocity", Vector3.ZERO)
+		_assert(velocity.length_squared() > 0.01, "石头上的箭被弹开了")
+		if velocity.length_squared() > 0.01:
+			_assert(velocity.normalized().dot(direction) < 0.0,
+				"石头上的箭被弹向反方向")
+
+	# 4) 水：沉进去，不留在水面上
+	var water := await _probe_surface(ArrowProjectile.SURFACE_WATER, base + Vector3(90.0, 0.0, 0.0))
+	_assert(water.get("seen", false), "命中水面时箭发出了命中事件")
+	_assert(water.get("surface", &"") == ArrowProjectile.SURFACE_WATER,
+		"命中水面时上报的材质是 water")
+	_assert(water.get("freed", false), "水里的箭沉掉，不留在水面上")
+
+
+## 朝一个指定材质的方块射一支箭，等命中，返回命中瞬间箭的状态。
+##
+## 返回的字典：
+## - seen：有没有等到命中
+## - surface：这次命中上报的材质
+## - stuck：命中瞬间箭是不是插住了
+## - freed：命中瞬间箭是不是已经被销毁
+## - axis：命中瞬间箭身的朝向（+Z 轴）
+## - velocity：命中瞬间箭的速度
+func _probe_surface(surface: StringName, center: Vector3) -> Dictionary:
+	var result := {
+		"seen": false,
+		"surface": &"",
+		"stuck": false,
+		"freed": false,
+		"axis": Vector3.ZERO,
+		"velocity": Vector3.ZERO,
+	}
+	var surfaces: Array[StringName] = []
+	var on_impact := func(s: StringName) -> void:
+		surfaces.append(s)
+	EventBus.arrow_impact.connect(on_impact)
+
+	var body := StaticBody3D.new()
+	body.collision_layer = 1
+	body.collision_mask = 0
+	# 空材质表示「不标 meta」，用来验证默认按泥土算。
+	if surface != &"":
+		body.set_meta("arrow_surface", surface)
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(2.0, 2.0, 2.0)
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	body.add_child(collision)
+	add_child(body)
+	body.global_position = center
+
+	var arrow := ArrowProjectile.new()
+	add_child(arrow)
+	var direction := Vector3(0.35, 0.0, 1.0).normalized()
+	arrow.global_position = center - direction * 6.0
+	arrow.launch(direction, 1.0)
+	# 用箭自己的 hit 信号记录命中瞬间的状态：
+	# 它跟这支箭一一对应，不会被场上别的箭的命中事件串味。
+	arrow.hit.connect(func(_target: Node, _damage: float, _weak: bool) -> void:
+		if result["seen"]:
+			return
+		result["seen"] = true
+		result["stuck"] = arrow.is_stuck()
+		result["freed"] = arrow.is_queued_for_deletion()
+		result["axis"] = arrow.global_transform.basis.z
+		result["velocity"] = arrow.velocity
+		# 命中事件紧挨着 hit 事件发出，所以最后一个就是这支箭的材质。
+		if surfaces.size() > 0:
+			result["surface"] = surfaces[surfaces.size() - 1])
+
+	for i in 40:
+		await get_tree().physics_frame
+		if result["seen"]:
+			break
+
+	EventBus.arrow_impact.disconnect(on_impact)
+	if is_instance_valid(arrow):
+		arrow.queue_free()
+	if is_instance_valid(body):
+		body.queue_free()
+	await get_tree().process_frame
+	return result
 
 
 ## 敌人感知：玩家靠近后，林狼应从巡逻转入警戒或追逐。

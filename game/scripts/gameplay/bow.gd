@@ -42,6 +42,32 @@ signal fire_failed(reason: String)
 @export var aim_fov: float = 55.0
 ## 瞄准时的鼠标灵敏度倍率。
 @export var aim_sensitivity_scale: float = 0.45
+
+# --- 手臂疲劳（docs/archery-and-realism.md §4 P0-1）---------------------------
+#
+# **无限箭最大的风险是玩家可以站着无脑连射**，所以代价必须从别处来：
+# 瞄准本身要有成本。下面三个旋钮合成一个「稳不稳」的值，
+# 它同时决定两件事：准星张开多少（看得见），箭实际飞偏多少（算数）。
+#
+# **散布必须真的作用在发射方向上**：
+# 箭是朝屏幕中心那条射线发的（`_crosshair_point`），
+# 只把准星画开而不改方向，等于给玩家看一个假的散布圈——
+# 那不叫难度，那叫骗人。
+
+## 满蓄力后还能举多久（秒）。超过就脱手：手臂撑不住，弓掉下来。
+@export var fatigue_hold_seconds: float = 2.5
+## 疲劳消退速度（每秒消掉多少，0~1）。
+@export var fatigue_recovery: float = 0.55
+## 疲劳带来的最大散布（度）。
+@export var fatigue_spread_deg: float = 3.0
+## 连射计数的时间窗（秒）。窗口外的射击不计入。
+@export var recent_shot_window: float = 3.0
+## 连射多少箭之后开始手抖。
+@export var recent_shot_threshold: int = 3
+## 手抖带来的最大散布（度）。
+@export var recent_shot_spread_deg: float = 1.8
+## 脱手后重新搭箭要多久（秒）。这段时间里射不出箭。
+@export var drop_recovery_seconds: float = 0.6
 ## 垂下持弓时相对镜头的偏移与朝向。
 ##
 ## 弓挂在画面右下角、略微侧倾，视野中央完全让给准星。
@@ -312,6 +338,13 @@ var _right_arm: MeshInstance3D = null
 var _charge: float = 0.0
 var _charging: bool = false
 var _aiming: bool = false
+## 手臂疲劳 0~1。满蓄力后继续举弓会累积，松开后消退。
+var _fatigue: float = 0.0
+## 刚射出的箭数与最后一次射击的时间，用来算「连射手抖」。
+var _recent_shots: int = 0
+var _last_shot_at: float = 0.0
+## 脱手剩余时间。> 0 时弓撑不起来，射不出箭。
+var _drop_timer: float = 0.0
 var _base_fov: float = 75.0
 ## 当前拉弦量（0 → MAX_DRAW），蓄力后平滑过渡，松手时快速回弹。
 var _draw: float = 0.0
@@ -670,7 +703,17 @@ func _process(delta: float) -> void:
 
 	_aiming = control_ok and has_bow and Input.is_action_pressed("aim")
 
-	if control_ok and has_bow and Input.is_action_pressed("fire"):
+	_update_fatigue(delta)
+
+	if _drop_timer > 0.0:
+		# 脱手之后弓还没搭起来，射不出箭。
+		# 注意这里**不**继续蓄力：否则玩家按住不放会「边掉边蓄」，
+		# 看起来像是弓自己又举起来了。
+		if _charging:
+			_charging = false
+			_charge = 0.0
+			EventBus.bow_charge_changed.emit(0.0)
+	elif control_ok and has_bow and Input.is_action_pressed("fire"):
 		_charge_up(delta)
 	elif _charging:
 		_release_and_fire()
@@ -755,10 +798,71 @@ func _charge_up(delta: float) -> void:
 
 	_charge = clampf(_charge + rate * delta, 0.0, 1.0)
 
+	# **满蓄力后继续举弓，疲劳开始累积**：
+	# 举得越久，手越抖，箭越飘，最后撑不住脱手。
+	# 这一条把「一直瞄着不放」从最优解变成最差解。
+	if _charge >= 1.0:
+		_fatigue = clampf(_fatigue + delta / maxf(fatigue_hold_seconds, 0.01), 0.0, 1.0)
+		if _fatigue >= 1.0:
+			_drop()
+
 	if _player != null and stamina_ratio > 0.0:
 		_player.spend_stamina(stamina_per_second * delta)
 
 	EventBus.bow_charge_changed.emit(_charge)
+
+
+## 手臂撑不住：弓掉下来。
+##
+## 不消耗箭（这一箭根本没射出去），但玩家得重新搭箭——
+## 代价是「时间」和「下一次射击的散布」，
+## 不是「弹药」（箭矢本来就是无限的）。
+func _drop() -> void:
+	_charging = false
+	_charge = 0.0
+	_drop_timer = drop_recovery_seconds
+	EventBus.bow_charge_changed.emit(0.0)
+	fire_failed.emit("fatigue")
+
+
+## 疲劳与连射手抖的每帧更新。
+##
+## - 满蓄力时疲劳累积（见 `_charge_up`）；
+## - 松开后疲劳消退；
+## - 连射计数只在时间窗内有效，超时就不算数了。
+func _update_fatigue(delta: float) -> void:
+	if _drop_timer > 0.0:
+		_drop_timer = maxf(0.0, _drop_timer - delta)
+	if _charge < 1.0 and not _charging:
+		_fatigue = maxf(0.0, _fatigue - fatigue_recovery * delta)
+	if _recent_shots > 0 and Time.get_ticks_msec() / 1000.0 - _last_shot_at > recent_shot_window:
+		_recent_shots = 0
+
+
+## 当前「稳不稳」：1 = 完全稳，0 = 最不稳。
+##
+## 准星用它来张开（看得见），发射方向也用它来算散布（算数）。
+func get_stability() -> float:
+	return clampf(1.0 - _fatigue - _shake_factor(), 0.0, 1.0)
+
+
+## 这一箭实际会偏多少度。
+func _spread_degrees() -> float:
+	return _fatigue * fatigue_spread_deg + _shake_factor() * recent_shot_spread_deg
+
+
+## 连射手抖的强度 0~1。
+##
+## 超过阈值的每一箭再加一点，上限是阈值再多 3 箭。
+##
+## 单独抽出来是因为**准星张开与实际散布必须用同一个数**：
+## 两边各算一遍，早晚会算出不一样的结果，
+## 那样准星张开的样子就变成了骗人的东西。
+func _shake_factor() -> float:
+	if _recent_shots <= recent_shot_threshold:
+		return 0.0
+	var over := float(_recent_shots - recent_shot_threshold)
+	return clampf(over / 3.0, 0.0, 1.0)
 
 
 func _release_and_fire() -> void:
@@ -782,6 +886,10 @@ func _release_and_fire() -> void:
 	# 体力才是唯一的消耗型资源——蓄力已经扣过了。
 
 	spawn_arrow(power)
+	# **记一次射击**：短时间内连射会让手越来越抖（`_spread_degrees`）。
+	# 这是「无脑连射」唯一的代价——箭是无限的，抖是有限的。
+	_recent_shots += 1
+	_last_shot_at = Time.get_ticks_msec() / 1000.0
 	_kick = maxf(_kick, 0.022)
 	# 松弦：弓弦开始阻尼摆动（docs/archery-and-realism.md §P2-2）。
 	# 真弦松手后会冲过静止位置再荡回来，抖两下才停。
@@ -824,6 +932,18 @@ func spawn_arrow(power: float) -> ArrowProjectile:
 	if direction.dot(forward) < 0.2:
 		direction = forward
 
+	# **疲劳与手抖真的会打偏**（docs/archery-and-realism.md §4 P0-1）。
+	#
+	# 散布是绕视线轴的一个随机偏移，落在相机平面上：
+	# 准星的开合与这个散布用的是**同一个稳定度数值**——
+	# 玩家看见的「手不稳」和箭实际飞偏的方向是同一件事。
+	# 静止、充分瞄准、隔几秒再射 → 散布为 0，箭精确命中准星中心。
+	# 满蓄力死举或连射之后 → 箭会飘。
+	#
+	# **这不是随机噪声**：散布为 0 时偏移严格为 0，
+	# 所以「手稳」永远是准的，不存在"明明瞄对了却随机偏了"。
+	direction = _apply_spread(direction)
+
 	var arrow := ArrowProjectile.new()
 	arrow.name = "Arrow"
 	arrow.damage = damage
@@ -846,6 +966,29 @@ func spawn_arrow(power: float) -> ArrowProjectile:
 	return arrow
 
 
+## 把散布加到发射方向上。
+##
+## 散布是绕视线轴的随机偏移，落在相机平面上。
+## 准星的开合与它用的是同一个稳定度数值（见 `get_stability`），
+## 所以玩家看得见的手抖和箭实际飞出去的方向是同一件事。
+##
+## **散布为 0 时偏移严格为 0**：手稳的时候箭精确命中准星中心，
+## 不存在「明明瞄对了却随机偏了」这种事。
+func _apply_spread(direction: Vector3) -> Vector3:
+	var degrees := _spread_degrees()
+	if degrees <= 0.001:
+		return direction
+	if _camera == null or not _camera.is_inside_tree():
+		return direction
+	var basis := _camera.global_transform.basis
+	var right := basis.x.normalized()
+	var up := basis.y.normalized()
+	var angle := randf() * TAU
+	# tan(散布角) ≈ 偏移量 / 距离，这里取单位距离上的偏移。
+	var offset := (right * cos(angle) + up * sin(angle)) * tan(deg_to_rad(degrees))
+	return (direction + offset).normalized()
+
+
 ## 准星指向的世界坐标：从相机沿视线打一条射线，取第一个命中点。
 ##
 ## 没打到东西就返回 200 m 外的远点——那支箭的初速方向几乎等同于视线，
@@ -856,8 +999,13 @@ func _crosshair_point() -> Vector3:
 	var to := from + forward * 200.0
 	var space := get_world_3d().direct_space_state
 	var query := PhysicsRayQueryParameters3D.create(from, to)
-	# 世界层 + 敌人层，和箭矢的射线一致；玩家自己不在这些层上，不会挡住射线
-	query.collision_mask = 1 | 8
+	# 世界层 + 敌人层 + 树，和箭矢的射线完全一致。
+	#
+	# **树这一层必须一起带上**：箭的掩码里有树，准星却没有的话，
+	# 瞄着树干时准星会指到树后面去，箭却钉在树上——
+	# 「准星指哪，箭就打哪」这条最基本的对应关系就断了。
+	# 玩家自己不在这些层上，不会挡住射线。
+	query.collision_mask = 1 | 8 | 16
 	query.collide_with_areas = false
 	var result := space.intersect_ray(query)
 	if result.is_empty():
@@ -886,7 +1034,11 @@ func _update_view(has_bow: bool, delta: float) -> void:
 		_bob_weight = 0.0
 		return
 
-	var raised := _aiming or _charging
+	# **脱手期间弓是放下的**：手臂撑不住，弓掉下去，玩家得重新把它举起来。
+	# 这段时间里也射不出箭。
+	# 不做这个视觉，玩家只会看到「按了没反应」，根本不知道发生了什么。
+	var dropped := _drop_timer > 0.0
+	var raised := (_aiming or _charging) and not dropped
 	_raise_target = 1.0 if raised else 0.0
 	# 放下比举起慢：举起是手臂用力推，收弓是重力把弓带回去。
 	var duration := RAISE_TIME if _raise_target > _raise else LOWER_TIME
@@ -900,14 +1052,16 @@ func _update_view(has_bow: bool, delta: float) -> void:
 	_bow_pivot.position = view_offset.lerp(_aim_offset(), eased)
 	_bow_pivot.rotation_degrees = view_rotation_degrees.lerp(aim_view_rotation_degrees, eased)
 
-	# 瞄准时收窄视野
+	# 瞄准时收窄视野。脱手期间不算瞄准：弓已经放下了，
+	# 视野应该回到正常，不然玩家会觉得「弓举着但就是不让射」。
+	var aiming_now := _aiming and not dropped
 	var target_fov := _base_fov
-	if _aiming:
+	if aiming_now:
 		target_fov = aim_fov
 	_camera.fov = lerpf(_camera.fov, target_fov, 0.25)
 
 	if _player != null:
-		_player.look_sensitivity_scale = aim_sensitivity_scale if _aiming else 1.0
+		_player.look_sensitivity_scale = aim_sensitivity_scale if aiming_now else 1.0
 
 
 ## 举弓/收弓的缓动曲线（smoothstep）。
@@ -1247,4 +1401,27 @@ func get_raise() -> float:
 
 
 func is_aiming() -> bool:
-	return _aiming
+	# 脱手期间弓已经放下了，不算瞄准。
+	return _aiming and _drop_timer <= 0.0
+
+
+## 弓是不是脱手了（手臂撑不住，正在重新搭箭）。
+func is_dropped() -> bool:
+	return _drop_timer > 0.0
+
+
+## 当前的散布角度（度）。0 = 完全准。
+## 供测试断言「疲劳确实让箭变飘」用。
+func get_spread_degrees() -> float:
+	return _spread_degrees()
+
+
+## 供测试用：强行把疲劳设到某个值（0~1）。
+func set_fatigue(value: float) -> void:
+	_fatigue = clampf(value, 0.0, 1.0)
+
+
+## 供测试用：设置「刚射了几箭」，用于验证连射手抖。
+func set_recent_shots(count: int) -> void:
+	_recent_shots = maxi(count, 0)
+	_last_shot_at = Time.get_ticks_msec() / 1000.0

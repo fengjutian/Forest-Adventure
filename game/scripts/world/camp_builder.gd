@@ -34,7 +34,7 @@ func build(height_provider: Variant) -> void:
 # ------------------------------------------------------------------ 道具
 
 func _add_prop(node_name: String, mesh: Mesh, position: Vector2, rotation_y: float,
-		solid_size: Vector3 = Vector3.ZERO) -> Node3D:
+		solid_size: Vector3 = Vector3.ZERO, surface: StringName = &"wood") -> Node3D:
 	var root := Node3D.new()
 	root.name = node_name
 	root.rotation.y = deg_to_rad(rotation_y)
@@ -50,6 +50,9 @@ func _add_prop(node_name: String, mesh: Mesh, position: Vector2, rotation_y: flo
 		var body := StaticBody3D.new()
 		body.collision_layer = 1
 		body.collision_mask = 0
+		# 命中面的材质（docs/archery-and-realism.md §4 P0-2）：
+		# 木头会被钉住，石头和金属太硬，箭会弹开。
+		body.set_meta("arrow_surface", surface)
 
 		var shape := BoxShape3D.new()
 		shape.size = solid_size
@@ -113,7 +116,8 @@ func _place_supply_shed() -> void:
 
 func _place_generator() -> void:
 	var position := Vector2(-4.2, -2.6)
-	var generator := _add_prop("Generator", PropKit.make_prop(&"generator"), position, 24.0, Vector3(1.7, 1.1, 1.2))
+	var generator := _add_prop("Generator", PropKit.make_prop(&"generator"), position, 24.0,
+		Vector3(1.7, 1.1, 1.2), &"metal")
 
 	# 指示灯
 	var indicator := MeshInstance3D.new()
@@ -174,7 +178,7 @@ func _place_tent() -> void:
 ## 灯柱：天黑后给营地补一点暖光。
 func _place_lantern_post() -> void:
 	var post := _add_prop("LanternPost", PropKit.make_prop(&"lantern_post"),
-		Vector2(3.4, 4.6), -24.0, Vector3(0.3, 2.4, 0.3))
+		Vector2(3.4, 4.6), -24.0, Vector3(0.3, 2.4, 0.3), &"metal")
 
 	var glass := MeshInstance3D.new()
 	glass.name = "LanternGlass"
@@ -227,7 +231,7 @@ func _place_creek() -> void:
 		var side := 1.0 if rng.randf() > 0.5 else -1.0
 		var position := Vector2(11.0 + side * rng.randf_range(2.6, 4.4), rng.randf_range(-28.0, 28.0))
 		_add_prop("CreekRock%02d" % i, PropKit.make_rock(camp_seed + 100 + i),
-			position, rng.randf_range(0.0, 360.0), Vector3(0.6, 0.5, 0.6))
+			position, rng.randf_range(0.0, 360.0), Vector3(0.6, 0.5, 0.6), &"stone")
 
 
 ## 溪流里的踩石。一排扁石横过溪水，是猎人铺的过河捷径。

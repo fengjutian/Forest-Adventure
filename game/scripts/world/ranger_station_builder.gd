@@ -48,6 +48,8 @@ func _add_prop(node_name: String, mesh: Mesh, local_position: Vector2, rotation_
 		var body := StaticBody3D.new()
 		body.collision_layer = 1
 		body.collision_mask = 0
+		# 命中面的材质（docs/archery-and-realism.md §4 P0-2）：站点的东西都是木头。
+		body.set_meta("arrow_surface", &"wood")
 		var shape := BoxShape3D.new()
 		shape.size = solid_size
 		var collision := CollisionShape3D.new()

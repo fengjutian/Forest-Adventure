@@ -62,6 +62,8 @@ func _build_blocker() -> void:
 	body.name = "SurgeBlocker"
 	body.collision_layer = 1
 	body.collision_mask = 0
+	# 涨水时这块挡路的水面：箭打上去应该沉下去，不是插在上面。
+	body.set_meta("arrow_surface", &"water")
 
 	var shape := BoxShape3D.new()
 	shape.size = Vector3(crossing_width, 8.0, 4.0)

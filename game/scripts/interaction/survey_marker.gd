@@ -27,6 +27,8 @@ func _build_visual() -> void:
 	var body := StaticBody3D.new()
 	body.collision_layer = 1
 	body.collision_mask = 0
+	# 勘测地标是木牌：箭钉进去是垂直于表面的（docs/archery-and-realism.md §4 P0-2）。
+	body.set_meta("arrow_surface", &"wood")
 	var shape := BoxShape3D.new()
 	shape.size = Vector3(0.55, 2.0, 0.55)
 	var collision := CollisionShape3D.new()

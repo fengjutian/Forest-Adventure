@@ -232,6 +232,9 @@ func _build_collision() -> void:
 	_body.name = "TerrainBody"
 	_body.collision_layer = 1
 	_body.collision_mask = 0
+	# 箭命中面的材质（docs/archery-and-realism.md §4 P0-2）。
+	# 地形按泥土算：箭斜插进去。
+	_body.set_meta("arrow_surface", &"soil")
 
 	var collision := CollisionShape3D.new()
 	collision.shape = shape
@@ -398,6 +401,8 @@ func _build_camera_blockers(pine_lists: Array, birch_lists: Array, snags: Array)
 	body.name = "CameraBlockers"
 	body.collision_layer = CAMERA_BLOCKER_LAYER
 	body.collision_mask = 0
+	# 树干是木头：箭钉进去是**垂直于表面**的，不是斜插。
+	body.set_meta("arrow_surface", &"wood")
 
 	# 所有树干共用一个形状资源：1000 个实例也只占一份几何数据
 	var shape := CylinderShape3D.new()

@@ -51,6 +51,12 @@ signal player_died()
 # ---------------------------------------------------------------- 战斗
 ## 蓄力进度 0~1，0 表示未在蓄力。
 signal bow_charge_changed(charge: float)
+## 箭命中某个表面。参数是材质（soil / wood / stone / water / enemy）。
+##
+## **接口先做，资产后补**（docs/archery-and-realism.md §4 P1-2）：
+## 弓箭音效与按材质的命中反馈靠这条信号接上，
+## 音频层订阅它就能按材质播不同的声音。
+signal arrow_impact(surface: StringName)
 ## 命中反馈，weakpoint 为真表示打在弱点。
 signal hit_confirmed(weakpoint: bool)
 signal enemy_health_changed(enemy_name: String, current: float, maximum: float)

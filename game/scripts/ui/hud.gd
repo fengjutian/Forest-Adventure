@@ -213,6 +213,9 @@ func _update_bow_state() -> void:
 		return
 	crosshair.set_aiming(_bow.is_aiming())
 	crosshair.set_charge(_bow.get_charge())
+	# 手臂疲劳 / 连射手抖 → 准星张开。
+	# 准星的开合与箭实际的散布用的是同一个稳定度数值（见 Bow.get_stability）。
+	crosshair.set_stability(_bow.get_stability())
 
 
 ## 命中标记短暂显示。

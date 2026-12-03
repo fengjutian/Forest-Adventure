@@ -34,6 +34,8 @@ func _build_visual() -> void:
 	var body_node := StaticBody3D.new()
 	body_node.collision_layer = 1
 	body_node.collision_mask = 0
+	# 纸片平摊在地上：按泥土算，箭斜插进去（docs/archery-and-realism.md §4 P0-2）。
+	body_node.set_meta("arrow_surface", &"soil")
 	var shape := BoxShape3D.new()
 	shape.size = Vector3(paper_size.x + 0.12, 0.22, paper_size.y + 0.12)
 	var collision := CollisionShape3D.new()
