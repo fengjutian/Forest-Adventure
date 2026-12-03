@@ -222,7 +222,7 @@ func _apply_hit(result: Dictionary) -> void:
 		else:
 			_stick(hit_point, -velocity.normalized())
 		_follow(enemy)
-		# 事件在命中效果生效之后才发：订阅者（将来的音频层）
+		# 事件在命中效果生效之后才发：订阅者（音频层）
 		# 拿到信号时，箭的姿态已经是命中后的样子。
 		EventBus.arrow_impact.emit(SURFACE_ENEMY, hit_point)
 		return
