@@ -83,6 +83,7 @@ func _ready() -> void:
 	await _test_audio()
 	_test_navigation_panels()
 	await _test_quality_tiers()
+	await _test_impact_particles()
 	_test_pause_and_settings()
 	_test_ranger_station()
 	_test_clue_documents()
@@ -2553,6 +2554,115 @@ func _test_quality_tiers() -> void:
 	# --- 收尾：复原，别把下一轮跑歪 ---
 	SettingsManager.set_quality_preset(original)
 	QualityManager.apply_preset_id(original)
+
+
+## 命中粒子（docs/archery-and-realism.md §4 P1-1）。
+##
+## 这一组断言五件事：
+## 1. 每种材质都生成对应的效果（尘土 / 木屑 / 石屑 / 火花 / 水花 / 血雾）；
+## 2. 效果是一次性的（放完就删），并且记着自己的材质；
+## 3. 方向按材质分：尘土往上飘，火花朝来箭的方向飞回去；
+## 4. 画质档位真的改变粒子数量——低档确实更少；
+## 5. **真的射一箭**：命中木头时场上真的多出一个木屑效果。
+##
+## 第 5 条最要紧：直接调 `ImpactEffect.spawn` 的话，
+## 「箭到底有没有接上粒子」这条线断了也不会有任何测试变红——
+## 效果层自己跑得好好的，箭却不生成效果，测试照样全绿。
+##
+## **放在画质档位那一组后面**：这条用例要切档位，
+## 紧挨着切，别把世界的区块半径搅在半路。
+func _test_impact_particles() -> void:
+	var host := _main
+	if host == null:
+		return
+
+	var normal := Vector3(0.0, 0.0, -1.0)
+	var incoming := Vector3(0.0, 0.0, 1.0)
+	var origin := Vector3(0.0, 150.0, 0.0)
+
+	# 1~3) 每种材质：生成、方向、一次性
+	var expected_dirs := {
+		ArrowProjectile.SURFACE_SOIL: Vector3.UP,
+		ArrowProjectile.SURFACE_WOOD: normal,
+		ArrowProjectile.SURFACE_STONE: normal,
+		ArrowProjectile.SURFACE_METAL: -incoming,
+		ArrowProjectile.SURFACE_WATER: Vector3.UP,
+		ArrowProjectile.SURFACE_ENEMY: normal,
+	}
+	for key in expected_dirs:
+		var surface: StringName = key
+		var effect := ImpactEffect.spawn(surface, origin, normal, incoming, host)
+		_assert(effect != null, "%s 能生成命中效果" % surface)
+		if effect == null:
+			continue
+		_assert(effect.surface == surface, "%s 的效果记着自己的材质" % surface)
+		_assert(effect.particle_amount > 0, "%s 的效果至少有一粒粒子" % surface)
+		_assert(effect.is_in_group(ImpactEffect.GROUP), "%s 的效果进了分组" % surface)
+		var expected: Vector3 = expected_dirs[surface]
+		_assert(effect.emission_direction.dot(expected) > 0.99,
+			"%s 的发射方向是 %s（实际 %s）" % [surface, expected, effect.emission_direction])
+		var particles := effect.get_node_or_null("Particles") as CPUParticles3D
+		_assert(particles != null, "%s 的效果带着粒子节点" % surface)
+		if particles != null:
+			_assert(particles.one_shot, "%s 的粒子是一次性的" % surface)
+			_assert(particles.emitting, "%s 的粒子在放" % surface)
+			_assert(particles.amount == effect.particle_amount,
+				"%s 的粒子数与记录的一致（%d）" % [surface, particles.amount])
+		effect.queue_free()
+	await get_tree().process_frame
+
+	# 4) 画质档位：低档的粒子确实更少。
+	#
+	# **这条是「低档省资源」在命中效果上的兑现**：不接档位的话，
+	# 低档和高档的粒子一样多，「低档更便宜」就漏了这一块。
+	var original := SettingsManager.quality_preset
+	QualityManager.apply_preset_id(&"low")
+	await get_tree().process_frame
+	var low_effect := ImpactEffect.spawn(ArrowProjectile.SURFACE_WOOD, origin, normal, incoming, host)
+	var low_amount := 0
+	if low_effect != null:
+		low_amount = low_effect.particle_amount
+	QualityManager.apply_preset_id(&"high")
+	await get_tree().process_frame
+	var high_effect := ImpactEffect.spawn(ArrowProjectile.SURFACE_WOOD, origin, normal, incoming, host)
+	var high_amount := 0
+	if high_effect != null:
+		high_amount = high_effect.particle_amount
+	_assert(low_amount > 0 and high_amount > low_amount,
+		"低档的粒子确实比高档少（低 %d / 高 %d）" % [low_amount, high_amount])
+	SettingsManager.set_quality_preset(original)
+	QualityManager.apply_preset_id(original)
+	await get_tree().process_frame
+
+	# 5) 端到端：真的射一箭，场上真的多出效果。
+	for node in get_tree().get_nodes_in_group(ImpactEffect.GROUP):
+		node.queue_free()
+	await get_tree().process_frame
+	var before := ImpactEffect.count_active(get_tree())
+	var probe := await _probe_surface(ArrowProjectile.SURFACE_WOOD, Vector3(0.0, 150.0, 0.0))
+	_assert(probe.get("seen", false), "射出的箭命中了木头")
+	var after := ImpactEffect.count_active(get_tree())
+	_assert(after > before,
+		"命中木头后场上真的多出了命中效果（%d → %d）" % [before, after])
+	var found_wood := false
+	for node in get_tree().get_nodes_in_group(ImpactEffect.GROUP):
+		var effect := node as ImpactEffect
+		if effect != null and effect.surface == ArrowProjectile.SURFACE_WOOD:
+			found_wood = true
+	_assert(found_wood, "命中出来的效果是木头材质")
+
+	# 6) 效果放完就删：不删的话，一场战斗下来会攒几百个粒子节点。
+	#
+	# 等待时间**从效果自己的计时器上读**，不写死数字——
+	# 写死的话改了粒子寿命，这里就会变成一个「等错了时间还绿着」的假通过。
+	var leak_check := ImpactEffect.spawn(ArrowProjectile.SURFACE_METAL, origin, normal, incoming, host)
+	if leak_check != null:
+		var timer := leak_check.get_node_or_null("FreeTimer") as Timer
+		_assert(timer != null, "效果带着收摊用的计时器")
+		if timer != null:
+			_assert(timer.one_shot, "计时器是一次性的")
+			await get_tree().create_timer(timer.wait_time + 0.4).timeout
+			_assert(not is_instance_valid(leak_check), "效果放完就自己删掉了")
 
 
 ## 暂停与设置：Esc 打开菜单 → 游戏树真的暂停 → 设置写入并即时生效。

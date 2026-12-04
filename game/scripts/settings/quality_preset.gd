@@ -52,3 +52,14 @@ extends Resource
 @export_range(0, 8) var sparse_vegetation_radius_chunks: int = 5
 ## 每帧给区块生成的时间预算（毫秒）。
 @export var build_budget_ms: float = 3.0
+
+@export_group("效果")
+## 命中粒子的规模比例（0~1）。1.0 = 完整效果，0.35 = 三成多一点。
+##
+## **这是低档省资源的一条真旋钮**：粒子的开销在 CPU 端的模拟，
+## 数量直接决定成本。不接档位的话，低档和高档的命中效果一样重，
+## 「低档省资源」就只是半句真话。
+##
+## 0 也不是「完全没有反馈」——真到 0 时仍留一粒：
+## 命中反馈整个消失的话，玩家会以为箭根本没打中。
+@export_range(0.0, 1.0, 0.05) var impact_particle_scale: float = 1.0

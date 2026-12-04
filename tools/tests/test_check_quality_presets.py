@@ -32,6 +32,7 @@ BASE: dict[str, object] = {
     "vegetation_radius_chunks": 1.0,
     "sparse_vegetation_radius_chunks": 2.0,
     "build_budget_ms": 2.0,
+    "impact_particle_scale": 1.0,
 }
 
 
@@ -63,7 +64,10 @@ def _write_tiers(directory: Path, overrides: dict[str, dict] | None = None) -> N
     """写一套自洽的三档。`overrides` 按档位 id 覆盖字段。"""
     overrides = overrides or {}
     tiers = {
-        "low": {**BASE},
+        "low": {
+            **BASE,
+            "impact_particle_scale": 0.35,
+        },
         "medium": {
             **BASE,
             "preset_id": "medium",
@@ -78,6 +82,7 @@ def _write_tiers(directory: Path, overrides: dict[str, dict] | None = None) -> N
             "vegetation_radius_chunks": 2.0,
             "sparse_vegetation_radius_chunks": 4.0,
             "build_budget_ms": 2.5,
+            "impact_particle_scale": 0.7,
         },
         "high": {
             **BASE,
@@ -93,6 +98,7 @@ def _write_tiers(directory: Path, overrides: dict[str, dict] | None = None) -> N
             "vegetation_radius_chunks": 2.0,
             "sparse_vegetation_radius_chunks": 5.0,
             "build_budget_ms": 3.0,
+            "impact_particle_scale": 1.0,
         },
     }
     for tier, values in tiers.items():
@@ -197,3 +203,24 @@ def test_radius_out_of_range_is_reported(preset_dir: Path) -> None:
     _write_tiers(preset_dir, {"low": {"vegetation_radius_chunks": 20.0}})
     problems = checker.check(checker.load_presets(preset_dir))
     assert any("vegetation_radius_chunks" in problem for problem in problems), problems
+
+
+def test_particle_scale_not_monotonic_is_reported(preset_dir: Path) -> None:
+    """低档的命中粒子比例比高档高 → 必须报出来。
+
+    这条旋钮是低档省资源的**新**来源：不接它的话，
+    低档的命中效果和高档一样重，「低档省资源」就只是半句真话。
+    """
+    _write_tiers(
+        preset_dir,
+        {"low": {"impact_particle_scale": 1.0}, "high": {"impact_particle_scale": 0.35}},
+    )
+    problems = checker.check(checker.load_presets(preset_dir))
+    assert any("impact_particle_scale" in problem for problem in problems), problems
+
+
+def test_particle_scale_out_of_range_is_reported(preset_dir: Path) -> None:
+    """粒子比例写出 [0, 1] 之外 → 必须报出来。"""
+    _write_tiers(preset_dir, {"low": {"impact_particle_scale": 1.5}})
+    problems = checker.check(checker.load_presets(preset_dir))
+    assert any("impact_particle_scale" in problem for problem in problems), problems

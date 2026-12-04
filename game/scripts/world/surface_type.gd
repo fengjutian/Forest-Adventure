@@ -12,8 +12,26 @@ extends RefCounted
 
 ## 元数据键名。
 const META := &"arrow_surface"
+
+## 表面材质的名字。箭、脚步、粒子共用这一组。
+##
+## **常量放在这里而不是箭里**：箭的 `SURFACE_*` 是历史名字，
+## 已经被冒烟测试引用着；后来加入的脚步与粒子都该认这份清单，
+## 「木头」迟早在一边是 wood、另一边是 timber 的事不能再来一次。
+const SOIL := &"soil"
+## 树干 / 木质。
+const WOOD := &"wood"
+## 石头。
+const STONE := &"stone"
+## 金属。
+const METAL := &"metal"
+## 水面。
+const WATER := &"water"
+## 敌人。
+const ENEMY := &"enemy"
+
 ## 读不到元数据时的兜底：地形按泥土算。
-const FALLBACK := &"soil"
+const FALLBACK := SOIL
 
 ## 这个碰撞体是什么表面材质。
 ##

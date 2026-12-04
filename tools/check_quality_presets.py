@@ -39,6 +39,7 @@ SCALAR_KNOBS: dict[str, tuple[str, tuple[float, float] | None]] = {
     "vegetation_radius_chunks": ("number", (0.0, 8.0)),
     "sparse_vegetation_radius_chunks": ("number", (0.0, 8.0)),
     "build_budget_ms": ("number", (0.1, 50.0)),
+    "impact_particle_scale": ("number", (0.0, 1.0)),
 }
 
 #: MSAA 允许的采样数。引擎枚举是 0/1/2/3，预设里存的是「几倍采样」。

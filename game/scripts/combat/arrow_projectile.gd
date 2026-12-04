@@ -44,19 +44,21 @@ const MAX_STUCK_ARROWS := 40
 #
 # 材质由碰撞体上的 `arrow_surface` 元数据决定；
 # 没标的（地形）按泥土算。
+#
+# **名字本身是共享的**（`SurfaceType`）：箭、脚步、粒子认的是同一组名字。
 
 ## 泥土 / 草地：沿入射方向斜插进去。
-const SURFACE_SOIL := &"soil"
+const SURFACE_SOIL := SurfaceType.SOIL
 ## 树干 / 木质：垂直于表面钉入。
-const SURFACE_WOOD := &"wood"
+const SURFACE_WOOD := SurfaceType.WOOD
 ## 石头：硬目标，箭弹开掉落。
-const SURFACE_STONE := &"stone"
+const SURFACE_STONE := SurfaceType.STONE
 ## 金属：发电机、灯柱、无线电这类硬目标，箭弹开掉落。
-const SURFACE_METAL := &"metal"
+const SURFACE_METAL := SurfaceType.METAL
 ## 水面：箭沉进去，不留下。
-const SURFACE_WATER := &"water"
+const SURFACE_WATER := SurfaceType.WATER
 ## 敌人：留在命中点，随敌人移动。
-const SURFACE_ENEMY := &"enemy"
+const SURFACE_ENEMY := SurfaceType.ENEMY
 
 ## 发射序号。用来判断哪支箭更早插下。
 static var _spawn_serial: int = 0
@@ -213,6 +215,9 @@ func _apply_hit(result: Dictionary) -> void:
 		var enemy := collider as EnemyBase
 		var is_weak := enemy.is_weak_point(hit_point)
 		var kind := EnemyBase.DamageKind.WEAKPOINT if is_weak else EnemyBase.DamageKind.NORMAL
+		# 效果先生成：它挂世界空间，不会被箭带走，
+		# 但先生成能让命中那一瞬间的顺序一致（效果 → 伤害 → 命中事件）。
+		_spawn_impact(SURFACE_ENEMY, hit_point, normal)
 		enemy.apply_damage(damage, kind, hit_point)
 		hit.emit(enemy, damage, is_weak)
 		# 插在敌人身上：垂直于体表，箭尾露在外面。
@@ -228,6 +233,9 @@ func _apply_hit(result: Dictionary) -> void:
 		return
 
 	var surface := _surface_of(collider)
+
+	# 命中效果在箭做任何事之前生成（弹开、钉住、沉掉都不影响它）。
+	_spawn_impact(surface, hit_point, normal)
 
 	match surface:
 		SURFACE_STONE, SURFACE_METAL:
@@ -250,6 +258,21 @@ func _apply_hit(result: Dictionary) -> void:
 	EventBus.arrow_impact.emit(surface, hit_point)
 	hit.emit(null, 0.0, false)
 	missed.emit()
+
+
+## 生成命中效果（碎屑 / 尘土 / 火花 / 水花 / 血雾）。
+##
+## **挂世界空间，不挂箭**：命中敌人的箭会跟着敌人跑，
+## 挂在箭上的效果会被带着走——半秒后尘土还在狼身上飘。
+## 挂到场景根上就不会。
+func _spawn_impact(surface: StringName, hit_point: Vector3, normal: Vector3) -> void:
+	var host: Node = get_tree().current_scene
+	if host == null:
+		host = get_parent()
+	if host == null:
+		return
+	# 火花要朝来箭的方向飞回去，所以速度也得传过去。
+	ImpactEffect.spawn(surface, hit_point, normal, velocity, host)
 
 
 ## 命中面的材质。优先读碰撞体上的 `arrow_surface` 元数据，没标的按泥土算。
