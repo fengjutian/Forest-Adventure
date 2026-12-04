@@ -253,15 +253,15 @@ func _apply_hit(result: Dictionary) -> void:
 
 
 ## 命中面的材质。优先读碰撞体上的 `arrow_surface` 元数据，没标的按泥土算。
+##
+## **元数据怎么读是共享的**（`SurfaceType`）：箭与脚步读的是同一份事实源，
+## 不然「木头」迟早在一边是 wood、另一边是 timber。
 func _surface_of(collider: Object) -> StringName:
 	if collider == null:
 		return SURFACE_SOIL
 	if collider is EnemyBase:
 		return SURFACE_ENEMY
-	var tagged: Variant = collider.get_meta("arrow_surface", null)
-	if tagged != null:
-		return StringName(tagged)
-	return SURFACE_SOIL
+	return SurfaceType.of(collider, SURFACE_SOIL)
 
 
 ## 在硬表面上弹开。

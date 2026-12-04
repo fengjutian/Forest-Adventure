@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="AudioSfx" format=3]
+
+[ext_resource type="Script" path="res://scripts/audio/audio_sfx.gd" id="1_45q4l"]
+[ext_resource type="AudioStream" path="res://assets/generated/audio/sfx/step_soil.wav" id="2_tp16b"]
+
+[resource]
+script = ExtResource("1_45q4l")
+sfx_id = &"step_soil"
+stream = ExtResource("2_tp16b")
+volume_db = -18.6
+spatial = false
+pitch_variation = 0.1

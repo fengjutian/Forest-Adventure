@@ -16,6 +16,12 @@
     {"id": "wolf_hurt", "artistic_db": -13.0, "spatial": true, "max_distance": 60.0, "pitch_variation": 0.1},
     {"id": "wolf_death", "artistic_db": -13.0, "spatial": true, "max_distance": 60.0},
     {"id": "guardian_hurt", "artistic_db": -10.0, "spatial": true, "max_distance": 85.0},
-    {"id": "guardian_death", "artistic_db": -9.0, "spatial": true, "max_distance": 95.0}
+    {"id": "guardian_death", "artistic_db": -9.0, "spatial": true, "max_distance": 95.0},
+    {"id": "step_soil", "artistic_db": -20.0, "spatial": false, "pitch_variation": 0.1},
+    {"id": "step_wood", "artistic_db": -18.0, "spatial": false, "pitch_variation": 0.1},
+    {"id": "step_stone", "artistic_db": -17.0, "spatial": false, "pitch_variation": 0.1},
+    {"id": "step_metal", "artistic_db": -17.0, "spatial": false, "pitch_variation": 0.1},
+    {"id": "step_water", "artistic_db": -16.0, "spatial": false, "pitch_variation": 0.1},
+    {"id": "land_thud", "artistic_db": -11.0, "spatial": false, "pitch_variation": 0.06}
   ]
 }

@@ -94,6 +94,24 @@ var _was_grounded: bool = false
 var _snapped_this_frame: bool = false
 var _prev_velocity_y: float = 0.0
 
+## 一步要走多远才响一声（米）。
+##
+## **不是按真人步幅（0.7 m）**：本项目的走路速度是 4.5 m/s，
+## 是真人步行的三倍多——照搬真人步幅的话，脚步会变成机关枪。
+## 这里按**节奏**定：4.5 m/s 每秒 2.25 步（正常步行），
+## 冲刺 7 m/s 每秒 3.5 步（跑步），蹲行 2.2 m/s 每秒 1.1 步。
+const FOOTSTEP_STRIDE := 2.0
+## 一次移动超过这个距离就算「传送」，不响脚步。
+## 传送与重生不是走路——凭空一声「咔」只会让人以为踩到了什么。
+const FOOTSTEP_TELEPORT_DISTANCE := 4.0
+
+## 走过的距离（累积到 FOOTSTEP_STRIDE 就响一步）。
+var _stride_accum: float = 0.0
+## 上一帧的位置，用来量这一帧实际走了多远。
+var _last_stride_position: Vector3 = Vector3.ZERO
+## 第一帧没有「上一帧位置」，跳过。
+var _stride_ready: bool = false
+
 
 func _ready() -> void:
 	if tuning == null:
@@ -266,6 +284,7 @@ func _physics_process(delta: float) -> void:
 	_snap_to_slope(delta)
 	_was_grounded = is_on_floor() or _snapped_this_frame
 	_update_landing()
+	_update_footsteps()
 	_update_state()
 
 
@@ -403,7 +422,79 @@ func _update_landing() -> void:
 	var grounded := is_on_floor()
 	if grounded and _was_airborne:
 		_land_dip = clampf(absf(_prev_velocity_y) * 0.011, 0.0, tuning.head_bob_landing_dip)
+		_emit_landing()
 	_was_airborne = not grounded
+
+
+## 脚步：按**走过的距离**累积，跨过一个步幅就发一次。
+##
+## **为什么按距离而不是按时间**：按时间的话，蹲行和冲刺的步频一样，
+## 听着像滑步。按距离的话，步长固定、步频跟着速度走——
+## 走 4.5 m/s 是每秒 2.25 步，冲刺 7 m/s 是每秒 3.5 步，蹲行 1.1 步。
+##
+## **什么时候算一步由玩家决定，不由音频层决定**：这里只管发出事件，
+## 「这一步该是什么声音」是音频层的事。
+func _update_footsteps() -> void:
+	if not _stride_ready:
+		_stride_ready = true
+		_last_stride_position = global_position
+		return
+
+	var moved := Vector2(
+		global_position.x - _last_stride_position.x,
+		global_position.z - _last_stride_position.z
+	).length()
+	_last_stride_position = global_position
+
+	# 传送 / 重生：不是走路，不响脚步。
+	if moved > FOOTSTEP_TELEPORT_DISTANCE:
+		_stride_accum = 0.0
+		return
+
+	var grounded := is_on_floor() or _snapped_this_frame
+	if not grounded:
+		# 在空中没有脚步声。但**不把累积清零**：
+		# 跳一下再落地，落地前走的那半步仍然算数。
+		return
+
+	_stride_accum += moved
+	if _stride_accum < FOOTSTEP_STRIDE:
+		return
+	_stride_accum -= FOOTSTEP_STRIDE
+	_emit_footstep()
+
+
+## 脚下的表面材质。
+##
+## 读的是 `FootstepDetector` 那条向下的射线打到的碰撞体上的
+## `arrow_surface` 元数据——**箭与脚步共用这一份事实源**。
+func _footstep_surface() -> StringName:
+	if footstep_detector == null:
+		return SurfaceType.FALLBACK
+	# 射线上一帧的缓存是移动之前的，必须强制刷新。
+	footstep_detector.force_raycast_update()
+	if not footstep_detector.is_colliding():
+		return SurfaceType.FALLBACK
+	return SurfaceType.of(footstep_detector.get_collider(), SurfaceType.FALLBACK)
+
+
+## 发一步。
+##
+## **力度跟着速度走**：按冲刺速度归一，所以走路是 0.64、冲刺是 1.0、
+## 蹲行是 0.31——蹲着走自然就比走着轻，不用额外的特判。
+func _emit_footstep() -> void:
+	var speed := Vector2(velocity.x, velocity.z).length()
+	var intensity := clampf(speed / maxf(tuning.sprint_speed, 0.01), 0.0, 1.0)
+	EventBus.player_footstep.emit(_footstep_surface(), global_position, intensity)
+
+
+## 发一次落地。
+##
+## 冲击强度按落地前的竖直速度算：轻轻落地几乎没有声音，
+## 从高处砸下来是一声闷响。
+func _emit_landing() -> void:
+	var impact := clampf(absf(_prev_velocity_y) / 12.0, 0.0, 1.0)
+	EventBus.player_landed.emit(_footstep_surface(), global_position, impact)
 
 
 func _unhandled_input(event: InputEvent) -> void:

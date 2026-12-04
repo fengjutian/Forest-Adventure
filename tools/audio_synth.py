@@ -667,6 +667,87 @@ def synth_guardian_death(rng: np.random.Generator) -> np.ndarray:
     return _fade_edges(out, 0.002, 0.1)
 
 
+def synth_step_soil(rng: np.random.Generator) -> np.ndarray:
+    """踩在泥土/草地上：一声闷闷的沙沙。
+
+    **比 `hit_soil` 更闷更短**：箭扎进土里是一声「噗」，
+    脚踩上去是「沙」——力是散开的，不是砸进去的。
+    """
+    count = int(0.22 * SAMPLE_RATE)
+    noise = _noise(rng, count)
+    crush = lowpass(noise, 900.0) * _exp_env(count, 0.035, 0.001)
+    grit = bandpass(noise, 1600.0, 4200.0) * _exp_env(count, 0.02, 0.001)
+    body = _tone(count, 96.0, 70.0) * _exp_env(count, 0.04, 0.001)
+    out = crush * 0.8 + grit * 0.25 + body * 0.35
+    return _fade_edges(out)
+
+
+def synth_step_wood(rng: np.random.Generator) -> np.ndarray:
+    """踩在木板上：一声空心的咚，带一点板子的共鸣。"""
+    count = int(0.26 * SAMPLE_RATE)
+    noise = _noise(rng, count)
+    knock = bandpass(noise, 300.0, 1200.0) * _exp_env(count, 0.014, 0.001)
+    hollow = _tone(count, 148.0, 132.0) * _exp_env(count, 0.1, 0.002)
+    creak = _tone(count, 320.0, 260.0, "exp") * _exp_env(count, 0.05, 0.004) * 0.12
+    out = knock * 0.55 + hollow * 0.6 + creak
+    return _fade_edges(out)
+
+
+def synth_step_stone(rng: np.random.Generator) -> np.ndarray:
+    """踩在石头上：硬而脆的一声嗒，几乎没有余响。"""
+    count = int(0.18 * SAMPLE_RATE)
+    noise = _noise(rng, count)
+    tick = highpass(noise, 2600.0) * _exp_env(count, 0.008, 0.0004)
+    chip = bandpass(noise, 1200.0, 3600.0) * _exp_env(count, 0.018, 0.001)
+    body = _tone(count, 210.0, 190.0) * _exp_env(count, 0.03, 0.001)
+    out = tick * 0.55 + chip * 0.4 + body * 0.3
+    return _fade_edges(out)
+
+
+def synth_step_metal(rng: np.random.Generator) -> np.ndarray:
+    """踩在金属上：敲出一声带余响的金属响。
+
+    分音之间不是整数比——不然听着还是木头。
+    """
+    count = int(0.4 * SAMPLE_RATE)
+    noise = _noise(rng, count)
+    tick = highpass(noise, 3200.0) * _exp_env(count, 0.008, 0.0004)
+    out = tick * 0.35
+    for ratio, level, decay in (
+        (1.0, 0.4, 0.16),
+        (2.41, 0.26, 0.11),
+        (3.67, 0.16, 0.07),
+    ):
+        out = out + _tone(count, 420.0 * ratio, 420.0 * ratio * 0.99) * _exp_env(
+            count, decay, 0.001
+        ) * level
+    return _fade_edges(out, 0.001, 0.03)
+
+
+def synth_step_water(rng: np.random.Generator) -> np.ndarray:
+    """踩进水里：一记溅水，比箭打中水面的那声更散。"""
+    count = int(0.4 * SAMPLE_RATE)
+    noise = _noise(rng, count)
+    splash = bandpass(noise, 700.0, 6000.0) * _exp_env(count, 0.045, 0.002)
+    bubble = _tone(count, 760.0, 210.0, "exp") * _exp_env(count, 0.1, 0.005)
+    out = splash * 0.6 + bubble * 0.4
+    return _fade_edges(out)
+
+
+def synth_land_thud(rng: np.random.Generator) -> np.ndarray:
+    """落地：整个身体砸下去的一声闷响。
+
+    **比脚步更闷、更长**：落地是身体的重量，脚步是一只脚。
+    """
+    count = int(0.45 * SAMPLE_RATE)
+    noise = _noise(rng, count)
+    impact = lowpass(noise, 320.0) * _exp_env(count, 0.07, 0.001)
+    drop = _tone(count, 92.0, 48.0) * _exp_env(count, 0.16, 0.002)
+    grit = bandpass(noise, 800.0, 2400.0) * _exp_env(count, 0.03, 0.002)
+    out = impact * 0.85 + drop * 0.7 + grit * 0.2
+    return _fade_edges(out)
+
+
 #: 一次性音的合成函数。
 ONESHOTS: dict[str, callable] = {
     "bow_draw": synth_bow_draw,
@@ -684,6 +765,12 @@ ONESHOTS: dict[str, callable] = {
     "wolf_death": synth_wolf_death,
     "guardian_hurt": synth_guardian_hurt,
     "guardian_death": synth_guardian_death,
+    "step_soil": synth_step_soil,
+    "step_wood": synth_step_wood,
+    "step_stone": synth_step_stone,
+    "step_metal": synth_step_metal,
+    "step_water": synth_step_water,
+    "land_thud": synth_land_thud,
 }
 
 #: 一次性音的随机种子。同样固定下来 → 结果逐字节可复现。
@@ -703,6 +790,12 @@ ONESHOT_SEEDS: dict[str, int] = {
     "wolf_death": 3203,
     "guardian_hurt": 3301,
     "guardian_death": 3302,
+    "step_soil": 3401,
+    "step_wood": 3402,
+    "step_stone": 3403,
+    "step_metal": 3404,
+    "step_water": 3405,
+    "land_thud": 3501,
 }
 
 #: 要循环播的一次性音。

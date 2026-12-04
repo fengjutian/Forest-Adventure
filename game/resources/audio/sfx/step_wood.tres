@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="AudioSfx" format=3]
+
+[ext_resource type="Script" path="res://scripts/audio/audio_sfx.gd" id="1_qkcj4"]
+[ext_resource type="AudioStream" path="res://assets/generated/audio/sfx/step_wood.wav" id="2_1udsw"]
+
+[resource]
+script = ExtResource("1_qkcj4")
+sfx_id = &"step_wood"
+stream = ExtResource("2_1udsw")
+volume_db = -16.6
+spatial = false
+pitch_variation = 0.1

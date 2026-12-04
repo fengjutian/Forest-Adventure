@@ -70,6 +70,7 @@ func _ready() -> void:
 	await _test_bow_fatigue()
 	await _test_arrow_surfaces()
 	await _test_sfx()
+	await _test_footsteps()
 	_test_seed_consistency()
 	_test_generated_assets()
 	_test_asset_validator()
@@ -1221,6 +1222,146 @@ func _test_sfx() -> void:
 			_assert(enemy.hurt_sfx_id() == &"guardian_hurt", "守护者受击时晶体共鸣")
 			_assert(enemy.death_sfx_id() == &"guardian_death", "守护者死时晶体碎裂")
 	_assert(wolves + guardians > 0, "场上找得到敌人（狼 %d / 守护者 %d）" % [wolves, guardians])
+
+
+## 脚步与落地（docs/audio.md §5）。
+##
+## **走真实路径**：玩家真的走起来，脚步事件真的从玩家发出来，
+## 音频层真的订阅到、真的按材质播不同的声音。
+## 伪造事件的话，材质映射错了也不会有任何测试变红——
+## 「区域触发器没挂碰撞体、冒烟一直是绿的」就是这么发生的。
+##
+## 这里断言四件事：
+## 1. 音效库里有这些声音，且都有素材；
+## 2. 踩在木板上，脚步报的材质是 wood，响的是 step_wood；
+## 3. 脚步数与步幅对得上（不是每帧都响一声）；
+## 4. 从半空落下来会发落地事件，响的是 land_thud。
+func _test_footsteps() -> void:
+	var player := _main.get("player") as Player
+	if player == null:
+		return
+
+	# 1) 音效库完整
+	for sfx_id in [&"step_soil", &"step_wood", &"step_stone",
+			&"step_metal", &"step_water", &"land_thud"]:
+		_assert(Sfx.has(sfx_id), "音效库里有 %s" % sfx_id)
+		var sfx := Sfx.get_sfx(sfx_id)
+		if sfx != null:
+			_assert(sfx.has_source(), "音效 %s 有素材" % sfx_id)
+
+	var world := get_tree().get_first_node_in_group(&"chunked_world") as ChunkedWorld
+	if world == null:
+		_fail("缺少分块世界，无法测试脚步")
+		return
+
+	# 空地（离营地远一点，免得射线打到营地里的道具）。
+	var spot := Vector3(0.0, 0.0, 26.0)
+	var ground := world.height_at(spot.x, spot.z)
+
+	# 木板：和箭命中读的是**同一份元数据**（SurfaceType）。
+	#
+	# **做得很厚**：地形本身有 1.4 m 的细节起伏，
+	# 薄板子会被土包戳穿——玩家撞在土包上走不出 2 m，一步都听不到，
+	# 那样这条用例就成了「什么都没测到还是绿的」。
+	var platform := StaticBody3D.new()
+	platform.collision_layer = 1
+	platform.collision_mask = 0
+	platform.set_meta("arrow_surface", &"wood")
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(4.0, 6.0, 14.0)
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	platform.add_child(collision)
+	_main.add_child(platform)
+	# 台面在地面上方 4 m：地形再怎么起伏也戳不穿。
+	platform.global_position = Vector3(spot.x, ground + 1.0, spot.z)
+
+	var steps: Array[Dictionary] = []
+	var landings: Array[Dictionary] = []
+	# **在事件回调里抓「这时候响的是什么」**：
+	# 音频层是 autoload，比测试先连上同一个信号，所以它先处理——
+	# 事件一发出，声音就已经响了。
+	var on_step := func(surface: StringName, position: Vector3, intensity: float) -> void:
+		steps.append({
+			"surface": surface,
+			"position": position,
+			"intensity": intensity,
+			"sound": Sfx.last_played_id(),
+		})
+	var on_land := func(surface: StringName, position: Vector3, impact: float) -> void:
+		landings.append({
+			"surface": surface,
+			"position": position,
+			"impact": impact,
+			"sound": Sfx.last_played_id(),
+		})
+	EventBus.player_footstep.connect(on_step)
+	EventBus.player_landed.connect(on_land)
+
+	var saved := player.global_position
+	var saved_yaw := player.rotation.y
+	# 放上台面。**一次传送超过 4 m**：顺便把步幅累积清零，
+	# 于是「走多少才响一步」是从零开始算的。
+	player.global_position = Vector3(spot.x, ground + 4.6, spot.z)
+	player.rotation.y = 0.0
+	player.velocity = Vector3.ZERO
+	for i in 10:
+		await get_tree().physics_frame
+
+	# 2) 走起来
+	var before := player.global_position
+	Input.action_press("move_forward")
+	for i in 90:
+		await get_tree().physics_frame
+	Input.action_release("move_forward")
+	var walked := Vector2(
+		player.global_position.x - before.x,
+		player.global_position.z - before.z
+	).length()
+
+	_assert(steps.size() > 0,
+		"走起来会有脚步声（走了 %.1f m，响了 %d 声）" % [walked, steps.size()])
+	var wood_steps := 0
+	var played_wood := false
+	for step in steps:
+		if step["surface"] == &"wood":
+			wood_steps += 1
+		if step["sound"] == &"step_wood":
+			played_wood = true
+	_assert(wood_steps > 0,
+		"木板上的脚步报的是 wood（实际 %s）" % (
+			steps[0]["surface"] if steps.size() > 0 else &"没有脚步"))
+	_assert(played_wood,
+		"木板上踩出的是 step_wood（实际 %s）" % (
+			steps[0]["sound"] if steps.size() > 0 else &"没有声音"))
+
+	# 3) 步幅：走 %.1f m 不该响出上百声。
+	_assert(steps.size() <= int(walked / Player.FOOTSTEP_STRIDE) + 2,
+		"脚步数与步幅对得上（走了 %.1f m，响了 %d 声）" % [walked, steps.size()])
+
+	# 4) 落地：从半空落下来
+	player.global_position = Vector3(spot.x, ground + 6.6, spot.z)
+	player.velocity = Vector3.ZERO
+	for i in 60:
+		await get_tree().physics_frame
+	_assert(landings.size() > 0, "从半空落下来会有落地声")
+	if landings.size() > 0:
+		var landing := landings[landings.size() - 1]
+		_assert(landing["surface"] == &"wood",
+			"落在木板上报的材质是 wood（实际 %s）" % landing["surface"])
+		_assert(landing["sound"] == &"land_thud",
+			"落地响的是 land_thud（实际 %s）" % landing["sound"])
+		_assert(landing["impact"] > 0.0,
+			"落地有冲击强度（%.2f）" % landing["impact"])
+
+	EventBus.player_footstep.disconnect(on_step)
+	EventBus.player_landed.disconnect(on_land)
+	platform.queue_free()
+	player.global_position = saved
+	player.rotation.y = saved_yaw
+	player.velocity = Vector3.ZERO
+	for i in 4:
+		await get_tree().physics_frame
 
 
 ## 朝一个指定材质的方块射一支箭，等命中，返回命中瞬间箭的状态。

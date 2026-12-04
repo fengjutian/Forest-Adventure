@@ -47,6 +47,20 @@ signal health_changed(current: float, maximum: float)
 signal stamina_changed(current: float, maximum: float)
 signal flashlight_toggled(is_on: bool)
 signal player_died()
+## 玩家踩了一步。参数：脚下表面材质、位置、力度（0~1）。
+##
+## **「什么时候算一步」由玩家决定，不由音频层决定**：
+## 玩家按走过的距离累积，跨过一个步幅就发一次。
+## 音频层只管「这一步听起来该是什么声音」。
+##
+## 材质到音效的映射放在音频层（`SfxPlayer.FOOTSTEP_SFX`），
+## 游戏逻辑只管「踩在了木头上」。
+signal player_footstep(surface: StringName, position: Vector3, intensity: float)
+## 玩家落地。参数：脚下表面材质、位置、冲击强度（0~1）。
+##
+## 落地和走步是**两回事**：落地是整个身体砸下去，声音比脚步闷得多，
+## 所以是独立的一条信号、独立的音效。
+signal player_landed(surface: StringName, position: Vector3, impact: float)
 
 # ---------------------------------------------------------------- 战斗
 ## 蓄力进度 0~1，0 表示未在蓄力。

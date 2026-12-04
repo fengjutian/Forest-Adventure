@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="AudioSfx" format=3]
+
+[ext_resource type="Script" path="res://scripts/audio/audio_sfx.gd" id="1_sgmew"]
+[ext_resource type="AudioStream" path="res://assets/generated/audio/sfx/land_thud.wav" id="2_prq8y"]
+
+[resource]
+script = ExtResource("1_sgmew")
+sfx_id = &"land_thud"
+stream = ExtResource("2_prq8y")
+volume_db = -9.600000000000001
+spatial = false
+pitch_variation = 0.06

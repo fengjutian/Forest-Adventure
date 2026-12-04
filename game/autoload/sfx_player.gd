@@ -29,6 +29,11 @@ const VOICE_COUNT := 8
 const SPATIAL_VOICE_COUNT := 8
 ## 同时最多有几个循环通道（弓弦、破空）。
 const MAX_LOOP_CHANNELS := 8
+## 脚步最轻时的音量比例。力度 0 也不该完全没声音——
+## 站定前迈出的最后半步是很轻的，但完全静音会显得「没走到」。
+const FOOTSTEP_MIN_SCALE := 0.45
+## 落地最轻时的音量比例。轻轻落地本来就没多大动静。
+const LAND_MIN_SCALE := 0.5
 
 ## 命中面材质 → 音效 id。**箭命中什么材质，就响什么声音**
 ## （docs/archery-and-realism.md §4 P0-1 / P0-2）。
@@ -40,6 +45,22 @@ const SURFACE_SFX := {
 	&"water": &"hit_water",
 	&"enemy": &"hit_enemy",
 }
+
+## 脚下表面材质 → 脚步音效 id。**箭命中与脚步踩是两种声音**：
+## 箭扎进土里是一声噗，脚步踩在土上是沙沙。
+##
+## 键与 `SURFACE_SFX` 是同一套材质（同一份 `arrow_surface` 元数据）。
+const FOOTSTEP_SFX := {
+	&"soil": &"step_soil",
+	&"wood": &"step_wood",
+	&"stone": &"step_stone",
+	&"metal": &"step_metal",
+	&"water": &"step_water",
+}
+
+## 落地的声音。**不分材质**：落地是整个身体砸下去，
+## 材质那点差别被冲击声盖住了，硬要分只会多出一堆没人听得出的音效。
+const LAND_SFX := &"land_thud"
 
 var _bank: Dictionary = {}                       # sfx_id → AudioSfx
 var _voices: Array[AudioStreamPlayer] = []
@@ -123,6 +144,14 @@ func _connect_signals() -> void:
 	# 位置也一起带过来——命中音该从命中点传来，不是从玩家耳边。
 	if not EventBus.arrow_impact.is_connected(_on_arrow_impact):
 		EventBus.arrow_impact.connect(_on_arrow_impact)
+
+	# **脚步踩什么材质，就响什么声音**。
+	# 这两条是玩家**自己**的声音，所以不走空间音源：
+	# 空间音源会让脚步声随着离玩家的距离衰减，而它本来就来自脚下。
+	if not EventBus.player_footstep.is_connected(_on_player_footstep):
+		EventBus.player_footstep.connect(_on_player_footstep)
+	if not EventBus.player_landed.is_connected(_on_player_landed):
+		EventBus.player_landed.connect(_on_player_landed)
 
 
 # ---------------------------------------------------------------- 播放
@@ -285,6 +314,19 @@ func _on_arrow_impact(surface: StringName, position: Vector3) -> void:
 	if sfx_id == &"":
 		return
 	play_at(sfx_id, position)
+
+
+## 踩了一步。力度越低声音越小——蹲着走就该比走着轻。
+func _on_player_footstep(surface: StringName, _position: Vector3, intensity: float) -> void:
+	var sfx_id: StringName = FOOTSTEP_SFX.get(surface, &"")
+	if sfx_id == &"":
+		return
+	play(sfx_id, lerpf(FOOTSTEP_MIN_SCALE, 1.0, clampf(intensity, 0.0, 1.0)))
+
+
+## 落地。冲击越强声音越大。
+func _on_player_landed(_surface: StringName, _position: Vector3, impact: float) -> void:
+	play(LAND_SFX, lerpf(LAND_MIN_SCALE, 1.0, clampf(impact, 0.0, 1.0)))
 
 
 func _next_voice() -> AudioStreamPlayer:

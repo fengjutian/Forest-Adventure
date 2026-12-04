@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="AudioSfx" format=3]
+
+[ext_resource type="Script" path="res://scripts/audio/audio_sfx.gd" id="1_ykqa5"]
+[ext_resource type="AudioStream" path="res://assets/generated/audio/sfx/step_water.wav" id="2_r53b4"]
+
+[resource]
+script = ExtResource("1_ykqa5")
+sfx_id = &"step_water"
+stream = ExtResource("2_r53b4")
+volume_db = -14.600000000000001
+spatial = false
+pitch_variation = 0.1
