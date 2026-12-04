@@ -1,12 +1,14 @@
 # 环境声与音频
 
-- 文档版本：V1.1
+- 文档版本：V1.2
 - 适用阶段：M4 内容替换与打磨
 - 覆盖：环境声层与交互音效层的结构、音源来源、分区表、运行时行为、校验手段
 - 对应的计划项：`development-plan.md` §7 第 12 项（B1 音频内容落地）
 - 依据：`first-scene-design.md` §9.2（各场景的声音）、§12（声音帮助导航）；`technical-design.md` §4.1
 - V1.1 变化：新增**交互音效层**（§2.2、§3.2、§5）——弓箭、命中分级、狼与守护者的叫声已落地；
-  一次性音按**峰值**补偿，与分区表的 RMS 补偿是两条规则（§3.2）；脚步音效仍未做（§9）
+  一次性音按**峰值**补偿，与分区表的 RMS 补偿是两条规则（§3.2）
+- V1.2 变化：补上**脚步与落地**（§5.5）——先有脚步事件系统，再有按材质的脚步音；
+  表面材质改成箭与脚步**共用一份事实源**（§5.5）
 
 ---
 
@@ -19,9 +21,10 @@
 | 环境声播放器与接线（分区、天气、昼夜、交叉淡化、空间音源） | 已实现 |
 | 环境声音轨素材（11 层程序化合成） | 已产出，可直接听 |
 | 交互音效运行时（声音池、循环通道、材质 → 音效映射） | 已实现 |
-| 交互音效素材（15 条：弓 4 / 箭 1 / 命中 6 / 狼 3 / 守护者 2） | 已产出，可直接听 |
+| 交互音效素材（21 条：弓 4 / 箭 1 / 命中 6 / 狼 3 / 守护者 2 / 脚步 5 / 落地 1） | 已产出，可直接听 |
+| 脚步事件系统（步幅、落地、脚下材质） | 已实现 |
 | 音源可替换的接口 | 已实现（换素材库不用改脚本） |
-| 脚步音效、角色语音、音乐 | **没做**（脚步卡在「没有事件系统」，见 §9） |
+| 角色语音、音乐 | **没做**（见 §9） |
 | 音轨来源（自制 / 素材库 / AI 生成） | **待裁决**（见 §10） |
 
 环境声这一层此前是空转的：`world_audio.gd` 是个 22 行的空壳（硬切两个分区、没有子播放器、
@@ -165,6 +168,12 @@ volume_db = artistic_db − manifest.rms_db
 | `wolf_death` | 狼死亡 | 死亡 | 否 | 是 |
 | `guardian_hurt` | 守护者受击 | 受伤 | 否 | 是 |
 | `guardian_death` | 守护者死亡 | 死亡 | 否 | 是 |
+| `step_soil` | 踩在泥土/草地上 | 走路，脚步 | 否 | 否 |
+| `step_wood` | 踩在木板上 | 走路，脚步 | 否 | 否 |
+| `step_stone` | 踩在石头上 | 走路，脚步 | 否 | 否 |
+| `step_metal` | 踩在金属上 | 走路，脚步 | 否 | 否 |
+| `step_water` | 踩进水里 | 走路，脚步 | 否 | 否 |
+| `land_thud` | 落地 | 从半空落下来 | 否 | 否 |
 
 **一次性音按峰值补偿，不按 RMS**——这是它与环境声最要紧的一条区别：
 
@@ -305,6 +314,7 @@ volume_db = artistic_db − 20·log10(manifest.peak)
 | `game/scripts/combat/enemy_base.gd` | `_set_state` 进 SUSPICIOUS 时叫一声；`apply_damage` 受伤叫；`_die` 死叫。三个 id 都是**可覆盖的钩子**（`alert_sfx_id()` / `hurt_sfx_id()` / `death_sfx_id()`） |
 | `game/scripts/combat/wolf_enemy.gd` | 覆盖成 `wolf_howl` / `wolf_hurt` / `wolf_death` |
 | `game/scripts/combat/guardian_enemy.gd` | 覆盖成（无嚎叫）/ `guardian_hurt` / `guardian_death` |
+| `game/scripts/gameplay/player.gd` | 走够一个步幅发一次脚步；落地发一次落地。材质由脚下的射线读出（见 §5.5） |
 
 **狼嚎绑在「察觉玩家」那一刻**（进入 SUSPICIOUS）：嚎叫是给玩家的信号，
 比头顶冒一个感叹号有用。
@@ -316,6 +326,72 @@ volume_db = artistic_db − 20·log10(manifest.peak)
 音频层的 `SURFACE_SFX` 表把材质映射到音效 id（`soil/wood/stone/metal/water/enemy`）。
 映射放在**音频层**而不是游戏逻辑里——游戏逻辑只知道「箭打中了木头」，
 「木头该响什么声音」是混音的事。
+
+### 5.5 脚步与落地
+
+脚步这一层之前是**没有事件源**的：`Player.footstep_detector`（RayCast3D）接了线，
+但仓库里没有任何东西发「踩了一步」——没有事件就没有订阅者，
+「按地表材质」也就无从谈起。所以这一步是先补事件系统，再补音效。
+
+#### 谁在发事件
+
+| 事件 | 参数 | 什么时候发 |
+|---|---|---|
+| `EventBus.player_footstep` | 表面材质、位置、力度 0~1 | 走够一个步幅 |
+| `EventBus.player_landed` | 表面材质、位置、冲击 0~1 | 从半空落到地上 |
+
+**「什么时候算一步」由玩家决定，不由音频层决定**：
+玩家按**走过的距离**累积，跨过一个步幅（2.0 m）就发一次。
+音频层只管「这一步听起来该是什么声音」。
+
+**为什么按距离而不是按时间**：按时间的话，蹲行和冲刺的步频一样，
+听着像滑步。按距离则步长固定、步频跟着速度走——
+
+| 状态 | 速度 | 步频 |
+|---|---|---|
+| 蹲行 | 2.2 m/s | 1.1 步/秒 |
+| 走路 | 4.5 m/s | 2.25 步/秒 |
+| 冲刺 | 7.0 m/s | 3.5 步/秒 |
+
+（**步幅不是按真人 0.7 m 定的**：本项目的走路速度是真人步行的三倍多，
+照搬真人步幅的话脚步会变成机关枪。这里定的是**节奏**，不是步长。）
+
+**力度跟着速度走**：按冲刺速度归一，走路 0.64、冲刺 1.0、蹲行 0.31——
+蹲着走自然就比走着轻，不用额外的特判。
+
+**传送与重生不算走路**：一次移动超过 4 m 就当传送，
+凭空一声「咔」只会让人以为踩到了什么。
+
+#### 脚下是什么材质
+
+`FootstepDetector` 那条向下的射线打到碰撞体，读它的 `arrow_surface` 元数据。
+
+**箭与脚步共用这一份事实源**（`game/scripts/world/surface_type.gd`）：
+地面上是什么材质只声明一次。两边各写一套判定的话，
+「木头」迟早在一边是 `wood`、另一边是 `timber`。
+
+> 元数据键名沿用 `arrow_surface`：它已经入库，闸门
+> （`tools/check_arrow_surfaces.py`）也在读它。改名要连带动那个闸门和一堆场景，
+> 而改名并不带来任何功能上的好处——**这是个已知的命名 wart，不是设计**。
+
+射线打不到东西时按泥土算（地形就是泥土）。
+
+#### 声音
+
+| 材质 | 音效 | 备注 |
+|---|---|---|
+| `soil` | `step_soil` | 闷闷的沙沙 |
+| `wood` | `step_wood` | 空心的咚 |
+| `stone` | `step_stone` | 硬而脆的嗒 |
+| `metal` | `step_metal` | 带余响的金属响 |
+| `water` | `step_water` | 溅水 |
+| 落地（不分材质） | `land_thud` | 身体砸下去的一声闷响 |
+
+**脚步与落地都不走空间音源**：它们是玩家**自己**的声音。
+空间音源会让脚步声随离玩家的距离衰减，而它本来就来自脚下。
+
+**落地不分材质**：落地是整个身体砸下去，材质那点差别被冲击声盖住了，
+硬要分只会多出一堆没人听得出的音效。
 
 ---
 
@@ -372,15 +448,21 @@ python tools\audio_synth.py --manifest-only
 # 校验清单与文件（sha256 + 循环接缝）
 python tools\audio_synth.py --check
 
-# 生成 / 重建分区资源
+# **先导入一次**：新合成的 wav 还没有 .import 文件，
+# 预设修正脚本改的就是 .import 里的 [params]
 & $env:GODOT_EXE --headless --path game --import
+
+# 修正导入预设（PCM 无损；循环音开循环、一次性音关循环）
+python tools\fix_audio_import_presets.py
+
+# **再导入一次**：.sample 要按改过的预设重新生成
+& $env:GODOT_EXE --headless --path game --import
+
+# 生成 / 重建分区资源
 & $env:GODOT_EXE --headless --path game --script res://tools/build_audio_zones.gd
 
 # 生成 / 重建音效资源
 & $env:GODOT_EXE --headless --path game --script res://tools/build_audio_sfx.gd
-
-# 修正新音效的导入预设（PCM 无损；循环音开循环、一次性音关循环）
-python tools\fix_audio_import_presets.py
 
 # 两道音频校验
 python tools\check_audio_assets.py
@@ -389,6 +471,11 @@ python tools\check_audio_assets.py
 # 冒烟测试（音频接线在里头）
 & $env:GODOT_EXE --headless --path game res://tests/test_smoke.tscn
 ```
+
+> **顺序不能颠倒**：预设修正脚本改的是 `.import` 文件里的 `[params]`，
+> 没有 `.import` 它就报「先跑一次 godot --import」；
+> 而改完预设必须**再导入一次**，`.sample` 才会按新预设生成。
+> 少了第二次导入，播出来的波形就不是校验器量过的那条。
 
 ---
 
@@ -400,7 +487,7 @@ python tools\check_audio_assets.py
 |---|---|---|---|
 | 文件级 | `tools/check_audio_assets.py` | 素材不在了 / 被换过 / 接缝会咔 / 循环被关了 / 用了有损压缩 / 分区引用了不存在的层 / 素材没人用 / 同一个层 id 被两个分区声明 / **一次性音缺素材 / 音效表引用不存在的素材 / 一次性音没关循环 / 音效资源缺失或多余** | CI（python job） |
 | 资源级 | `game/tools/validate_audio.gd` | 分区表与生成的 `.tres` 对不上 / 响度补偿没跟上素材 / 素材的循环区间不对 / 目录里有表外的残留 `.tres` / **音效表与音效资源对不上 / 一次性音的峰值补偿算错** | CI（verify job，导入之后） |
-| 运行时 | `game/tests/test_smoke.gd` 的 `_test_audio` / `_test_sfx` | 每一层有没有素材 / 在不在循环 / 分区切换 / 天气 / 昼夜 / 空间音源定位 / 交叉淡化 / 主音量 / **音效库完整 / 命中按材质发音 / 循环通道起停 / 弓与敌人的接线** | CI（verify job） |
+| 运行时 | `game/tests/test_smoke.gd` 的 `_test_audio` / `_test_sfx` / `_test_footsteps` | 每一层有没有素材 / 在不在循环 / 分区切换 / 天气 / 昼夜 / 空间音源定位 / 交叉淡化 / 主音量 / **音效库完整 / 命中按材质发音 / 循环通道起停 / 弓与敌人的接线 / 走起来有脚步声且按材质发音 / 落地有声 / 脚步数与步幅对得上** | CI（verify job） |
 
 三道都配了**负例**：把该坏的东西弄坏，断言它确实被报出来。
 只断言「仓库里通过」是不够的——那样的话，一个因为笔误而静默失效的检查和「检查器有效」看起来一模一样。
@@ -437,10 +524,10 @@ python tools\check_audio_assets.py
 
 1. **音轨来源未裁决。** 程序化合成是「先顶上」，不是结论。
    换素材库时按 §10 走，接口是通的。
-2. **脚步音效没做，而且卡的不只是「少两条音效」。**
-   `Player.footstep_detector`（RayCast3D）接了线，但仓库里**没有任何脚步事件系统**——
-   没有事件就没有订阅者，「按地表材质」得先有事件源。这不是加两条音效的事，所以本轮明确排除。
-   角色语音与音乐同样没做。
+2. **脚步只认「脚下那块碰撞体」。** 溪流平时**没有碰撞体**（箭打过去也是落在河床上），
+   只有涨水的涉水点才有，所以水声脚步实际上很少触发；
+   草地与泥土也是同一条音——地形统一按泥土算。
+   材质表是手写的（`SfxPlayer.FOOTSTEP_SFX`），新增材质必须同时改表。
 3. **一次性音的响度补偿依赖 manifest 的 `peak` 字段。**
    峰值补偿比 RMS 安全（不会推爆），但也意味着**不同素材之间的响度一致性更弱**——
    换素材库音轨时必须重跑 `--add` 让它重算峰值，否则补偿还按旧峰值算。
@@ -449,12 +536,16 @@ python tools\check_audio_assets.py
 5. **空间音源没有遮挡。** 隔着树林听水声不会变闷，只有距离衰减。
 6. **响度用的不是 LUFS。** 环境声按 RMS 补偿、一次性音按**峰值**补偿——
    两者都不是 LUFS。对持续性的环境声 RMS 够用；对短促的音效，按峰值比按 RMS 更贴近听感（§3.2）。
-7. **命中材质的映射是手写表**（`SfxPlayer.SURFACE_SFX`）。
+7. **命中与踩踏的材质映射都是手写表**（`SfxPlayer.SURFACE_SFX` / `FOOTSTEP_SFX`）。
    新增一种可命中的材质时，**必须同时改表**，否则命中没有声音。
    这是刻意的：不想靠字符串猜测音效该是什么。
-8. **仓库体积增加约 8.7 MB**（环境声 11 × 8 秒 + 一次性音 15 条，44.1 kHz 单声道 16 bit）。
-9. **两条音频总线都是运行时建的**（`Ambient` / `Sfx`），没有落成 `default_bus_layout.tres`。
+8. **表面材质的元数据键名还叫 `arrow_surface`**，尽管箭与脚步都在用（§5.5）。
+   这是个**已知的命名 wart**，不是设计；改名要连带动那个闸门和一堆场景。
+9. **仓库体积增加约 8.7 MB**（环境声 11 × 8 秒 + 一次性音 21 条，44.1 kHz 单声道 16 bit）。
+10. **两条音频总线都是运行时建的**（`Ambient` / `Sfx`），没有落成 `default_bus_layout.tres`。
    好处是不用动总线布局；代价是编辑器里看不到这两条总线。
+11. **角色语音与音乐还没有。** 狼嚎与守护者的叫声是**战斗语音**，
+   不是对白系统——那需要文本、字幕与说话人调度，是另一件事。
 
 ---
 
@@ -516,7 +607,7 @@ python tools\audio_synth.py --add game\assets\third_party\audio\bow_draw.wav \
 | `tools/audio_synth.py` | 音轨合成、清单维护、`--check`、`--add`、`--oneshot`、`--loop` |
 | `tools/fix_audio_import_presets.py` | 按清单修正导入预设（PCM 无损 / 循环音开循环 / 一次性音关循环） |
 | `game/assets/generated/audio/` | 11 个环境声音轨 + `manifest.json` |
-| `game/assets/generated/audio/sfx/` | 15 个一次性音轨 |
+| `game/assets/generated/audio/sfx/` | 21 个一次性音轨 |
 | `game/resources/audio/zones/zones.json` | 分区表（唯一事实源） |
 | `game/resources/audio/zones/*.tres` | 生成的分区资源（入库） |
 | `game/resources/audio/sfx/sfx.json` | 音效混音表（唯一事实源） |
@@ -526,6 +617,8 @@ python tools\audio_synth.py --add game\assets\third_party\audio\bow_draw.wav \
 | `game/scripts/audio/audio_channel.gd` | 一条正在播放的层（运行时状态） |
 | `game/scripts/audio/audio_sfx.gd` | 一条交互音效的声明（Resource） |
 | `game/scripts/world/world_audio.gd` | 运行时：分区 × 条件 × 交叉淡化 |
+| `game/scripts/world/surface_type.gd` | 表面材质的事实源（箭与脚步共用同一份元数据） |
+| `game/scripts/gameplay/player.gd` | 脚步事件源：步幅累积、落地、脚下材质 |
 | `game/autoload/sfx_player.gd` | 运行时：声音池 × 循环通道 × 材质映射 |
 | `game/tools/build_audio_zones.gd` | 分区资源生成器 |
 | `game/tools/build_audio_sfx.gd` | 音效资源生成器 |

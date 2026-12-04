@@ -133,3 +133,4 @@ python -m pytest tools -q
 | 2026-11-21 | 完成 T8：视觉回归门禁（固定 1280×720 抓图 + 基线入库 + 逐像素比对） | 基线自比 0.00%；调亮 25% 后 changed 99.70%、退出码 1 |
 | 2026-11-29 | 登记 B8（素材与用法解耦）与 C10（一份事实源 + 生成的资源 + 分级校验），落地音频环境声层 | `python tools/check_audio_assets.py` 退出码 0；`validate_audio.gd` 退出码 0；音频校验负例 17 条全过；冒烟含音频 622 项 / 0 失败 |
 | 2026-12-03 | 落地交互音效层（B8 / C10 扩展）：15 条一次性音、`sfx.json` 混音表、`Sfx` autoload 运行时、命中按材质分级、狼与守护者叫声；文件级闸门扩到一次性音并补齐负例 | `python tools/check_audio_assets.py` 退出码 0；`validate_audio.gd` 退出码 0；`python -m pytest tools -q` 全绿；冒烟含音效断言全绿 |
+| 2026-12-04 | 补上脚步：先建脚步事件系统（步幅累积 + 落地 + 脚下材质），再补 6 条音效；表面材质改成箭与脚步共用一份事实源（`surface_type.gd`） | `python tools/check_audio_assets.py` 退出码 0；`validate_audio.gd` 退出码 0；冒烟含脚步断言全绿 |
