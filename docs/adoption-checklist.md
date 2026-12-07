@@ -86,7 +86,7 @@
 | T1 | 修碰撞队列死锁：`_refresh()` 清队列时复位全部 `collision_pending` | A4 | `game/scripts/world/chunked_world.gd` | ✅ 变异验证：移除修复后冒烟报「孤儿区块 9 块」、退出码 1 |
 | T2 | 修接缝重复候选格：候选格按**格心归属**取半开区间，树与地被两处都改 | A5 | `game/scripts/world/world_chunk.gd` | ✅ 变异验证：恢复闭区间后 128 条边界断言全红 |
 | T3 | 预算闸门接线：构建完成、安装之前跑 `check_budget`，超预算抛 `BuildError`，不覆盖旧产物 | B2 | `lib/build.py`、`tests/test_build.py` | ✅ 新增 2 个不依赖 Blender 的用例（超预算 / 预算内） |
-| T4 | 视觉对照加阈值：`quality_diff.py` 支持 `--fail-over` 与 `--baseline`，超阈值退出码 1 | C4 | `tools/quality_diff.py`、`tools/tests/test_quality_diff.py` | ✅ 14 个用例：0/1/2 出口、尺寸不一致的跳过、档位过滤、uint8 回绕，外加**文档与抓图命令的一致性**（阈值必须等于 `DEFAULT_FAIL_OVER_PCT`、抓图命令处处带 `--disable-vsync`） |
+| T4 | 视觉对照加阈值：`quality_diff.py` 支持 `--fail-over` 与 `--baseline`，超阈值退出码 1 | C4 | `tools/quality_diff.py`、`tools/tests/test_quality_diff.py` | ✅ 16 个用例：0/1/2 出口、尺寸不一致的跳过、档位过滤、uint8 回绕；**文档与抓图命令的一致性**（阈值必须等于 `DEFAULT_FAIL_OVER_PCT`、抓图命令处处带 `--disable-vsync`）；**对着真基线做负例**（整体右移 1 像素必须被抓到，5.48%/5.72%）；自比 0.00% |
 | T5 | 契约测试补文档侧：解析 `forest-pipeline-spec.md` §4.1 的键表（含区间展开），与 `ASSET_KEYS` 比对 | B6 | `tests/test_asset_keys.py` | ✅ 新增 3 个用例：键表、接缝列、变体数 |
 | T6 | 区块改动按世界种子归属：`set_world_seed()` 换种子即作废旧世界改动，单块可撤销 | A2 | `game/autoload/game_state.gd`、`chunked_world.gd` | ✅ 新增 `_test_world_seed_scoping`（5 条断言）；变异验证：去掉清理逻辑后只挂「换种子后丢弃」这一条、退出码 1 |
 | T7 | 材质/纹理预算接通：从 GLB 的 JSON chunk 实测统计，不再写死 0 | B2 | `lib/glb.py`、`lib/build.py`、`tests/test_glb.py` | ✅ 新增 8 个 GLB 解析用例 + 3 个构建用例（含「超材质预算即失败」） |

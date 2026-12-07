@@ -177,3 +177,47 @@ def test_capture_script_reports_vsync_and_hides_live_readout() -> None:
     text = _repo_text("game/tests/capture_quality.gd")
     assert "window_get_vsync_mode()" in text
     assert "debug_overlay.visible = false" in text
+
+
+# ---------------------------------------------------------------- 对着真基线的负例
+#
+# 上面那些用例证明的是**退出码逻辑**；
+# 下面两条证明的是**这套度量在真实画面上够灵**——拿入库基线本身做变异。
+
+
+def test_real_baseline_matches_itself(tmp_path: Path) -> None:
+    """基线与基线自己比：0.00%，退出码 0。"""
+    names = sorted(p.name for p in quality_diff.DEFAULT_REFERENCE.glob("*.png"))
+    assert names, "没有入库基线，视觉门禁无从谈起"
+    reference = tmp_path / "reference"
+    current = tmp_path / "current"
+    reference.mkdir()
+    current.mkdir()
+    for name in names:
+        Image.open(quality_diff.DEFAULT_REFERENCE / name).convert("RGB").save(reference / name)
+        Image.open(quality_diff.DEFAULT_REFERENCE / name).convert("RGB").save(current / name)
+    assert quality_diff.main(_args(reference, current)) == 0
+
+
+def test_real_baseline_detects_a_one_pixel_shift(tmp_path: Path) -> None:
+    """把真基线整体右移 1 像素，闸门必须失败。
+
+    「相机动了一个像素」是最小的真实变化：实测 5.48% / 5.72%，
+    远在阈值之上。这一条证明闸门抓得住它——
+    只用合成小图的话，测的只是退出码分支，抓不到「这套度量灵不灵」。
+    """
+    names = sorted(p.name for p in quality_diff.DEFAULT_REFERENCE.glob("*.png"))
+    assert names, "没有入库基线，视觉门禁无从谈起"
+    reference = tmp_path / "reference"
+    current = tmp_path / "current"
+    reference.mkdir()
+    current.mkdir()
+    for name in names:
+        source = Image.open(quality_diff.DEFAULT_REFERENCE / name).convert("RGB")
+        source.save(reference / name)
+        arr = np.array(source, dtype=np.uint8)
+        arr[:, 1:] = arr[:, :-1]
+        Image.fromarray(arr).save(current / name)
+    assert quality_diff.main(
+        _args(reference, current, "--fail-over", str(quality_diff.DEFAULT_FAIL_OVER_PCT))
+    ) == 1
