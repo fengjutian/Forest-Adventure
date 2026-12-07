@@ -1,0 +1,38 @@
+{
+  "schema": "world-regions/1",
+  "note": "生态区表（单一事实源）。`game/tools/build_world_regions.gd` 读它生成 `res://resources/regions/*.tres`，`tools/check_world_regions.py` 与 `game/tools/validate_world_regions.gd` 读**同一份**文件做校验——区表不会「代码里一份、校验器里另一份」。区域是按世界坐标的**南北向带**划分的：主山脊（z = -340）把 1 km 见方的图分成两半，北边越岭是雾林。",
+  "regions": [
+    {
+      "id": "pine_valley",
+      "display_name": "松木林",
+      "z_min": -400.0,
+      "z_max": 512.0,
+      "visibility_cap": 0.0,
+      "vegetation_density": 0.72,
+      "birch_ratio": 0.22,
+      "snag_ratio": 0.07,
+      "deadwood_ratio": 0.012,
+      "ground_tint": [0.19, 0.29, 0.15],
+      "ground_tint_amount": 0.0,
+      "threat_multiplier": 1.0,
+      "gate_flag": "",
+      "gate_message": ""
+    },
+    {
+      "id": "fog_forest",
+      "display_name": "雾林",
+      "z_min": -512.0,
+      "z_max": -400.0,
+      "visibility_cap": 70.0,
+      "vegetation_density": 0.88,
+      "birch_ratio": 0.42,
+      "snag_ratio": 0.16,
+      "deadwood_ratio": 0.05,
+      "ground_tint": [0.17, 0.22, 0.2],
+      "ground_tint_amount": 0.35,
+      "threat_multiplier": 1.8,
+      "gate_flag": "fog_forest_open",
+      "gate_message": "岭上的装置还没响，北面的雾进不去。"
+    }
+  ]
+}

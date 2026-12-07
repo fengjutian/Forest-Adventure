@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="RegionDefinition" format=3]
+
+[ext_resource type="Script" path="res://scripts/world/region_definition.gd" id="1_region"]
+
+[resource]
+script = ExtResource("1_region")
+id = &"fog_forest"
+display_name = "雾林"
+z_min = -512.0
+z_max = -400.0
+visibility_cap = 70.0
+vegetation_density = 0.88
+birch_ratio = 0.42
+snag_ratio = 0.16
+deadwood_ratio = 0.05
+ground_tint = Color(0.17, 0.22, 0.2, 1)
+ground_tint_amount = 0.35
+threat_multiplier = 1.8
+gate_flag = &"fog_forest_open"
+gate_message = "岭上的装置还没响，北面的雾进不去。"

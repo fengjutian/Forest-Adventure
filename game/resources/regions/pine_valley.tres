@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="RegionDefinition" format=3]
+
+[ext_resource type="Script" path="res://scripts/world/region_definition.gd" id="1_region"]
+
+[resource]
+script = ExtResource("1_region")
+id = &"pine_valley"
+display_name = "松木林"
+z_min = -400.0
+z_max = 512.0
