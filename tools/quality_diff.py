@@ -14,7 +14,7 @@
 用法::
 
     python tools/quality_diff.py                       # 只报告
-    python tools/quality_diff.py --fail-over 1.0       # 超过 1% 像素变化即失败
+    python tools/quality_diff.py --fail-over 2.5       # 超过 2.5% 像素变化即失败
     python tools/quality_diff.py --tiers q2_ssao --json
 
 退出码：0 全部在阈值内（或未设阈值）；1 有图超阈值；2 没有可比对的图。
@@ -36,6 +36,21 @@ DEFAULT_CURRENT = ROOT / "build" / "screenshots" / "quality"
 
 #: 单像素差异超过这个值才算「变了」，滤掉压缩噪声与一档内的细微抖动
 PIXEL_THRESHOLD = 6
+
+#: 本机跑视觉门禁时用的面积阈值（%）。数字是量出来的，不是拍的：
+#:
+#: - **噪声底**（同一份代码、同一条抓图命令）：机器空闲时 0.07%～0.22%；
+#:   机器有负载时（旁边还跑着别的活）实测涨到 1.00%～1.46%。
+#:   根因是 SSAO 每帧的随机采样：树冠、草叶这些细边的着色每次都不同
+#:   （本仓库 `game/tests/capture_bow.gd` 早就写着这一点）。
+#: - **真变化**（画面确实变了）：整体右移 1 像素就有 5.48%，
+#:   高斯模糊 4.84%，亮度 +25% 是 99.96%。
+#:
+#: 2.5% 落在两者之间：比最坏噪声底高 1.7 倍，比最小的真实变化低 2.2 倍。
+#: 想要更严的阈值，先把抓图环境变安静（见 docs/quality-tiers.md §8），
+#: 而不是把阈值压到噪声底上——那道闸门一旦开始误报，就会被人无视。
+#: **抓图命令必须与录基线时完全一致**（``--disable-vsync``），否则噪声底会涨到 2%~3%。
+DEFAULT_FAIL_OVER_PCT = 2.5
 
 
 def _load(directory: Path, name: str) -> np.ndarray:
