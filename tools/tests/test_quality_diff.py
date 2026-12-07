@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -110,3 +111,69 @@ def test_tier_names_with_underscores_are_split_at_last_underscore(
     results = quality_diff.compare(reference, current)
     assert {r["tier"] for r in results} == {"q2_ssao"}
     assert {r["view"] for r in results} == {"camp", "path"}
+
+
+# ---------------------------------------------------------------- 文档与命令的一致性
+#
+# 2026-12-07 的教训：那道闸门一直报红，根因不是画面变了，
+# 而是**抓图命令**与录基线时不一致（一个开着垂直同步、一个自由跑）。
+# 阈值和抓图命令都是「写下来就会漂」的东西，所以在这里钉住。
+
+
+def _repo_text(relative: str) -> str:
+    return (quality_diff.ROOT / relative).read_text(encoding="utf-8")
+
+
+def test_documented_threshold_matches_constant() -> None:
+    """文档里写的 --fail-over 必须是 quality_diff.DEFAULT_FAIL_OVER_PCT。
+
+    阈值散落在 README、文档、CI 里各写一遍，迟早会写成三个数。
+    """
+    expected = quality_diff.DEFAULT_FAIL_OVER_PCT
+    documents = [
+        "README.md",
+        "docs/quality-tiers.md",
+        "docs/adoption-checklist.md",
+    ]
+    for name in documents:
+        text = _repo_text(name)
+        found = re.findall(r"--fail-over\s+([0-9.]+)", text)
+        assert found, f"{name} 里没有 --fail-over 的写法"
+        for value in found:
+            assert float(value) == expected, (
+                f"{name} 里的 --fail-over {value} 与常量 {expected} 不一致"
+            )
+
+
+def test_capture_command_is_the_same_everywhere() -> None:
+    """抓图命令必须处处带 --disable-vsync。
+
+    开着垂直同步抓的图与基线差 2%~3%，足够把闸门变成假警报。
+    """
+    targets = [
+        "README.md",
+        ".github/workflows/ci.yml",
+        "game/tests/capture_quality.gd",
+    ]
+    for name in targets:
+        text = _repo_text(name)
+        assert "capture_quality.tscn" in text, f"{name} 里没有抓图命令"
+        for line in text.splitlines():
+            if "capture_quality.tscn" not in line:
+                continue
+            # 只看命令行本身：文档里的散文说明不算
+            if "--path" in line or "--quit-after" in line or "godot" in line.lower():
+                assert "--disable-vsync" in line, (
+                    f"{name} 的抓图命令少了 --disable-vsync：{line.strip()}"
+                )
+
+
+def test_capture_script_reports_vsync_and_hides_live_readout() -> None:
+    """抓图脚本必须问显示端的垂直同步状态，并藏掉实时 FPS 读数。
+
+    实时 FPS 每次跑都不一样，混进像素比对只会把
+    「画面变了」和「帧率读数变了」搅在一起。
+    """
+    text = _repo_text("game/tests/capture_quality.gd")
+    assert "window_get_vsync_mode()" in text
+    assert "debug_overlay.visible = false" in text

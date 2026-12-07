@@ -1,12 +1,29 @@
 extends Node
 ## 画质档位对比截图 + 帧时间测量。
 ##
-## 用法：godot --disable-vsync --path game res://tests/capture_quality.tscn
+## 这份脚本干两件事：**出图**（进视觉门禁的像素基线）与**测帧时间**（各档位真实开销）。
+## 两件事用**同一条命令**，因为它们要的都是「不被刷新率篡改」的帧时长：
+##
+##   godot --disable-vsync --path game res://tests/capture_quality.tscn
+##
+## **为什么必须带 `--disable-vsync`**：
+##
+## - 测帧时间：垂直同步开着时，所有档位都被刷新率压平成同一个 16.6 ms，
+##   看不出真实开销（见 docs/quality-tiers.md §7.4）。
+## - 出图：开着垂直同步抓的图，与自由跑抓的**同一份代码**差 2%~3%
+##   （2026-12-07 实测 2.19%~3.10%）——差异全落在树枝、草叶、人物轮廓这些细边上。
+##   原因是帧时长被钉成固定值时「跑满 N 帧」对应的时间点每次都一样，
+##   TIME 驱动的动画（草木摇曳、火焰摇曳）落在同一个相位上；
+##   自由跑时帧时长随负载浮动，累计时间飘了几十毫秒，动画就摆到了不同角度。
+##   所以**基线和本次抓图必须是同一条命令**，否则闸门会把帧节奏差当成画面坏了。
+##
+## 脚本会打印 `CAPTURE vsync=on/off`；垂直同步开着时**不打印帧时间数字**
+## （那是刷新率，不是渲染开销）。
+##
 ## 输出：build/screenshots/quality/<档位>_<机位>.png
 ##
 ## 每个档位都从同一机位、同一时间点取景，档位之间只有渲染参数不同，
-## 于是可以直接把两张图叠在一起看差异。测量帧时间时关掉垂直同步，
-## 否则所有档位都会被 60 FPS 的刷新率压平，看不出真实开销。
+## 于是可以直接把两张图叠在一起看差异。
 
 const OUT_DIR := "res://../build/screenshots/quality"
 
@@ -54,9 +71,18 @@ var _world: ChunkedWorld
 var _environment: Environment
 var _sun: DirectionalLight3D
 var _current_tier: String = ""
+## 垂直同步是否开着。开着时帧时间会被刷新率钉平，数字无效。
+var _vsync_enabled: bool = false
 
 
 func _ready() -> void:
+	# 垂直同步开着时，帧时间会被刷新率钉平（60 Hz 屏上全是 16.6 ms），
+	# 这种数字拿来比档位是自欺欺人。命令行的 --disable-vsync
+	# 只改显示端、项目设置仍然是「开」，所以只能问显示端本身。
+	_vsync_enabled = DisplayServer.get_name() != "headless" \
+		and DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED
+	print("CAPTURE vsync=%s（垂直同步开启时帧时间无效，只出图）" % ("on" if _vsync_enabled else "off"))
+
 	# 先钉窗口尺寸，再等几帧让 viewport 按新尺寸重建
 	get_window().size = CAPTURE_SIZE
 	await get_tree().process_frame
@@ -91,6 +117,11 @@ func _ready() -> void:
 	var hud := get_node_or_null("Main/UI") as HUD
 	if hud != null:
 		hud.close_controls_hint()
+		# 调试浮层里有**实时 FPS** 和速度读数，每次跑都不一样，
+		# 像素门禁对这种「每次必变的字」没有意义——它只会把
+		# 「画面真变了」和「帧率读数变了」混在一起。
+		# 整个浮层藏掉：它是开发者仪表，不是游戏画面。
+		hud.debug_overlay.visible = false
 
 	# 第一档总要替所有档位付一次着色器编译的钱，先空跑几帧把它摊掉，
 	# 否则测出来的「基线最慢」其实是编译开销，不是渲染开销。
@@ -122,7 +153,12 @@ func _run_tier(tier: Dictionary) -> void:
 	for view in VIEWS:
 		await _capture(view)
 
-	print("TIER %s avg_ms=%.2f fps=%.1f" % [tier["name"], frame_ms, 1000.0 / maxf(frame_ms, 0.001)])
+	# 垂直同步开着时上面的数字是刷新率，不是渲染开销——不印假数据。
+	print("TIER %s avg_ms=%s fps=%s" % [
+			tier["name"],
+			("n/a" if _vsync_enabled else "%.2f" % frame_ms),
+			("n/a" if _vsync_enabled else "%.1f" % (1000.0 / maxf(frame_ms, 0.001))),
+		])
 
 
 func _apply_tier(tier: Dictionary) -> void:

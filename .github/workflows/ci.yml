@@ -216,8 +216,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xvfb libgl1-mesa-dri mesa-vulkan-drivers
 
+      # --disable-vsync：抓图命令必须与录基线时一致。
+      # 垂直同步会把帧时长钉成固定值，TIME 驱动的动画（草木摇曳）落在不同相位上，
+      # 同一份代码能差出 2%~3%——差异全落在树枝、草叶这些细边上。
+      # xvfb 下本来也没有垂直同步，但写出来是为了让命令与本机一致、少一个变量。
       - name: 画质档位截图
-        run: timeout 900 xvfb-run -a "${GODOT_EXE}" --path game res://tests/capture_quality.tscn --quit-after 20000
+        run: timeout 900 xvfb-run -a "${GODOT_EXE}" --disable-vsync --path game res://tests/capture_quality.tscn --quit-after 20000
 
       # 预览图：每个资产键一张，取景是确定的，所以同一个资产每次拍出来一样。
       - name: 预览图
