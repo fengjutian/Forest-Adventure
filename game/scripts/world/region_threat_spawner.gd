@@ -1,0 +1,131 @@
+class_name RegionThreatSpawner
+extends Node3D
+## 区域威胁刷怪器：按区的威胁倍率在玩家所在区额外刷敌人。
+##
+## **基础世界里敌人的摆放是作者手工的**（营地三只狼、涌泉一只守护者）。
+## 这个节点只管区表里写了威胁倍率的区——目前是雾林（1.8 倍）。
+## 倍率 1.0 的区一个都不多刷：松木林的敌人构成是设计好的，不该被程序改掉。
+##
+## 规则：
+## - 只在**玩家当前所在、且已经开放**的区刷。门槛没开的区里没有敌人——
+##   雾林在装置修好之前是"进不去的地方"，不是"有怪的地方"。
+## - 刷在离玩家 40～70 m 的地方：太近会被当场扑倒，太远走半天也遇不上。
+## - 数量 = round(BASE_COUNT × (威胁倍率 − 1))，至少一只。
+## - 离玩家太远的会被回收：雾林有 1 km 见方，不回收的话敌人会越积越多。
+##
+## **这些敌人不入档**（敌人状态整体还不入档，见 analysis-report.html 的 P0），
+## 所以稳定 ID 只要求**彼此不重名**：掉落物的 ID 是从敌人 ID 派生的。
+
+## 基准只数。倍率 1.0 时额外数量为 0，倍率 1.8 时为 round(3 × 0.8) = 2。
+const BASE_COUNT := 3
+## 刷怪距离下限（米）。
+const MIN_SPAWN_DISTANCE := 40.0
+## 刷怪距离上限（米）。
+const MAX_SPAWN_DISTANCE := 70.0
+## 超过这个距离的敌人被回收（米）。
+const DESPAWN_DISTANCE := 180.0
+## 多久检查一次（秒）。
+const CHECK_INTERVAL := 2.0
+## 刷出来的敌人。
+const ENEMY_SCENE := "res://scenes/enemies/wolf.tscn"
+
+## 刷出来的敌人挂在这个分组里，回收时只动自己刷的。
+const SPAWNED_GROUP := &"region_spawned_enemy"
+
+var _timer: float = CHECK_INTERVAL
+## 每只刷出来的敌人的编号。用来派生不重名的稳定 ID。
+var _serial: int = 0
+
+
+func _ready() -> void:
+	add_to_group(&"region_threat_spawner")
+	GameLog.info("区域威胁刷怪器就绪")
+
+
+func _process(delta: float) -> void:
+	_timer -= delta
+	if _timer > 0.0:
+		return
+	_timer = CHECK_INTERVAL
+	_tick()
+
+
+## 某个区的威胁倍率对应额外刷几只。
+##
+## 倍率 1.0（松木林）返回 0：**基础世界的敌人是手工摆的，不该被程序动。**
+static func extra_count(threat_multiplier: float) -> int:
+	if threat_multiplier <= 1.0:
+		return 0
+	return maxi(1, int(round(BASE_COUNT * (threat_multiplier - 1.0))))
+
+
+func _tick() -> void:
+	var player := get_tree().get_first_node_in_group(&"player") as Player
+	if player == null:
+		return
+	_despawn_far(player.global_position)
+
+	var region := RegionMap.region_at_z(player.global_position.z)
+	if region == null or region.threat_multiplier <= 1.0:
+		return
+	# 门槛没开的区里没有敌人：那里现在还进不去。
+	if region.is_gated() and not RegionGate.is_open(region):
+		return
+
+	var wanted := extra_count(region.threat_multiplier)
+	var alive := _count_spawned()
+	if alive >= wanted:
+		return
+	for _i in range(wanted - alive):
+		_spawn(region, player.global_position)
+
+
+## 当前还活着的、由本节点刷出来的敌人。
+func _count_spawned() -> int:
+	var count := 0
+	for node in get_tree().get_nodes_in_group(SPAWNED_GROUP):
+		var enemy := node as EnemyBase
+		if enemy != null and enemy.is_alive():
+			count += 1
+	return count
+
+
+## 把离得太远的回收掉。雾林很大，不回收的话敌人会越积越多。
+func _despawn_far(player_position: Vector3) -> void:
+	for node in get_tree().get_nodes_in_group(SPAWNED_GROUP):
+		var enemy := node as EnemyBase
+		if enemy == null:
+			continue
+		if enemy.global_position.distance_to(player_position) <= DESPAWN_DISTANCE:
+			continue
+		enemy.queue_free()
+
+
+## 在玩家周围的环上刷一只。
+func _spawn(region: RegionDefinition, player_position: Vector3) -> void:
+	var scene := load(ENEMY_SCENE) as PackedScene
+	if scene == null:
+		GameLog.warn("刷怪场景加载失败", {"scene": ENEMY_SCENE})
+		return
+	var enemy := scene.instantiate() as EnemyBase
+	if enemy == null:
+		return
+
+	_serial += 1
+	enemy.stable_id = StringName("%s_enemy_%02d" % [region.id, _serial])
+
+	# 环上取一个点：角度随机，距离在 40～70 m 之间。
+	var angle := randf() * TAU
+	var distance := randf_range(MIN_SPAWN_DISTANCE, MAX_SPAWN_DISTANCE)
+	var target := player_position + Vector3(cos(angle) * distance, 0.0, sin(angle) * distance)
+
+	var terrain := get_tree().get_first_node_in_group(&"terrain") as Node3D
+	if terrain != null and terrain.has_method("height_at"):
+		target.y = float(terrain.call("height_at", target.x, target.z))
+
+	# 先摆好位置再入树：敌人入树时会读自己的位置。
+	enemy.position = target - global_position
+	add_child(enemy)
+	# 入树之后再进分组：分组要在树里才生效。
+	enemy.add_to_group(SPAWNED_GROUP)
+	GameLog.info("区域威胁刷怪", {"region": region.id, "enemy": enemy.stable_id})

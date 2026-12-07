@@ -19,9 +19,6 @@ const GRASS_CELL := 2.2
 const MAX_SLOPE := 0.45
 const PINE_VARIANTS := 5
 const BIRCH_VARIANTS := 2
-const BIRCH_RATIO := 0.22
-const SNAG_RATIO := 0.07
-const DEADWOOD_RATIO := 0.012
 const ROCK_DENSITY := 0.16
 const SHRUB_DENSITY := 0.3
 const GROUND_COVER_DENSITY := 0.5
@@ -315,18 +312,24 @@ func build_vegetation(band: int) -> void:
 			if _field.slope_at(pos.x, pos.y) > MAX_SLOPE:
 				continue
 
-			var density := _field.vegetation_density(pos.x, pos.y, 0.72)
+			var density := _field.vegetation_density(pos.x, pos.y)
+			# 树种比例按**区**取：雾林里白桦是主要的活树，枯立木也多。
+			# 区表铺满世界时 region 一定查得到；查不到就是表有洞，
+			# 兜底定义会警告一次（`tools/check_world_regions.py` 也会报）。
+			var region := RegionMap.region_at_z(pos.y)
+			if region == null:
+				region = RegionMap.fallback()
 			if rng.randf() <= density:
 				var roll := rng.randf()
-				if roll < BIRCH_RATIO:
+				if roll < region.birch_ratio:
 					var bv := rng.randi_range(0, birch_lists.size() - 1)
 					birch_lists[bv].append(_make_transform(rng, pos, org, 0.8, 1.25))
-				elif roll < BIRCH_RATIO + SNAG_RATIO:
+				elif roll < region.birch_ratio + region.snag_ratio:
 					snags.append(_make_transform(rng, pos, org, 0.75, 1.1))
 				else:
 					var pv := rng.randi_range(0, pine_lists.size() - 1)
 					pine_lists[pv].append(_make_transform(rng, pos, org, 0.8, 1.35))
-			elif rng.randf() < DEADWOOD_RATIO:
+			elif rng.randf() < region.deadwood_ratio:
 				if rng.randf() < 0.6:
 					logs.append(_make_transform(rng, pos, org, 0.75, 1.15))
 				else:

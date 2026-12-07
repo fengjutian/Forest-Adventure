@@ -17,6 +17,12 @@ extends RefCounted
 const DEFAULT_SEED := 20261117
 const DEFAULT_SIZE := 1024.0
 
+## 查不到区时的植被密度上限。
+##
+## 只是兜底：区表铺满世界时不该走到这里
+## （`tools/check_world_regions.py` 查区表有没有缝）。
+const DEFAULT_VEGETATION_DENSITY := 0.72
+
 var world_seed: int = DEFAULT_SEED
 var world_size: float = DEFAULT_SIZE
 
@@ -181,11 +187,26 @@ func color_at(x: float, z: float, height: float, slope: float) -> Color:
 	if slope > 0.35:
 		color = color.lerp(rock, clampf((slope - 0.35) / 0.45, 0.0, 1.0))
 
+	# 区域色调：雾林的地面偏冷、偏暗（常年泡在雾里，苔藓压过草）。
+	# 放在最后一步：地形与坡度的判断都按松木林那套来，
+	# 区只是把成品往自己的颜色上拽，不会反过来改判断。
+	var region := RegionMap.region_at_z(z)
+	if region != null and region.ground_tint_amount > 0.0:
+		color = color.lerp(region.ground_tint, region.ground_tint_amount)
+
 	return color
 
 
-## 植被密度。低频噪声 + 靠近世界边缘变稀，跨区块连续。
-func vegetation_density(x: float, z: float, max_density: float) -> float:
+## 植被密度。低频噪声 + 靠近世界边缘变稀 + 区域上限，跨区块连续。
+##
+## 上限来自**区表**（`res://resources/regions/regions.json`）：
+## 雾林里的林子比松木林密。没有区域的地方按 `DEFAULT_VEGETATION_DENSITY` 算——
+## 区表铺满世界时不该走到这里（`tools/check_world_regions.py` 守着那条）。
+func vegetation_density(x: float, z: float) -> float:
+	var max_density := DEFAULT_VEGETATION_DENSITY
+	var region := RegionMap.region_at_z(z)
+	if region != null:
+		max_density = region.vegetation_density
 	var noise := _density_noise.get_noise_2d(x, z) * 0.5 + 0.5
 	var half := world_size * 0.5
 	var border := clampf(minf(half - absf(x), half - absf(z)) / 60.0, 0.0, 1.0)
