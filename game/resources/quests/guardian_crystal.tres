@@ -1,0 +1,42 @@
+[gd_resource type="Resource" script_class="QuestDefinition" load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/quest_definition.gd" id="1_def"]
+[ext_resource type="Script" path="res://scripts/gameplay/quest_stage.gd" id="2_stage"]
+[ext_resource type="Script" path="res://scripts/gameplay/quest_objective.gd" id="3_obj"]
+
+[sub_resource type="Resource" id="QuestObjective_core"]
+script = ExtResource("3_obj")
+id = &"take_core"
+event_type = &"item.collected"
+target = &"anomaly_core"
+amount = 1
+description = "取回异常结晶"
+
+[sub_resource type="Resource" id="QuestObjective_camp"]
+script = ExtResource("3_obj")
+id = &"return_to_camp"
+event_type = &"camp.returned"
+target = &"camp"
+amount = 1
+description = "把结晶带回营地"
+
+[sub_resource type="Resource" id="QuestStage_crystal"]
+script = ExtResource("2_stage")
+id = &"crystal"
+description = "守护者背上剥下来的结晶还在发烫。取回一块。"
+objectives = [SubResource("QuestObjective_core")]
+
+[sub_resource type="Resource" id="QuestStage_return"]
+script = ExtResource("2_stage")
+id = &"return"
+description = "把结晶带回营地。"
+objectives = [SubResource("QuestObjective_camp")]
+
+[resource]
+script = ExtResource("1_def")
+id = &"guardian_crystal"
+title = "涌泉的结晶"
+description = "异常守护者身上的结晶是这片林子出问题的证据。带回营地。"
+auto_start = false
+reward_items = Array[Dictionary]([{"id": &"first_aid", "amount": 1}])
+stages = [SubResource("QuestStage_crystal"), SubResource("QuestStage_return")]

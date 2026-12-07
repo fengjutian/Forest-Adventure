@@ -1,4 +1,4 @@
-[gd_resource type="Resource" script_class="WorldEventDefinition" load_steps=2 format=3]
+[gd_resource type="Resource" script_class="WorldEventDefinition" format=3]
 
 [ext_resource type="Script" path="res://scripts/world/world_event_definition.gd" id="1_event"]
 
@@ -6,7 +6,10 @@
 script = ExtResource("1_event")
 event_id = &"creek_surge"
 display_name = "雨后涨水"
-conditions = Array[Dictionary]([{"type": "weather_duration", "weather": "rain", "minutes": 3.0}])
+conditions = Array[Dictionary]([{
+"minutes": 3.0,
+"type": "weather_duration",
+"weather": "rain"
+}])
 linger_minutes = 3.0
 cooldown_minutes = 120.0
-one_shot = false

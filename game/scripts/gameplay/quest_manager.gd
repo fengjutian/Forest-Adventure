@@ -17,6 +17,7 @@ var _active: Array = []
 
 func _ready() -> void:
 	EventBus.item_collected.connect(_on_item_collected)
+	EventBus.item_crafted.connect(_on_item_crafted)
 	EventBus.location_entered.connect(_on_location_entered)
 	EventBus.object_inspected.connect(_on_object_inspected)
 	EventBus.device_repaired.connect(_on_device_repaired)
@@ -62,6 +63,15 @@ func start_quest(quest_id: StringName) -> void:
 
 	EventBus.quest_started.emit(quest_id)
 	GameLog.info("任务开始", {"quest": quest_id})
+
+	# 背包里已经有的东西算「已经拿到」。
+	#
+	# 不同步的话，支线任务可能永远卡住：隐藏地点的奖励**只发一次**，
+	# 而支线任务可能是在玩家早就发现过那个地点之后才启动的
+	# （比如读的是旧存档）。这时东西早就在背包里，
+	# 但「拾取」那个事件不会再来第二次。
+	if _sync_item_objectives(quest_id):
+		return
 
 	var definition: QuestDefinition = _definitions[quest_id]
 	if definition.stages.size() > 0:
@@ -124,6 +134,15 @@ func _on_item_collected(item_id: StringName, amount: int) -> void:
 	_apply_event(&"item.collected", item_id, amount)
 
 
+## 制作完成。
+##
+## **制作与拾取是两种不同的获得方式**：拾取发 `item.collected`，
+## 制作发 `item.crafted`。分开是为了让任务能要求「做出来」而不是「捡到」——
+## 急救包可以采草药，也可以搓绳索，但「做出一个」和「捡到一个」不是一回事。
+func _on_item_crafted(_recipe_id: StringName, output_item_id: StringName, amount: int) -> void:
+	_apply_event(&"item.crafted", output_item_id, amount)
+
+
 func _on_location_entered(location_id: StringName) -> void:
 	_apply_event(&"location.entered", location_id, 1)
 
@@ -183,11 +202,88 @@ func _advance_stage(quest_id: StringName) -> void:
 		_active.erase(quest_id)
 		EventBus.quest_completed.emit(quest_id)
 		GameLog.info("任务完成", {"quest": quest_id})
+		# 奖励在任务出栈**之后**发：发放会发 item.collected，
+		# 而这条任务已经不在进行中的列表里，不会自己推进自己。
+		_grant_rewards(quest_id, definition)
 		return
 
 	var stage: QuestStage = definition.stages[state.current_stage]
 	EventBus.quest_stage_changed.emit(quest_id, state.current_stage, stage.id)
 	GameLog.info("任务进入新阶段", {"quest": quest_id, "stage": stage.id})
+
+
+## 按背包现状补齐「拾取某物」类目标。
+##
+## 返回 true 表示当前阶段因此推进了（调用方不要再发一次 quest_stage_changed）。
+##
+## **为什么需要这一步**：有些东西只会被发放一次（隐藏地点的奖励）。
+## 支线任务可能是在那件事**早就发生之后**才启动的——
+## 这时东西已经在背包里，但「拾取」事件不会再来第二次，
+## 目标就会永远等着，任务卡死。
+func _sync_item_objectives(quest_id: StringName) -> bool:
+	var inventory := get_tree().get_first_node_in_group(&"inventory") as Inventory
+	var state: QuestState = _states.get(quest_id, null)
+	var definition: QuestDefinition = _definitions.get(quest_id, null)
+	if inventory == null or state == null or definition == null:
+		return false
+	if state.current_stage >= definition.stages.size():
+		return false
+
+	var stage: QuestStage = definition.stages[state.current_stage]
+	var changed := false
+	for objective in stage.objectives:
+		var obj: QuestObjective = objective
+		if obj.event_type != &"item.collected":
+			continue
+		if state.is_objective_completed(obj.id):
+			continue
+		var have := inventory.count_item(obj.target)
+		if have < obj.amount:
+			continue
+		state.objective_progress[obj.id] = have
+		state.completed_objectives[obj.id] = true
+		changed = true
+		EventBus.quest_objective_completed.emit(quest_id, obj.id)
+		GameLog.info("目标按背包现状补齐", {
+			"quest": quest_id, "objective": obj.id, "have": have,
+		})
+
+	if not changed:
+		return false
+
+	for objective in stage.objectives:
+		var obj: QuestObjective = objective
+		if not state.is_objective_completed(obj.id):
+			return false
+	_advance_stage(quest_id)
+	return true
+
+
+## 发放任务奖励。
+##
+## 背包只负责存取；发不发、发多少是任务系统的事。
+## 背包放不下时**不吞掉**：任务照样算完成，物品留在世界里等玩家自己清包再来拿。
+func _grant_rewards(quest_id: StringName, definition: QuestDefinition) -> void:
+	if definition.reward_items.is_empty():
+		return
+	var inventory := get_tree().get_first_node_in_group(&"inventory") as Inventory
+	if inventory == null:
+		GameLog.warn("找不到背包，任务奖励未发放", {"quest": quest_id})
+		return
+
+	for reward in definition.reward_items:
+		var item_id := StringName(reward.get("id", &""))
+		var amount := int(reward.get("amount", 1))
+		if item_id == &"" or amount <= 0:
+			continue
+		var added := inventory.add_item(item_id, amount)
+		if added <= 0:
+			GameLog.warn("背包已满，任务奖励未发放", {"quest": quest_id, "item": item_id})
+			continue
+		EventBus.item_collected.emit(item_id, added)
+		GameLog.info("任务奖励已发放", {
+			"quest": quest_id, "item": item_id, "amount": added,
+		})
 
 
 # ------------------------------------------------------------------ 存档

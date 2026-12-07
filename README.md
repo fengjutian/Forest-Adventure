@@ -27,7 +27,17 @@
   石头和金属弹开掉落、水里沉掉。箭的射线现在也打得到树干——
   「射偏的箭插在树干上」这条承诺这才算兑现
 - **隐藏地点**：松木林深处的猎人营地遗址（世界坐标 142, -168），进去即发现，发猎人笔记与护身符
-- **两个世界事件**：夜间发光植物带（引导到涌泉方向）、雨后涨水（踩石过河点被淹，东岸捷径断掉）
+- **三个世界事件**：夜间发光植物带（引导到涌泉方向）、雨后涨水（踩石过河点被淹，东岸捷径断掉）、
+  雾提前（夜里的雨或雾把林子里的雾逼出来，能见度从 420 m 拉到 55 m）
+- **世界事件表是一份事实源**：`game/resources/events/events.json` 是事件定义的唯一出处，
+  生成器读它产出 `.tres`，文件级 / 资源级 / 运行时三道校验读**同一份**文件。
+  手写 `.tres` 的日子结束了——条件是一串嵌套 Dictionary，错一个引号 Godot 只会说「资源找不到」。
+  见 [`docs/world-events.md`](./docs/world-events.md)
+- **三条支线世界任务**（走到那个地方才启动，任务栏会同时列出）：
+  营地的药草（采草药 → 搓绳索做急救包 → 交回营火）、
+  猎人的遗物（遗址发现 → 把护身符与笔记带回营地）、
+  涌泉的结晶（取回守护者背上的结晶 → 带回营地）。
+  任务完成会发奖励；背包放不下时物品留在世界里，不会被吞掉
 - **背包可用**：Tab 打开列表，数字键 1–9 直接使用；急救包回血、口粮回体力、备用电池补手电。
   背包只扣物品并发 `item_used` 事件，效果由玩家自己解释——背包不认识 Player
 - **制作系统**：G 打开制作面板，数字键 1–9 做对应配方（和背包同一套肌肉记忆）。
@@ -132,6 +142,9 @@
 >   分区表与响度补偿）与交互音效层（21 条一次性音、按材质分级命中、峰值补偿、带名字的循环通道、
 >   脚步与落地），以及「音源可替换」的具体换法。
 >   音轨来源（自制 / 素材库 / AI 生成）**待裁决**，本轮用程序化合成先顶上。
+> - [`docs/world-events.md`](./docs/world-events.md)
+>   —— 世界事件的「一份事实源」工具链（表 → 生成器 → 三道校验）、三个现有事件、
+>   三条支线世界任务，以及「拾取某物」目标为什么要按背包现状补齐。
 > - [`tools/forest_generator/README.md`](./tools/forest_generator/README.md)
 >   —— 管线工具链：SceneSpec 校验、种子派生、预算检查、manifest 读写、Blender 构建。
 >
@@ -466,6 +479,16 @@ python tools\audio_synth.py --add game\assets\third_party\audio\xxx.wav --id xxx
 # 音频：两道校验（文件级 / 资源级）
 python tools\check_audio_assets.py
 & $env:GODOT_EXE --headless --path game --script res://tools/validate_audio.gd
+
+# 世界事件：改了 events.json 之后重跑生成器（.tres 是生成物，直接改会被覆盖）
+& $env:GODOT_EXE --headless --path game --script res://tools/build_world_events.gd
+
+# 世界事件：两道校验（文件级 / 资源级）
+python tools\check_world_events.py
+& $env:GODOT_EXE --headless --path game --script res://tools/validate_world_events.gd
+
+# 任务链：主线与支线的形状、目标可解析性
+python tools\check_mainline_alignment.py
 ```
 
 > **首次运行必须先导入。** Godot 依赖 `.godot/global_script_class_cache.cfg` 解析
@@ -563,6 +586,12 @@ M3-2 把 `pine_0` 一个资产走通全链路，并把 [`docs/forest-pipeline-sp
 取景确定所以可比对。导入检查器能验结构，但「这个木屋像不像木屋」只能靠眼睛——
 而眼睛看的是渲染结果：顶点全对、法线翻了一面，数字一样，画面全反。
 
+**视觉基线会漂**：同一份代码连抓两次也有 0.30%～0.38% 的差异
+（抗锯齿与 SSAO 的抖动）。2026-12-07 实测，那时的入库基线与重抓差 **3.76%**——
+也就是说那道闸门在这次改动之前就已经一直报红，只是没人重录。
+所以除了「改画面必须连同基线一起提交」这条规矩，
+基线本身也要定期重录，否则它会变成一件永远在响的假警报。
+
 **CI**：`.github/workflows/ci.yml` 四道闸门——纯逻辑单测 / 全量构建 + 导入检查 + 冒烟 /
 截图与预览图上传 / 长跑稳定性（仅报告）。Godot 与 Blender 锁版本并校验 sha256。
 
@@ -582,6 +611,13 @@ M3-2 把 `pine_0` 一个资产走通全链路，并把 [`docs/forest-pipeline-sp
 > 运行时冒烟测试 `_test_audio` / `_test_sfx`（分区切换、天气、昼夜、空间音源定位、命中按材质发音）。
 > 冒烟测试里音频的区域用例**走真实检测路径**——把玩家挪进触发器让 `Area3D` 自己报事件，
 > 而不是伪造 `EventBus` 信号：伪造输入绕过了一半系统，区域检测坏掉时不会有任何测试变红。
+>
+> **世界事件**（[`docs/world-events.md`](./docs/world-events.md)）用的是同一套范式：
+> 事件表 `events.json` 是唯一事实源 → 生成器产出 `.tres` → 文件级
+> `tools/check_world_events.py` 与资源级 `game/tools/validate_world_events.gd` 读同一份表做校验，
+> 运行时冒烟测试 `_test_world_event_table` 盯住管理器加载了什么、事件有没有表现。
+> 任务链那边也归机器管：主线与支线**分开登记**，形状与目标可解析性都由
+> `tools/check_mainline_alignment.py` 守着。
 
 **长跑稳定性**（[`docs/performance-and-stability.md`](./docs/performance-and-stability.md)）：
 `game/tests/soak_world.gd` 跑 60 分钟——先预热让世界加载完，

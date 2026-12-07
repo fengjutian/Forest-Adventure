@@ -27,6 +27,8 @@ var _quest_manager: QuestManager
 func _ready() -> void:
 	await get_tree().process_frame
 
+	_clear_test_saves()
+
 	_main = get_node_or_null("Main")
 	if _main == null:
 		_fail("主场景未实例化")
@@ -88,11 +90,33 @@ func _ready() -> void:
 	_test_ranger_station()
 	_test_clue_documents()
 	_test_death_loop()
+	await _test_side_quests()
+	# **必须 await**：这个用例里有 await（等雾的渐变），
+	# 不等的话它会在 teardown 之后才恢复——那时节点已经被释放，
+	# 断言会变成「对已释放对象调用方法」的脚本报错，而不是一条检查。
+	await _test_world_event_table()
 
 	_finish()
 
 
 # ------------------------------------------------------------------ 检查项
+
+## 清掉冒烟测试自己会用的存档槽。
+##
+## **冒烟测试必须从干净状态起跑**，否则上一轮留下的存档会被读进来：
+## 存档里有玩家的位置、血量、任务进度与已拾取状态，
+## 于是同一份代码两次运行的结果可能不同——
+## 实测过一次：主仓的冒烟测试因为读到了另一个工作树留下的存档，
+## 两条战斗断言变红，看起来像「代码回退了」，其实是状态污染。
+##
+## 只清测试会用到的槽（0/1/2），玩家自己的其它存档不动。
+func _clear_test_saves() -> void:
+	for slot in [0, 1, 2]:
+		for suffix in [".json", ".json.bak", ".json.tmp"]:
+			var path := "user://saves/slot_%d%s" % [slot, suffix]
+			if FileAccess.file_exists(path):
+				DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
 
 ## 启动视角：默认第三人称（玩家看得见角色）。
 ##
@@ -1666,11 +1690,21 @@ func _test_hidden_location() -> void:
 	_assert(trigger.discoverable, "猎人营地遗址是可发现的隐藏地点")
 
 	var notes_before := _inventory.count_item(&"ranger_note")
+	# 奖励也是「拾取到东西」：它进背包的方式与在世界里捡起一件物品一样。
+	# 以前隐藏地点只发 location_reward_claimed、不发 item.collected，
+	# 于是「拿到护身符」这类目标在任务系统眼里从来没发生过。
+	var collected: Array[StringName] = []
+	var on_collected := func(item_id: StringName, _amount: int) -> void:
+		collected.append(item_id)
+	EventBus.item_collected.connect(on_collected)
 	trigger._discover()
+	EventBus.item_collected.disconnect(on_collected)
 
 	_assert(GameState.is_location_discovered(&"ranger_camp"), "地点已记录为发现")
 	_assert(_inventory.count_item(&"ranger_note") == notes_before + 1, "发现后拿到猎人笔记")
 	_assert(_inventory.count_item(&"charm_ward") >= 1, "发现后拿到护身符")
+	_assert(collected.has(&"ranger_note"), "发现奖励发出了 item.collected（猎人笔记）")
+	_assert(collected.has(&"charm_ward"), "发现奖励发出了 item.collected（护身符）")
 
 	# 重复进入不重复发放
 	var notes_now := _inventory.count_item(&"ranger_note")
@@ -2367,6 +2401,15 @@ func _find_creek_water() -> CreekWater:
 		var water := node as CreekWater
 		if water != null:
 			return water
+	return null
+
+
+## 找「雾提前」的表现节点。
+func _find_fog_creep() -> FogCreep:
+	for node in get_tree().get_nodes_in_group(&"world_event_effect"):
+		var fog := node as FogCreep
+		if fog != null:
+			return fog
 	return null
 
 
@@ -3312,6 +3355,160 @@ func _test_ground_snap() -> void:
 	ramp.queue_free()
 	for i in 12:
 		await get_tree().physics_frame
+
+
+# ------------------------------------------------------------------ 支线世界任务
+
+
+## 三条支线世界任务：注册、推进、奖励。
+##
+## **每一步都走真实路径**：采草药用守林站的草药丛（真的走过去拾取），
+## 搓绳索与做急救包走真实的制作流程，交回营火用真实的营火交互。
+## 伪造 `EventBus.item_collected.emit(...)` 只能测「收到信号会怎样」，
+## 测不到「东西到底拿不拿得到」——而后者才是支线会不会卡死的原因。
+func _test_side_quests() -> void:
+	for quest_id in [&"camp_herbalist", &"hunter_legacy", &"guardian_crystal"]:
+		_assert(_quest_manager.get_definition(quest_id) != null,
+			"支线任务 %s 已注册" % quest_id)
+
+	_test_camp_herbalist()
+	_test_hunter_legacy()
+	_test_guardian_crystal()
+
+
+## 营地的药草：采药 → 搓绳索 → 做急救包 → 交回营火 → 拿奖励。
+func _test_camp_herbalist() -> void:
+	var state := _quest_manager.get_state(&"camp_herbalist")
+	_assert(state != null, "支线「营地的药草」在进入营地时启动")
+	if state == null:
+		return
+
+	# 第一阶段：采草药。守林站的草药丛给 3 份，任务只要 2 份。
+	if state.current_stage == 0:
+		var bush := _find_interactable_by_id(&"station_herb_bush")
+		_assert(bush != null, "守林站的草药丛在场景里")
+		if bush != null:
+			bush.interact(_player)
+			_assert(state.current_stage >= 1,
+				"采到草药后进入制作阶段（实际阶段 %d）" % state.current_stage)
+
+	# 第二阶段：搓绳索 + 做急救包。材料必须真的进背包，做得出来。
+	if state.current_stage == 1:
+		var woodpile := _find_interactable_by_id(&"camp_woodpile")
+		_assert(woodpile != null, "营地的柴堆在场景里")
+		if woodpile != null:
+			woodpile.interact(_player)
+		var crafting := get_tree().get_first_node_in_group(&"crafting") as CraftingManager
+		_assert(crafting != null, "制作管理器已挂载")
+		if crafting != null:
+			_assert(crafting.craft(&"cord", _inventory), "搓出绳索")
+			_assert(crafting.craft(&"first_aid", _inventory), "做出急救包")
+			_assert(state.current_stage >= 2,
+				"做出急救包后进入交付阶段（实际阶段 %d）" % state.current_stage)
+
+	# 第三阶段：交回营火，任务完成并发奖励。
+	if state.current_stage == 2:
+		var fire := _find_interactable_by_id(&"campfire")
+		_assert(fire != null, "中央营火在场景里")
+		var aid_before := _inventory.count_item(&"first_aid")
+		if fire != null:
+			fire.interact(_player)
+		_assert(state.is_completed, "支线「营地的药草」完成")
+		_assert(_inventory.count_item(&"first_aid") == aid_before + 1,
+			"支线奖励已发放（急救包 ×1）")
+
+
+## 猎人的遗物：物品已经在背包里时，目标按背包现状补齐。
+##
+## 这模拟的是「玩家早就发现过遗址，支线任务之后才启动」：
+## 隐藏地点的奖励**只发一次**，「拾取」事件不会再来第二次。
+## 不同步的话这条支线会永远卡在第一阶段——
+## 而它看起来一切正常：物品在背包里，任务也在，就是推不动。
+func _test_hunter_legacy() -> void:
+	_assert(_inventory.count_item(&"charm_ward") >= 1,
+		"护身符已在背包里（发现遗址时发的）")
+	_assert(_inventory.count_item(&"ranger_note") >= 1, "猎人笔记已在背包里")
+
+	_quest_manager.start_quest(&"hunter_legacy")
+	var state := _quest_manager.get_state(&"hunter_legacy")
+	_assert(state != null, "支线「猎人的遗物」已启动")
+	if state == null:
+		return
+	_assert(state.current_stage >= 1,
+		"背包里已有的护身符与笔记补齐了第一阶段（实际阶段 %d）" % state.current_stage)
+
+	var ration_before := _inventory.count_item(&"ration")
+	var fire := _find_interactable_by_id(&"campfire")
+	if fire != null:
+		fire.interact(_player)
+	_assert(_quest_manager.is_quest_completed(&"hunter_legacy"), "支线「猎人的遗物」完成")
+	_assert(_inventory.count_item(&"ration") == ration_before + 2,
+		"支线奖励已发放（口粮 ×2）")
+
+
+## 涌泉的结晶：拾取守护者的掉落 → 交回营火。
+func _test_guardian_crystal() -> void:
+	_quest_manager.start_quest(&"guardian_crystal")
+	var state := _quest_manager.get_state(&"guardian_crystal")
+	_assert(state != null, "支线「涌泉的结晶」已启动")
+	if state == null:
+		return
+
+	# 守护者前面已经被打死，掉落物在尸体旁边
+	var drop := _find_drop(&"anomaly_core")
+	_assert(drop != null, "守护者的异常结晶掉落在场景里")
+	if drop != null:
+		drop.interact(_player)
+	_assert(state.current_stage >= 1,
+		"拾取结晶后进入回营阶段（实际阶段 %d）" % state.current_stage)
+
+	var aid_before := _inventory.count_item(&"first_aid")
+	var fire := _find_interactable_by_id(&"campfire")
+	if fire != null:
+		fire.interact(_player)
+	_assert(_quest_manager.is_quest_completed(&"guardian_crystal"), "支线「涌泉的结晶」完成")
+	_assert(_inventory.count_item(&"first_aid") == aid_before + 1,
+		"支线奖励已发放（急救包 ×1）")
+
+
+## 事件表与运行时一致：管理器加载了哪些事件、表现节点在不在、雾提前的效果。
+func _test_world_event_table() -> void:
+	var manager := get_tree().get_first_node_in_group(&"world_event_manager") as WorldEventManager
+	_assert(manager != null, "世界事件管理器已挂载")
+	if manager == null:
+		return
+
+	# 事件表（events.json）是唯一事实源：表里三个事件，运行时就该加载三个
+	_assert(manager.definition_count() == 3,
+		"管理器加载了 3 个事件定义（实际 %d）" % manager.definition_count())
+	for event_id in [&"night_bloom", &"creek_surge", &"fog_creep"]:
+		_assert(manager.has_definition(event_id), "事件 %s 已加载" % event_id)
+
+	# 雾提前：夜间 + 下雨 → 条件成立；事件生效 → 能见度下降
+	var fog := _find_fog_creep()
+	_assert(fog != null, "场景里有「雾提前」的表现节点")
+	if fog == null:
+		return
+
+	GameState.set_time_of_day(23.0 * 60.0)
+	GameState.weather_id = &"rain"
+	EventBus.weather_changed.emit(&"rain")
+	_assert(manager.conditions_met_for(&"fog_creep"),
+		"夜间 + 下雨 → 满足雾提前的条件")
+
+	manager.force_start(&"fog_creep")
+	await get_tree().process_frame
+	_assert(fog.is_active(), "雾提前事件已生效")
+
+	var visibility_before := fog.visibility()
+	for i in 60:
+		await get_tree().process_frame
+	_assert(fog.visibility() < visibility_before,
+		"雾提前让能见度下降（%.1f → %.1f）" % [visibility_before, fog.visibility()])
+
+	manager.force_end(&"fog_creep")
+	await get_tree().process_frame
+	_assert(not fog.is_active(), "雾提前事件结束后表现关闭")
 
 
 func _assert(condition: bool, message: String) -> void:

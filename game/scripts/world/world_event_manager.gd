@@ -14,9 +14,14 @@ extends Node
 enum State { IDLE, ACTIVE, COOLDOWN, COMPLETED }
 
 ## 事件定义资源。
+##
+## **这份清单必须与 `res://resources/events/events.json` 一致**：
+## 事件表是单一事实源，`tools/check_world_events.py` 会核对两边——
+## 往表里加了事件却忘了在这里登记，门禁会当场报出来。
 const EVENT_DEFINITIONS := [
 	"res://resources/events/night_bloom.tres",
 	"res://resources/events/creek_surge.tres",
+	"res://resources/events/fog_creep.tres",
 ]
 
 ## 效果节点所在的分组。
@@ -265,6 +270,23 @@ func conditions_met_for(event_id: StringName) -> bool:
 	for definition in _definitions:
 		if definition != null and definition.event_id == event_id:
 			return _conditions_met(definition)
+	return false
+
+
+## 供测试用：已加载的事件定义数。
+##
+## 它应当与事件表（events.json）里的事件数一致——
+## `tools/check_world_events.py` 会核对表与代码的清单，
+## 这条断言核对的是「运行时真的加载上了」。
+func definition_count() -> int:
+	return _definitions.size()
+
+
+## 供测试用：某个事件是否已加载。
+func has_definition(event_id: StringName) -> bool:
+	for definition in _definitions:
+		if definition != null and definition.event_id == event_id:
+			return true
 	return false
 
 

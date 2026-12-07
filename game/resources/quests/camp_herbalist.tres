@@ -1,0 +1,64 @@
+[gd_resource type="Resource" script_class="QuestDefinition" load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/quest_definition.gd" id="1_def"]
+[ext_resource type="Script" path="res://scripts/gameplay/quest_stage.gd" id="2_stage"]
+[ext_resource type="Script" path="res://scripts/gameplay/quest_objective.gd" id="3_obj"]
+
+[sub_resource type="Resource" id="QuestObjective_herb"]
+script = ExtResource("3_obj")
+id = &"gather_herb"
+event_type = &"item.collected"
+target = &"herb"
+amount = 2
+description = "采到 2 份草药"
+
+[sub_resource type="Resource" id="QuestObjective_cord"]
+script = ExtResource("3_obj")
+id = &"craft_cord"
+event_type = &"item.crafted"
+target = &"cord"
+amount = 1
+description = "搓出 1 根绳索"
+
+[sub_resource type="Resource" id="QuestObjective_aid"]
+script = ExtResource("3_obj")
+id = &"craft_first_aid"
+event_type = &"item.crafted"
+target = &"first_aid"
+amount = 1
+description = "包扎 1 个急救包"
+
+[sub_resource type="Resource" id="QuestObjective_camp"]
+script = ExtResource("3_obj")
+id = &"deliver_to_camp"
+event_type = &"camp.returned"
+target = &"camp"
+amount = 1
+description = "把急救包带回中央营火"
+
+[sub_resource type="Resource" id="QuestStage_gather"]
+script = ExtResource("2_stage")
+id = &"gather"
+description = "急救包快用完了。草药在守林站那片林子里，绳索得用干木搓。"
+objectives = [SubResource("QuestObjective_herb")]
+
+[sub_resource type="Resource" id="QuestStage_craft"]
+script = ExtResource("2_stage")
+id = &"craft"
+description = "材料齐了。搓出绳索，把草药包扎成急救包。"
+objectives = [SubResource("QuestObjective_cord"), SubResource("QuestObjective_aid")]
+
+[sub_resource type="Resource" id="QuestStage_deliver"]
+script = ExtResource("2_stage")
+id = &"deliver"
+description = "把做好的急救包带回营火。"
+objectives = [SubResource("QuestObjective_camp")]
+
+[resource]
+script = ExtResource("1_def")
+id = &"camp_herbalist"
+title = "营地的药草"
+description = "营地的急救包快见底了。补一批新的。"
+auto_start = false
+reward_items = Array[Dictionary]([{"id": &"first_aid", "amount": 1}])
+stages = [SubResource("QuestStage_gather"), SubResource("QuestStage_craft"), SubResource("QuestStage_deliver")]

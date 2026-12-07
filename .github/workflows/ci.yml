@@ -64,6 +64,12 @@ jobs:
       - name: 主线对齐自检
         run: python tools/check_mainline_alignment.py
 
+      # 世界事件表自检：事件表（events.json）是唯一事实源，
+      # 生成的资源、代码里的清单、表现节点都要与它对得上。
+      # 抓的是「表改了但资源没重生成」「事件没有表现」「表现节点指向了表里没有的事件」。
+      - name: 世界事件表自检
+        run: python tools/check_world_events.py
+
       # 场景 parent 路径扫描：Godot 的 .tscn 里 parent="X" 只解析根的直接子节点，
       # 写成孙节点的话碰撞体会变成孤儿、触发器静默失效，而且没有测试会变红。
       - name: 场景 parent 路径扫描
@@ -146,6 +152,11 @@ jobs:
       # **必须在导入之后跑**：它要加载导入后的 .sample 才能查循环区间。
       - name: 音频资源校验
         run: timeout 300 "${GODOT_EXE}" --headless --path game --script res://tools/validate_audio.gd
+
+      # 世界事件资源一致性：事件表与生成的 .tres 必须逐字段一致，
+      # 资源也得真的加载得起来（文件层面对不上，这里能抓出来）。
+      - name: 世界事件资源校验
+        run: timeout 300 "${GODOT_EXE}" --headless --path game --script res://tools/validate_world_events.gd
 
       # 真产物必须零 P0 / 零 P1。退出码 0 才算过。
       - name: 导入检查器（真实产物应零 P0/P1）

@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="WorldEventDefinition" format=3]
+
+[ext_resource type="Script" path="res://scripts/world/world_event_definition.gd" id="1_event"]
+
+[resource]
+script = ExtResource("1_event")
+event_id = &"fog_creep"
+display_name = "雾提前"
+conditions = Array[Dictionary]([{
+"from": 1260.0,
+"to": 240.0,
+"type": "time_window"
+}, {
+"allow": ["rain", "fog"],
+"type": "weather"
+}])
+linger_minutes = 2.0
+cooldown_minutes = 360.0
