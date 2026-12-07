@@ -113,6 +113,9 @@ var _invert_check: CheckButton
 var _third_person_check: CheckButton
 var _quality_option: OptionButton
 var _quality_hint: Label
+## 最近一次任务完成的提示。挂在任务栏第一行，
+## 直到下一条任务开始为止。
+var _completion_note: String = ""
 
 ## ---------------------------------------------------------------- 阅读界面
 ##
@@ -131,6 +134,7 @@ func _ready() -> void:
 	EventBus.health_changed.connect(_on_health_changed)
 	EventBus.stamina_changed.connect(_on_stamina_changed)
 	EventBus.player_state_changed.connect(_on_player_state_changed)
+	EventBus.quest_started.connect(_on_quest_started)
 	EventBus.quest_stage_changed.connect(_on_quest_stage_changed)
 	EventBus.quest_completed.connect(_on_quest_completed)
 	EventBus.bow_charge_changed.connect(_on_bow_charge_changed)
@@ -541,12 +545,19 @@ func _on_player_state_changed(state_name: StringName) -> void:
 	status_label.text = "状态：%s" % state_name
 
 
+func _on_quest_started(_quest_id: StringName) -> void:
+	# 新的任务开始了，上一条的完成提示就该让位。
+	_completion_note = ""
+	_update_quest_line()
+
+
 func _on_quest_stage_changed(_quest_id: StringName, stage_index: int, _stage_id: StringName) -> void:
 	_update_quest_line()
 
 
 func _on_quest_completed(quest_id: StringName) -> void:
-	quest_label.text = "任务完成：%s" % quest_id
+	_completion_note = "任务完成：%s" % _quest_title(quest_id)
+	_update_quest_line()
 
 
 func _on_bow_charge_changed(charge: float) -> void:
@@ -569,17 +580,34 @@ func _on_player_view_changed(third_person: bool) -> void:
 	crosshair.visible = not third_person
 
 
+## 任务栏：列出所有进行中的任务。
+##
+## 以前只显示「最近开始的那一条」——那是**只有一条主线**时的做法。
+## 有了支线任务之后那会出问题：玩家同时挂着几条支线，
+## 只能看见最后开始的那条，其余几条像是凭空消失了。
 func _update_quest_line() -> void:
-	var text := ""
+	var lines: Array[String] = []
+	if not _completion_note.is_empty():
+		lines.append(_completion_note)
 	if _quest_manager != null:
-		var active := _quest_manager.get_active_quests()
-		if not active.is_empty():
-			# 显示最近开始的那条：后开始的任务通常是玩家当下正在做的事
-			var quest_id: StringName = active[active.size() - 1]
-			text = "当前目标：%s" % _quest_manager.get_current_objective_text(quest_id)
+		for quest_id in _quest_manager.get_active_quests():
+			var objective := _quest_manager.get_current_objective_text(quest_id)
+			if objective.is_empty():
+				continue
+			lines.append("目标：%s — %s" % [_quest_title(quest_id), objective])
+	var text := "\n".join(lines)
 	if text == quest_label.text:
 		return
 	quest_label.text = text
+
+
+## 任务标题。拿不到定义时退回任务 id。
+func _quest_title(quest_id: StringName) -> String:
+	if _quest_manager != null:
+		var definition := _quest_manager.get_definition(quest_id)
+		if definition != null and definition.title != "":
+			return definition.title
+	return String(quest_id)
 
 
 func _update_debug_overlay() -> void:

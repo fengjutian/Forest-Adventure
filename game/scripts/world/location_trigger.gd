@@ -53,19 +53,25 @@ func _discover() -> void:
 		var amount := int(reward.get("amount", 1))
 		if item_id == &"" or amount <= 0:
 			continue
-		if not _grant(item_id, amount):
+		var added := _grant(item_id, amount)
+		if added <= 0:
 			continue
+		# **奖励也是「拾取到东西」**：它进背包的方式与在世界里捡起一件物品一样，
+		# 任务系统靠这个事件推进目标。
+		# 以前这里不发 item.collected，于是「拿到护身符」这类目标
+		# 在任务系统眼里从来没发生过——支线任务会永远卡住。
+		EventBus.item_collected.emit(item_id, added)
 		EventBus.location_reward_claimed.emit(location_id, item_id)
 
 
-## 把物品发进背包。背包满或找不到背包时记警告，不吞掉事件。
-func _grant(item_id: StringName, amount: int) -> bool:
+## 把物品发进背包。返回实际放入的数量（0 = 没发出去）。
+func _grant(item_id: StringName, amount: int) -> int:
 	var inventory := get_tree().get_first_node_in_group(&"inventory") as Inventory
 	if inventory == null:
 		GameLog.warn("找不到背包，隐藏地点奖励未发放", {"location": location_id, "item": item_id})
-		return false
+		return 0
 	var added := inventory.add_item(item_id, amount)
 	if added <= 0:
 		GameLog.warn("背包已满，隐藏地点奖励未发放", {"location": location_id, "item": item_id})
-		return false
-	return true
+		return 0
+	return added

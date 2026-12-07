@@ -9,5 +9,10 @@ extends Resource
 @export_multiline var description: String = ""
 ## 进入场景时是否自动开始。
 @export var auto_start: bool = true
+## 任务完成时一次性发放的奖励。格式：[{id: StringName, amount: int}]。
+##
+## 与隐藏地点的 `reward_items` 一个路子：奖励是**声明**，
+## 发放由任务管理器做，背包只管存取。
+@export var reward_items: Array[Dictionary] = []
 ## Array[QuestStage]
 @export var stages: Array = []

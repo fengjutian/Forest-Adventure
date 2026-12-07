@@ -172,6 +172,70 @@ def test_extra_quest_is_reported() -> None:
     assert any("fog_forest_radio" in e for e in errors), errors
 
 
+# --- 支线任务 ---------------------------------------------------------------
+
+
+def test_missing_side_quest_is_reported() -> None:
+    """支线资源不见了 → 必须报错。"""
+    quests = _real_quests()
+    del quests["camp_herbalist"]
+
+    errors = check.check_quest_shape(quests)
+    assert any("缺支线任务资源：camp_herbalist" in e for e in errors), errors
+
+
+def test_side_quest_stage_drift_is_detected() -> None:
+    """支线阶段顺序被改动 → 必须报错。"""
+    quests = _real_quests()
+    quests["hunter_legacy"]["stages"] = list(reversed(quests["hunter_legacy"]["stages"]))
+
+    errors = check.check_quest_shape(quests)
+    assert any("阶段顺序" in e for e in errors), errors
+
+
+def test_side_quest_auto_start_is_detected() -> None:
+    """支线被改成自动开始 → 必须报错。
+
+    支线该等玩家走到那个地方才出现：自动开始的话，
+    玩家还没到营地就先看见「营地的药草」。
+    """
+    quests = _real_quests()
+    quests["guardian_crystal"]["auto_start"] = True
+
+    errors = check.check_quest_shape(quests)
+    assert any("auto_start" in e for e in errors), errors
+
+
+def test_crafted_target_must_be_real_item() -> None:
+    """item.crafted 的目标指向不存在的物品 → 必须报错。
+
+    「做出某物」的目标写错了物品 id 时，
+    任务会永远差一件做不出来的东西——这类卡死必须提前挡住。
+    """
+    quests = _real_quests()
+    quests["camp_herbalist"]["stages"][1]["objectives"][0] = (
+        "craft_cord",
+        "item.crafted",
+        "no_such_cord",
+    )
+
+    errors = check.check_targets_resolvable(quests)
+    assert any("no_such_cord" in e for e in errors), errors
+
+
+def test_unregistered_quest_is_reported() -> None:
+    """既不是主线、也没登记为支线的任务 → 必须报错。
+
+    **不能因为「现在有支线了」就放宽这条**：
+    放宽了的话，加一条任务就能过闸，闸门等于没写。
+    """
+    quests = _real_quests()
+    quests["mystery_quest"] = quests["camp_comm_radio"]
+
+    errors = check.check_quest_shape(quests)
+    assert any("mystery_quest" in e for e in errors), errors
+
+
 # --- 解析器 -----------------------------------------------------------------
 
 

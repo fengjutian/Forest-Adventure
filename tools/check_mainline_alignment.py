@@ -15,11 +15,13 @@
 ------
 1. 主线任务链的**形状**：两条任务资源、阶段顺序、目标 ID、``auto_start``
    必须与下面的 ``EXPECTED_QUESTS`` 逐项一致。
-2. 主线目标**可解析**：每个 objective 的 target 必须能落到真实的
+2. 支线任务链的**形状**：支线不在裁决 D2 的范围里（那是主线的事），
+   但它们同样不该悄悄跑偏，所以另有一份 ``SIDE_QUESTS`` 清单管着。
+3. 任务目标**可解析**：每个 objective 的 target 必须能落到真实的
    物品资源、场景对象（stable_id / device_id）或区域（location_id）上。
-3. 文档**不许回退**：垂直切片的两段正文里不得再出现完整版专属的道具，
+4. 文档**不许回退**：垂直切片的两段正文里不得再出现完整版专属的道具，
    并且必须提到垂直切片实际发生的事。
-4. 裁决记录**不许被删**：``docs/game-design.md`` 必须留着 §11 决策记录。
+5. 裁决记录**不许被删**：``docs/game-design.md`` 必须留着 §11 决策记录。
 
 跑法
 ----
@@ -72,6 +74,46 @@ EXPECTED_QUESTS: dict[str, dict] = {
             ("survey_south", "object.inspected", "survey_south"),
             ("calibrate_radio", "device.repaired", "ranger_station_radio"),
             ("recover_recording", "item.collected", "ranger_recording"),
+        ],
+    },
+}
+
+# 支线任务：不在裁决 D2 的范围里（那是主线的事），
+# 但同样受形状与可解析校验。
+#
+# **为什么另立一份清单，而不是放宽「多出任务资源」那条规则**：
+# 放宽了的话，任何人加一条任务都能过闸——闸门就废了。
+# 支线的形状写在这里，改阶段、改目标都要连着改这里（这是故意的）：
+# 它提醒「这条支线是设计过的，不是顺手加的」。
+SIDE_QUESTS: dict[str, dict] = {
+    "camp_herbalist": {
+        "title": "营地的药草",
+        "auto_start": False,
+        "stages": ["gather", "craft", "deliver"],
+        "objectives": [
+            ("gather_herb", "item.collected", "herb"),
+            ("craft_cord", "item.crafted", "cord"),
+            ("craft_first_aid", "item.crafted", "first_aid"),
+            ("deliver_to_camp", "camp.returned", "camp"),
+        ],
+    },
+    "hunter_legacy": {
+        "title": "猎人的遗物",
+        "auto_start": False,
+        "stages": ["relic", "return"],
+        "objectives": [
+            ("take_ward", "item.collected", "charm_ward"),
+            ("take_note", "item.collected", "ranger_note"),
+            ("return_to_camp", "camp.returned", "camp"),
+        ],
+    },
+    "guardian_crystal": {
+        "title": "涌泉的结晶",
+        "auto_start": False,
+        "stages": ["crystal", "return"],
+        "objectives": [
+            ("take_core", "item.collected", "anomaly_core"),
+            ("return_to_camp", "camp.returned", "camp"),
         ],
     },
 }
@@ -201,44 +243,62 @@ def load_scene_ids() -> set[str]:
 
 
 def check_quest_shape(quests: dict[str, dict]) -> list[str]:
-    """主线任务链的形状必须与裁决一致。"""
+    """主线与支线的任务链形状必须与清单一致。"""
     errors: list[str] = []
 
     actual_ids = set(quests)
     expected_ids = set(EXPECTED_QUESTS)
-    if actual_ids != expected_ids:
-        for missing in sorted(expected_ids - actual_ids):
-            errors.append(f"缺主线任务资源：{missing}")
-        for extra in sorted(actual_ids - expected_ids):
-            errors.append(
-                f"多出任务资源：{extra}——它不在裁决 D2 的清单里，"
-                "要么并入清单，要么确认它不是垂直切片主线"
-            )
+    side_ids = set(SIDE_QUESTS)
+
+    for missing in sorted(expected_ids - actual_ids):
+        errors.append(f"缺主线任务资源：{missing}")
+
+    # 多出来的任务：要么登记为支线，要么它就不该存在。
+    # **不能直接放宽这条规则**——放宽了的话，加一条任务就能过闸，闸门等于没写。
+    for extra in sorted(actual_ids - expected_ids - side_ids):
+        errors.append(
+            f"多出任务资源：{extra}——它既不在裁决 D2 的主线清单里，也没登记为支线"
+        )
 
     for quest_id, expected in EXPECTED_QUESTS.items():
         actual = quests.get(quest_id)
         if actual is None:
             continue
+        errors.extend(_compare_shape(quest_id, expected, actual))
 
-        if actual["title"] != expected["title"]:
-            errors.append(f"{quest_id}: 标题是「{actual['title']}」，期望「{expected['title']}」")
-        if actual["auto_start"] != expected["auto_start"]:
-            errors.append(
-                f"{quest_id}: auto_start 是 {actual['auto_start']}，期望 {expected['auto_start']}"
-                "（守林站那条必须等玩家真的走到才启动）"
-            )
+    for quest_id, expected in SIDE_QUESTS.items():
+        actual = quests.get(quest_id)
+        if actual is None:
+            errors.append(f"缺支线任务资源：{quest_id}")
+            continue
+        errors.extend(_compare_shape(quest_id, expected, actual))
 
-        actual_stages = [s["id"] for s in actual["stages"]]
-        if actual_stages != expected["stages"]:
-            errors.append(f"{quest_id}: 阶段顺序是 {actual_stages}，期望 {expected['stages']}")
+    return errors
 
-        actual_objectives = [obj for s in actual["stages"] for obj in s["objectives"]]
-        if actual_objectives != expected["objectives"]:
-            errors.append(
-                f"{quest_id}: 目标列表不匹配\n"
-                f"    实际 {actual_objectives}\n"
-                f"    期望 {expected['objectives']}"
-            )
+
+def _compare_shape(quest_id: str, expected: dict, actual: dict) -> list[str]:
+    """一条任务的形状与清单是否一致。"""
+    errors: list[str] = []
+
+    if actual["title"] != expected["title"]:
+        errors.append(f"{quest_id}: 标题是「{actual['title']}」，期望「{expected['title']}」")
+    if actual["auto_start"] != expected["auto_start"]:
+        errors.append(
+            f"{quest_id}: auto_start 是 {actual['auto_start']}，期望 {expected['auto_start']}"
+            "（支线都在走到那个地方时才启动，不该自动开始）"
+        )
+
+    actual_stages = [s["id"] for s in actual["stages"]]
+    if actual_stages != expected["stages"]:
+        errors.append(f"{quest_id}: 阶段顺序是 {actual_stages}，期望 {expected['stages']}")
+
+    actual_objectives = [obj for s in actual["stages"] for obj in s["objectives"]]
+    if actual_objectives != expected["objectives"]:
+        errors.append(
+            f"{quest_id}: 目标列表不匹配\n"
+            f"    实际 {actual_objectives}\n"
+            f"    期望 {expected['objectives']}"
+        )
     return errors
 
 
@@ -260,7 +320,9 @@ def check_targets_resolvable(
                 if not target:
                     errors.append(f"{quest_id}/{stage['id']}/{obj_id}: target 为空")
                     continue
-                if event_type == "item.collected":
+                if event_type in ("item.collected", "item.crafted"):
+                    # 两种事件的目标都是物品 id：
+                    # item.collected 是「捡到的」，item.crafted 是「做出来的」。
                     if target not in item_ids:
                         errors.append(
                             f"{quest_id}/{stage['id']}/{obj_id}: 物品 `{target}` 没有对应的 "

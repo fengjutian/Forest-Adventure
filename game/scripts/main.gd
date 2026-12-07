@@ -7,7 +7,22 @@ extends Node3D
 const QUEST_DEFINITIONS := [
 	"res://resources/quests/camp_comm_radio.tres",
 	"res://resources/quests/ranger_station_signal.tres",
+	"res://resources/quests/camp_herbalist.tres",
+	"res://resources/quests/hunter_legacy.tres",
+	"res://resources/quests/guardian_crystal.tres",
 ]
+
+## 支线任务：走到那个地方才启动。
+##
+## 支线**不自动开始**。任务栏里同时挂着好几条时，
+## 玩家只该看见「眼下该做的事」——世界任务该在玩家到了地方、
+## 看到那里有件事可做的时候才出现（docs/open-world-design.md §4
+## 「三到五个世界任务」）。
+const SIDE_QUESTS_BY_LOCATION := {
+	&"camp": &"camp_herbalist",
+	&"ranger_camp": &"hunter_legacy",
+	&"creek_upper": &"guardian_crystal",
+}
 
 ## 物品定义（docs/game-design.md §6.2：工具 / 消耗品 / 资源 / 线索）。
 const ITEM_DEFINITIONS := [
@@ -313,12 +328,20 @@ func _load_quests() -> void:
 		GameLog.info("任务已加载", {"quest": definition.id, "stages": definition.stages.size()})
 
 
-## 进入守林站时启动它的任务链。
+## 进入区域时启动对应的任务链。
 ##
-## 不用 auto_start：营地的任务会一直挂在 HUD 上，守林站的任务该等玩家真的走到那里再开始。
+## 不用 auto_start：营地的任务会一直挂在 HUD 上，
+## 守林站的任务该等玩家真的走到那里再开始。
+## 支线同理——它们各自属于一个地方，到了才出现。
 func _on_location_entered(location_id: StringName) -> void:
-	if location_id != &"ranger_station":
+	if location_id == &"ranger_station":
+		if quest_manager.get_state(&"ranger_station_signal") == null:
+			quest_manager.start_quest(&"ranger_station_signal")
 		return
-	if quest_manager.get_state(&"ranger_station_signal") != null:
+
+	var side_quest: StringName = SIDE_QUESTS_BY_LOCATION.get(location_id, &"")
+	if side_quest == &"":
 		return
-	quest_manager.start_quest(&"ranger_station_signal")
+	if quest_manager.get_state(side_quest) != null:
+		return
+	quest_manager.start_quest(side_quest)
