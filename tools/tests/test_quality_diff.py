@@ -179,6 +179,59 @@ def test_capture_script_reports_vsync_and_hides_live_readout() -> None:
     assert "debug_overlay.visible = false" in text
 
 
+# ---------------------------------------------------------------- 抓图必须与时间无关
+#
+# 2026-12-08 的教训：草木摇曳是 TIME 驱动的，相位取决于「开跑到现在过了多少秒」，
+# 而那取决于机器当时的负载。实测**同一份代码只多等 6 帧**（0.1 秒），
+# 像素差异就到了 2.27%~2.61%——比阈值 2.5% 还大。
+# 闸门于是会把「这次抓图晚了 0.1 秒」当成「画面坏了」。
+#
+# 所以抓图脚本必须**冻住时间**：冻结之后同一份代码无论早晚抓、机器多忙，
+# 抓出来的图逐字节相同（实测 0.00%），闸门只反映内容的变化。
+# 下面这几条就是钉住这个约定：去掉冻结，测试必须变红。
+
+
+def test_capture_script_freezes_time() -> None:
+    """抓图脚本必须把时间冻住（Engine.time_scale = 0.0）。
+
+    不冻的话，闸门量的是「抓图晚了多久」，不是「画面变了没有」。
+    断言的是**没被注释掉的那一行**——注释掉等于没开。
+    """
+    text = _repo_text("game/tests/capture_quality.gd")
+    assert re.search(r"^\s*Engine\.time_scale\s*=\s*0\.0\s*$", text, re.M), (
+        "抓图脚本没有真正冻住时间，闸门会量到动画相位"
+    )
+
+
+def test_capture_script_reports_frozen_timescale() -> None:
+    """抓图日志必须报出时间倍率：事后才知道基线是在什么状态下录的。"""
+    text = _repo_text("game/tests/capture_quality.gd")
+    assert "timescale=%s" in text, "抓图日志没有报时间倍率"
+    assert "Engine.time_scale" in text
+
+
+def test_capture_script_keeps_player_grounded() -> None:
+    """冻住时间后玩家不会自己落地，状态机会停在 Airborne。
+
+    基线图左下角显示「状态: Airborne」会让人以为游戏出问题了，
+    所以抓图脚本要手动把状态切回 Grounded。
+    """
+    text = _repo_text("game/tests/capture_quality.gd")
+    assert re.search(
+        r"transition_to\(PlayerStateMachine\.State\.GROUNDED\)", text
+    ), "抓图脚本没有把玩家状态切回 Grounded"
+
+
+def test_quality_docs_mention_the_time_freeze() -> None:
+    """文档必须写明「抓图冻住时间」这件事。
+
+    这是最容易悄悄漂掉的一处：脚本改了、文档没改，
+    下一个人照着文档理解噪声底，就会按旧数字判断门禁。
+    """
+    text = _repo_text("docs/quality-tiers.md")
+    assert "Engine.time_scale" in text, "docs/quality-tiers.md 没写抓图为什么要冻住时间"
+
+
 # ---------------------------------------------------------------- 对着真基线的负例
 #
 # 上面那些用例证明的是**退出码逻辑**；

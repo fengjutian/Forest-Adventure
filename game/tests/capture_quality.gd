@@ -17,8 +17,20 @@ extends Node
 ##   自由跑时帧时长随负载浮动，累计时间飘了几十毫秒，动画就摆到了不同角度。
 ##   所以**基线和本次抓图必须是同一条命令**，否则闸门会把帧节奏差当成画面坏了。
 ##
-## 脚本会打印 `CAPTURE vsync=on/off`；垂直同步开着时**不打印帧时间数字**
-## （那是刷新率，不是渲染开销）。
+## 脚本会打印 `CAPTURE vsync=on/off timescale=0`；
+## 垂直同步开着时**不打印帧时间数字**（那是刷新率，不是渲染开销）。
+##
+## **为什么把时间冻住**（`Engine.time_scale = 0.0`）：
+##
+## 草木摇曳是 TIME 驱动的，相位取决于「开跑到现在过了多少秒」，
+## 而那取决于机器当时的负载。实测（2026-12-08）：**同一份代码只多等 6 帧**
+## （0.1 秒），像素差异就达到 **2.27%~2.61%**——比阈值 2.5% 还大。
+## 闸门会把「这次抓图晚了 0.1 秒」当成「画面坏了」，
+## 而画面其实一个字都没改。
+##
+## 冻住时间之后动画停在初始相位：同一份代码无论早晚抓、机器多忙，
+## 抓出来的图**逐字节相同**（实测 0.00%）。闸门于是只反映**内容**的变化。
+## 代价是基线里看不到摆动——那是内容闸门本来就不管的事。
 ##
 ## 输出：build/screenshots/quality/<档位>_<机位>.png
 ##
@@ -76,12 +88,21 @@ var _vsync_enabled: bool = false
 
 
 func _ready() -> void:
+	# **把时间冻住**：草与树叶的摆动是 TIME 驱动的，
+	# 相位取决于「开跑到现在过了多少秒」，而那取决于机器当时的负载。
+	# 不冻住的话，同一份代码只要早抓 0.1 秒，差异就能到 2.6%——
+	# 比阈值还大（实测：多等 6 帧 = 2.27%～2.61%）。
+	# 冻住之后动画停在初始相位，抓图只反映**内容**的变化。
+	Engine.time_scale = 0.0
+
 	# 垂直同步开着时，帧时间会被刷新率钉平（60 Hz 屏上全是 16.6 ms），
 	# 这种数字拿来比档位是自欺欺人。命令行的 --disable-vsync
 	# 只改显示端、项目设置仍然是「开」，所以只能问显示端本身。
 	_vsync_enabled = DisplayServer.get_name() != "headless" \
 		and DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED
-	print("CAPTURE vsync=%s（垂直同步开启时帧时间无效，只出图）" % ("on" if _vsync_enabled else "off"))
+	print("CAPTURE vsync=%s timescale=%s（时间冻结后抓图只反映内容变化）" % [
+		("on" if _vsync_enabled else "off"), Engine.time_scale,
+	])
 
 	# 先钉窗口尺寸，再等几帧让 viewport 按新尺寸重建
 	get_window().size = CAPTURE_SIZE
@@ -101,6 +122,11 @@ func _ready() -> void:
 		return
 	_environment = world_environment.environment
 	_player.set_physics_process(false)
+	# 冻结时间后玩家不会自己落到地面上，状态机会停在 Airborne，
+	# HUD 左下角就显示「状态: Airborne」——基线图不该看起来像人在空中。
+	# 状态机是独立节点，物理停掉之后它不会再改状态，直接切回 Grounded 即可。
+	if _player.state_machine != null:
+		_player.state_machine.transition_to(PlayerStateMachine.State.GROUNDED)
 	# 关掉玩家的每帧逻辑（持弓呼吸/惯性），否则同一机位每张图的弓都在动
 	_player.set_process(false)
 
