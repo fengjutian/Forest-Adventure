@@ -1,4 +1,4 @@
-[gd_scene load_steps=11 format=3]
+[gd_scene load_steps=12 format=3]
 
 [ext_resource type="Script" path="res://scripts/world/ranger_station.gd" id="1_station"]
 [ext_resource type="Script" path="res://scripts/world/ranger_station_builder.gd" id="2_builder"]
@@ -6,6 +6,7 @@
 [ext_resource type="Script" path="res://scripts/interaction/device_interactable.gd" id="4_device"]
 [ext_resource type="Script" path="res://scripts/world/location_trigger.gd" id="5_trigger"]
 [ext_resource type="Script" path="res://scripts/interaction/clue_interactable.gd" id="6_clue"]
+[ext_resource type="Script" path="res://scripts/world/fast_travel_point.gd" id="7_travel"]
 
 [sub_resource type="CylinderShape3D" id="CylinderShape3D_trigger"]
 radius = 12.0
@@ -77,6 +78,13 @@ body = "【守林日志 · 最后几页】
 第四天：无线电能收到回话，但呼号不是我们的人。
 
 第七天：我不打算再往北走了。日志留在这里——谁找到它，谁就替我把三处地标记下来。站里的无线电要方向才能校准。"
+
+[node name="FastTravelPoint" type="Marker3D" parent="."]
+position = Vector3(0, 0, 4.5)
+script = ExtResource("7_travel")
+fast_travel_id = &"ranger_station"
+display_name = "废弃守林站"
+location_id = &"ranger_station"
 
 [node name="LocationTrigger" type="Area3D" parent="."]
 collision_layer = 0

@@ -16,6 +16,8 @@ const SHEET_MARGIN := 90.0
 const SCALE_BAR_METERS := 100.0
 
 var _landmarks: Array = []
+## 可用的快速旅行落脚点。每项 {id, name, pos: Vector2（世界 XZ）}。
+var _fast_travel_points: Array = []
 
 
 func _ready() -> void:
@@ -26,6 +28,20 @@ func _ready() -> void:
 func set_landmarks(landmarks: Array) -> void:
 	_landmarks = landmarks
 	queue_redraw()
+
+
+## 快速旅行落脚点。地图上按数字键选。
+func set_fast_travel_points(points: Array) -> void:
+	_fast_travel_points = points
+	queue_redraw()
+
+
+## 快速旅行落脚点的名字。测试用。
+func get_fast_travel_names() -> Array[String]:
+	var names: Array[String] = []
+	for entry in _fast_travel_points:
+		names.append(String(entry.get("name", "")))
+	return names
 
 
 func get_landmark_names() -> Array[String]:
@@ -73,6 +89,35 @@ func _draw() -> void:
 		draw_string(
 			font, point + Vector2(8.0, 4.0), String(entry.get("name", "")),
 			HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, Color(0.22, 0.17, 0.1)
+		)
+
+	# 快速旅行落脚点：编号 + 名字，按数字键选。
+	#
+	# 画在纸面左上角：那一块本来是空的（山脊地标在正上方），
+	# 挤在地标旁边会跟地名糊在一起。
+	if not _fast_travel_points.is_empty():
+		var list_origin := sheet.position + Vector2(18.0, 78.0)
+		draw_string(
+			font, list_origin, "快速旅行　按数字键",
+			HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, Color(0.33, 0.27, 0.17)
+		)
+		for index in _fast_travel_points.size():
+			var entry: Dictionary = _fast_travel_points[index]
+			var row := list_origin + Vector2(0.0, 17.0 + float(index) * 16.0)
+			draw_string(
+				font, row, "%d. %s" % [index + 1, String(entry.get("name", ""))],
+				HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, Color(0.22, 0.17, 0.1)
+			)
+
+	# 落脚点在图上的位置：方框 + 编号。
+	for index in _fast_travel_points.size():
+		var entry: Dictionary = _fast_travel_points[index]
+		var marker := world_to_sheet(entry.get("pos", Vector2.ZERO), sheet)
+		draw_rect(Rect2(marker - Vector2(5.0, 5.0), Vector2(10.0, 10.0)),
+			Color(0.2, 0.35, 0.5), false, 2.0)
+		draw_string(
+			font, marker + Vector2(7.0, 4.0), str(index + 1),
+			HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, Color(0.15, 0.28, 0.42)
 		)
 
 	# 北向箭头（地图上方 = 北，即世界 -Z）

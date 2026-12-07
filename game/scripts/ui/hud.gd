@@ -95,6 +95,15 @@ var _map_open: bool = false
 ## 按住 C 才显示；抓图与测试用强制开关绕过输入。
 var _compass_forced: bool = false
 
+## ---------------------------------------------------------------- 快速旅行
+##
+## **菜单挂在地图上**：M 打开地图，按数字键选落脚点。
+## 不另开一个面板——地图上本来就有"去过哪些地方"的信息，
+## 落脚点就是那些地方的传送版。
+##
+## 解锁条件是「去过」（`FastTravelPoint.is_unlocked`），不是剧情解锁。
+const FAST_TRAVEL_SLOTS := 9
+
 ## ---------------------------------------------------------------- 暂停与设置
 ##
 ## 暂停用 `SceneTree.paused`，HUD 自己设为 PROCESS_MODE_ALWAYS，
@@ -116,6 +125,9 @@ var _quality_hint: Label
 ## 最近一次任务完成的提示。挂在任务栏第一行，
 ## 直到下一条任务开始为止。
 var _completion_note: String = ""
+## 顶部的一次性提示（区域名、门槛反馈）。几秒后自己消失。
+var _notice_note: String = ""
+var _notice_expires_at: float = 0.0
 
 ## ---------------------------------------------------------------- 阅读界面
 ##
@@ -130,6 +142,8 @@ var _document_open: bool = false
 func _ready() -> void:
 	# 暂停菜单要能在 SceneTree 暂停时继续跑：否则 Esc 之后再无响应
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	# 生态区系统靠这个组找到 HUD（它不在别的节点下面）
+	add_to_group(&"hud")
 	EventBus.interaction_target_changed.connect(_on_target_changed)
 	EventBus.health_changed.connect(_on_health_changed)
 	EventBus.stamina_changed.connect(_on_stamina_changed)
@@ -309,6 +323,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		var index := _slot_index_for_key(event as InputEventKey)
 		if index >= 0:
 			use_slot(index)
+			return
+	# 地图打开时数字键选快速旅行落脚点。
+	# 地图与背包、制作互斥（上面关掉了那两个），所以数字键在这里是空着的。
+	if _map_open and event is InputEventKey and event.is_pressed() \
+			and not (event as InputEventKey).is_echo():
+		var travel_index := _slot_index_for_key(event as InputEventKey)
+		if travel_index >= 0:
+			_fast_travel_to(travel_index)
+			return
 
 
 # ------------------------------------------------------------------ 按键提示
@@ -586,7 +609,14 @@ func _on_player_view_changed(third_person: bool) -> void:
 ## 有了支线任务之后那会出问题：玩家同时挂着几条支线，
 ## 只能看见最后开始的那条，其余几条像是凭空消失了。
 func _update_quest_line() -> void:
+	# 标签还没建好时（初始化早期）不要碰它——空引用会变成一条脚本报错，
+	# 而不是一条检查结果。
+	if quest_label == null:
+		return
 	var lines: Array[String] = []
+	_notice_expired()
+	if not _notice_note.is_empty():
+		lines.append(_notice_note)
 	if not _completion_note.is_empty():
 		lines.append(_completion_note)
 	if _quest_manager != null:
@@ -599,6 +629,40 @@ func _update_quest_line() -> void:
 	if text == quest_label.text:
 		return
 	quest_label.text = text
+
+
+## 顶部提示。text 为空表示清掉。
+##
+## 区域名与门槛反馈走这里：它是一闪而过的信息，
+## 不该像任务目标那样一直挂在屏幕上（docs/open-world-design.md §7：
+## 环境引导优先于常驻 UI）。
+##
+## ``force`` 为 false 时**不覆盖还没过期的提示**：
+## 区域名是低优先级信息（玩家知道自己到了哪儿），
+## 而「刚传送完」「门槛挡住了」这类提示更该被看见。
+func show_notice(text: String, seconds: float = 4.0, force: bool = true) -> void:
+	if not force and not _notice_note.is_empty():
+		_notice_expired()
+		if not _notice_note.is_empty():
+			return
+	_notice_note = text
+	_notice_expires_at = 0.0 if text.is_empty() else Time.get_ticks_msec() / 1000.0 + seconds
+	_update_quest_line()
+
+
+## 当前顶部提示的文本。测试用。
+func get_notice_text() -> String:
+	return _notice_note
+
+
+## 提示到期就清掉。
+func _notice_expired() -> void:
+	if _notice_note.is_empty():
+		return
+	if Time.get_ticks_msec() / 1000.0 < _notice_expires_at:
+		return
+	_notice_note = ""
+	_notice_expires_at = 0.0
 
 
 ## 任务标题。拿不到定义时退回任务 id。
@@ -1103,6 +1167,7 @@ func toggle_map() -> void:
 			_craft_panel.visible = false
 		if _map_panel != null:
 			_map_panel.set_landmarks(_map_landmarks())
+			_map_panel.set_fast_travel_points(_fast_travel_menu_entries(_fast_travel_points()))
 	if _map_panel != null:
 		_map_panel.visible = _map_open
 	update_compass()
@@ -1159,6 +1224,58 @@ func _map_landmarks() -> Array:
 			"pos": Vector2(40.0, -240.0), "kind": "discovery",
 		})
 	return landmarks
+
+
+# ------------------------------------------------------------------ 快速旅行
+
+
+## 当前可用的快速旅行落脚点。
+func _fast_travel_points() -> Array[FastTravelPoint]:
+	var fast_travel := _find_fast_travel()
+	if fast_travel == null:
+		return []
+	return fast_travel.available_points()
+
+
+func _find_fast_travel() -> FastTravel:
+	for node in get_tree().get_nodes_in_group(&"fast_travel"):
+		var fast_travel := node as FastTravel
+		if fast_travel != null:
+			return fast_travel
+	return null
+
+
+## 传送到第 index 个落脚点（0 起）。返回是否真的去了。
+##
+## 传送完把地图关上：玩家接着要走路了，地图挡着路。
+func _fast_travel_to(index: int) -> bool:
+	var points := _fast_travel_points()
+	if index < 0 or index >= points.size():
+		return false
+	var fast_travel := _find_fast_travel()
+	if fast_travel == null:
+		return false
+	if not fast_travel.travel_to(points[index]):
+		return false
+	if _map_open:
+		toggle_map()
+	show_notice("已到达%s" % points[index].display_name, 3.0)
+	return true
+
+
+## 地图上画的快速旅行落脚点。每项 {id, name, pos: Vector2（世界 XZ）}。
+##
+## 位置直接取自场景里的落脚点标记，**不抄一份坐标**——
+## 抄的那份迟早会跟场景对不上。
+func _fast_travel_menu_entries(points: Array[FastTravelPoint]) -> Array:
+	var entries: Array = []
+	for point in points:
+		entries.append({
+			"id": point.fast_travel_id,
+			"name": point.display_name,
+			"pos": Vector2(point.global_position.x, point.global_position.z),
+		})
+	return entries
 
 
 # ------------------------------------------------------------------ 暂停与设置
