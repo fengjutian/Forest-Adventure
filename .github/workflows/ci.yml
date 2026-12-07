@@ -70,6 +70,12 @@ jobs:
       - name: 世界事件表自检
         run: python tools/check_world_events.py
 
+      # 生态区表自检：区表（regions.json）是唯一事实源。
+      # 抓的是「区表有缝」「改了表没重生成」「脚本默认值与默认区对不上」
+      # 「门槛旗标没有装置能置上（那个区永远进不去）」。
+      - name: 生态区表自检
+        run: python tools/check_world_regions.py
+
       # 场景 parent 路径扫描：Godot 的 .tscn 里 parent="X" 只解析根的直接子节点，
       # 写成孙节点的话碰撞体会变成孤儿、触发器静默失效，而且没有测试会变红。
       - name: 场景 parent 路径扫描
@@ -157,6 +163,11 @@ jobs:
       # 资源也得真的加载得起来（文件层面对不上，这里能抓出来）。
       - name: 世界事件资源校验
         run: timeout 300 "${GODOT_EXE}" --headless --path game --script res://tools/validate_world_events.gd
+
+      # 生态区资源一致性：区表与生成的 .tres 必须逐字段一致，
+      # 区表还要无缝无叠地铺满整个世界，资源也得真的加载得起来。
+      - name: 生态区资源校验
+        run: timeout 300 "${GODOT_EXE}" --headless --path game --script res://tools/validate_world_regions.gd
 
       # 真产物必须零 P0 / 零 P1。退出码 0 才算过。
       - name: 导入检查器（真实产物应零 P0/P1）

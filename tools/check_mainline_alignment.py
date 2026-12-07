@@ -11,9 +11,16 @@
 山脊信号装置属完整版的雾林章节。裁决在文档里被悄悄回退、
 或者代码里的主线目标指向了不存在的东西，这个脚本都会失败。
 
+**裁决 D2 仍然成立**：垂直切片的验收场景还是收在守林站，
+``docs/game-design.md`` §10 与 ``docs/first-scene-design.md`` §4.6 里
+仍然不许出现完整版专属的道具。
+**M5 第一章（山脊信号装置）是在切片之后另起的一章**，
+它作为已实现的主线登记在 ``EXPECTED_QUESTS`` 里，
+但它不属于切片——所以切片文档的检查一条也没放松。
+
 检查项
 ------
-1. 主线任务链的**形状**：两条任务资源、阶段顺序、目标 ID、``auto_start``
+1. 主线任务链的**形状**：任务资源、阶段顺序、目标 ID、``auto_start``
    必须与下面的 ``EXPECTED_QUESTS`` 逐项一致。
 2. 支线任务链的**形状**：支线不在裁决 D2 的范围里（那是主线的事），
    但它们同样不该悄悄跑偏，所以另有一份 ``SIDE_QUESTS`` 清单管着。
@@ -47,7 +54,11 @@ DOC_DIR = REPO_ROOT / "docs"
 
 # --- 裁决 D2 的机器可读形态 -------------------------------------------------
 #
-# 垂直切片主线允许出现的目标。改了这里等于改裁决，必须同步改文档。
+# **已实现的主线任务链**。改了这里等于改主线，必须同步改文档。
+#
+# 前两条是垂直切片（裁决 D2）：营地无线电 → 守林站无线电。
+# 第三条是 M5 第一章：山脊信号装置——**切片之后**另起的一章，
+# 不是切片的一部分（切片的验收场景仍然收在守林站）。
 #
 # **耦合提醒**：改动主线任务链（加阶段、改目标、改任务资源）时，
 # 本文件的 ``EXPECTED_QUESTS`` 必须一起改，否则这个检查会失败——
@@ -74,6 +85,16 @@ EXPECTED_QUESTS: dict[str, dict] = {
             ("survey_south", "object.inspected", "survey_south"),
             ("calibrate_radio", "device.repaired", "ranger_station_radio"),
             ("recover_recording", "item.collected", "ranger_recording"),
+        ],
+    },
+    "ridge_signal_device": {
+        "title": "岭上的信号装置",
+        "auto_start": False,
+        "stages": ["retrieve_plate", "install_device", "return_camp"],
+        "objectives": [
+            ("take_reflector_plate", "item.collected", "reflector_plate"),
+            ("install_reflector_plate", "device.repaired", "ridge_signal_device"),
+            ("report_to_camp", "camp.returned", "camp"),
         ],
     },
 }

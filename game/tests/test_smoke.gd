@@ -88,6 +88,7 @@ func _ready() -> void:
 	await _test_impact_particles()
 	_test_pause_and_settings()
 	_test_ranger_station()
+	await _test_world_regions()
 	_test_clue_documents()
 	_test_death_loop()
 	await _test_side_quests()
@@ -2813,6 +2814,182 @@ func _test_ranger_station() -> void:
 		_assert(hud.get_map_landmark_names().has("废弃守林站"),
 			"发现后守林站出现在地图上")
 		hud.toggle_map()
+
+
+## 生态区、区域门槛、岭上的信号装置与快速旅行（M5 第一章）。
+##
+## 这一组断言的是「世界真的分成了两区，而且门真的会关」：
+## - 区表铺满世界：玩家不会走进「没有区」的地方；
+## - 雾林在装置修好之前进不去，而且**有世界内反馈**（不是隐形墙）；
+## - 装置修好后旗标置上、雾林开放；
+## - 快速旅行能把玩家送到去过的据点，没去过的不给送。
+func _test_world_regions() -> void:
+	# --- 区表 ---
+	var fog_forest := RegionMap.by_id(&"fog_forest")
+	_assert(fog_forest != null, "区表里有雾林")
+	if fog_forest == null:
+		return
+	var pine_valley := RegionMap.by_id(&"pine_valley")
+	_assert(pine_valley != null, "区表里有松木林")
+	_assert(RegionMap.region_at_z(-450.0) == fog_forest, "z=-450 落在雾林")
+	_assert(RegionMap.region_at_z(0.0) == pine_valley, "z=0 落在松木林")
+	_assert(RegionMap.region_at_z(-1000.0) == null, "世界之外没有区")
+
+	# --- 门槛 ---
+	var flag := fog_forest.gate_flag
+	_assert(fog_forest.is_gated(), "雾林有门槛")
+	_assert(not fog_forest.gate_message.is_empty(), "雾林门槛有世界内反馈文案")
+	GameState.set_flag(flag, false)
+	_assert(not RegionGate.is_open(fog_forest), "旗标没置上时雾林是关的")
+	_assert(RegionGate.is_open(pine_valley), "松木林没有门槛，永远开着")
+
+	# --- 岭上的装置 ---
+	var device: DeviceInteractable = null
+	var reflector_pickup: PickupInteractable = null
+	for node in get_tree().get_nodes_in_group(&"interactable"):
+		var interactable := node as Interactable
+		if interactable == null:
+			continue
+		if interactable is DeviceInteractable and interactable.device_id == &"ridge_signal_device":
+			device = interactable as DeviceInteractable
+		elif interactable is PickupInteractable and interactable.stable_id == &"station_reflector":
+			reflector_pickup = interactable as PickupInteractable
+
+	_assert(device != null, "岭上有信号装置")
+	_assert(reflector_pickup != null, "守林站有反射板可拾取")
+	if device == null:
+		return
+	_assert(not device.is_repaired(), "装置初始未修复")
+	_assert(device.required_item_id == &"reflector_plate", "装置需要反射板")
+	_assert(device.sets_world_flag == flag, "装置修好后置上雾林旗标")
+
+	# 没有板子时修不了：不能靠「先点装置」跳过取板子这一步。
+	device.interact(_player)
+	_assert(not device.is_repaired(), "没有反射板时装置修不了")
+	_assert(device.get_prompt(_player).contains("还缺"), "缺板子时提示还缺反射板")
+
+	# --- 任务链 ---
+	_quest_manager.start_quest(&"ridge_signal_device")
+	var state := _quest_manager.get_state(&"ridge_signal_device")
+	_assert(state != null, "岭上任务已注册并启动")
+	if state == null:
+		return
+	_assert(state.current_stage == 0, "岭上任务从取反射板开始")
+
+	if reflector_pickup != null:
+		reflector_pickup.interact(_player)
+	_assert(_inventory.count_item(&"reflector_plate") >= 1, "拿到反射板")
+	_assert(state.current_stage == 1,
+		"拿到反射板后进入装装置阶段（实际 %d）" % state.current_stage)
+
+	device.interact(_player)
+	_assert(device.is_repaired(), "有反射板时装置修复成功")
+	_assert(GameState.get_flag(flag, false), "装置修好后置上雾林旗标")
+	_assert(RegionGate.is_open(fog_forest), "旗标置上后雾林开放")
+	_assert(state.current_stage == 2,
+		"装置修好后进入回营地阶段（实际 %d）" % state.current_stage)
+
+	# --- 门槛真的会挡住人，而且给理由 ---
+	await _test_region_gate_blocks(flag)
+
+	# --- 能见度上限归天气控制器所有 ---
+	#
+	# 这里量的是**区域上限**自己的语义，所以用 `baseline_without_event()`：
+	# 「雾提前」事件结束后还有一段把能见度往回抬的动画，
+	# 那段时间里 `effective_baseline()` 本来就该低于天气基准——
+	# 拿它来断言「上限撤掉后回到天气基准」会随机变红。
+	# 事件的效果由上面「雾提前让能见度下降」那条断言管。
+	var weather := get_tree().get_first_node_in_group(&"weather_controller") as WeatherController
+	_assert(weather != null, "天气控制器已加载")
+	if weather != null:
+		weather.set_visibility_cap(fog_forest.visibility_cap)
+		_assert(is_equal_approx(weather.baseline_without_event(), fog_forest.visibility_cap),
+			"区域上限压住基准能见度")
+		weather.set_visibility_cap(0.0)
+		_assert(is_equal_approx(weather.baseline_without_event(), weather.weather_baseline()),
+			"撤掉上限后回到天气自己的基准")
+
+	# --- 区域威胁倍率 ---
+	_assert(RegionThreatSpawner.extra_count(1.0) == 0, "倍率 1.0 的区不多刷怪")
+	_assert(RegionThreatSpawner.extra_count(1.8) == 2, "倍率 1.8 的区多刷 2 只")
+
+	# --- 植被密度受区域上限约束 ---
+	var world := get_tree().get_first_node_in_group(&"chunked_world") as ChunkedWorld
+	if world != null and world.field != null:
+		var density := world.field.vegetation_density(0.0, -450.0)
+		_assert(density <= fog_forest.vegetation_density + 0.001,
+			"雾林里的植被密度不超过该区上限（%.3f ≤ %.3f）" % [
+				density, fog_forest.vegetation_density
+			])
+
+	# --- 快速旅行 ---
+	await _test_fast_travel()
+
+
+## 雾林没开放时，玩家走不进去，而且知道自己为什么进不去。
+func _test_region_gate_blocks(flag: StringName) -> void:
+	var region_system := get_tree().get_first_node_in_group(&"region_system") as RegionSystem
+	_assert(region_system != null, "区域系统已加载")
+	if region_system == null:
+		return
+
+	var saved := _player.global_position
+	GameState.set_flag(flag, false)
+	_player.global_position = Vector3(saved.x, saved.y, -430.0)
+	_player.velocity = Vector3.ZERO
+
+	for _i in range(12):
+		await get_tree().process_frame
+		if _player.global_position.z > -400.0:
+			break
+
+	_assert(_player.global_position.z > -400.0,
+		"雾林没开放时玩家被挡在边界内侧（z=%.1f）" % _player.global_position.z)
+
+	var hud := _main.get_node_or_null("UI") as HUD
+	if hud != null:
+		_assert(hud.get_notice_text().length() > 0, "被挡住时 HUD 上有提示")
+		var message := RegionMap.by_id(&"fog_forest").gate_message
+		_assert(hud.get_notice_text().contains(message),
+			"提示里说明了为什么进不去")
+
+	_player.global_position = saved
+	_player.velocity = Vector3.ZERO
+	GameState.set_flag(flag, true)
+
+
+## 快速旅行：去过的据点能传，没去过的不给传。
+func _test_fast_travel() -> void:
+	var fast_travel := get_tree().get_first_node_in_group(&"fast_travel") as FastTravel
+	_assert(fast_travel != null, "快速旅行系统已加载")
+	if fast_travel == null:
+		return
+
+	var camp_point: FastTravelPoint = null
+	var ridge_point: FastTravelPoint = null
+	for point in fast_travel.available_points():
+		if point.fast_travel_id == &"camp":
+			camp_point = point
+		elif point.fast_travel_id == &"ridge_signal":
+			ridge_point = point
+	_assert(camp_point != null, "营地在快速旅行列表里")
+	_assert(ridge_point == null, "没去过的岭上还不是落脚点")
+
+	GameState.mark_location_discovered(&"ridge_signal")
+	ridge_point = null
+	for point in fast_travel.available_points():
+		if point.fast_travel_id == &"ridge_signal":
+			ridge_point = point
+	_assert(ridge_point != null, "发现岭上之后它成了可传送的落脚点")
+
+	if camp_point == null:
+		return
+	var saved := _player.global_position
+	_player.global_position = Vector3(0.0, 200.0, 0.0)
+	_assert(fast_travel.travel_to(camp_point), "传送到营地成功")
+	_assert(_player.global_position.distance_to(camp_point.destination()) < 1.0,
+		"传送后玩家落在落脚点附近")
+	_player.global_position = saved
 
 
 ## 第三人称：玩家看得见自己的角色（更像原神的视角）。

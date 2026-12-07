@@ -23,8 +23,22 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 PRESET_PATH = REPO_ROOT / "tools" / "forest_generator" / "presets" / "pine_valley.json"
 TERRAIN_FIELD = REPO_ROOT / "game" / "scripts" / "world" / "terrain_field.gd"
 WORLD_CHUNK = REPO_ROOT / "game" / "scripts" / "world" / "world_chunk.gd"
+REGION_TABLE = REPO_ROOT / "game" / "resources" / "regions" / "regions.json"
 
 PRESET = json.loads(PRESET_PATH.read_text(encoding="utf-8"))
+
+
+def _pine_valley_region() -> dict:
+    """区表里的松木林。
+
+    preset 描述的就是这一区（`region.id == "pine_valley"`），
+    所以凡是「松木林的林子长什么样」的数，事实源是区表，不是脚本常量。
+    """
+    table = json.loads(REGION_TABLE.read_text(encoding="utf-8"))
+    for region in table["regions"]:
+        if region["id"] == "pine_valley":
+            return region
+    raise AssertionError("区表里没有 pine_valley")
 
 
 def _spec() -> dict:
@@ -128,18 +142,26 @@ def test_preset_world_matches_runtime_constants() -> None:
     ):
         expected = gdscript_float(terrain, rf"var {gdscript_name}: float = ([-\d.]+)")
         assert world["camp"][name] == pytest.approx(expected)
+    # 树种比例与植被密度上限现在住在**区表**里（`resources/regions/regions.json`），
+    # 不再是 world_chunk.gd 的常量——雾林要有一套自己的比例，
+    # 而生成器里的 preset 描述的是「松木林」这一区。
+    # 所以这里对着区表里的 pine_valley 比。
+    region = _pine_valley_region()
+    for name, region_key in (
+        ("birch_ratio", "birch_ratio"),
+        ("snag_ratio", "snag_ratio"),
+        ("deadwood_ratio", "deadwood_ratio"),
+    ):
+        assert world["vegetation"][name] == pytest.approx(region[region_key])
+    assert world["vegetation"]["max_density"] == pytest.approx(region["vegetation_density"])
+    # 石头、灌木与地被仍然只有一份：它们不分区域。
     for name, constant in (
-        ("birch_ratio", "BIRCH_RATIO"),
-        ("snag_ratio", "SNAG_RATIO"),
-        ("deadwood_ratio", "DEADWOOD_RATIO"),
         ("rock_density", "ROCK_DENSITY"),
         ("shrub_density", "SHRUB_DENSITY"),
         ("ground_cover_density", "GROUND_COVER_DENSITY"),
     ):
         expected = gdscript_float(chunk, rf"const {constant} := ([-\d.]+)")
         assert world["vegetation"][name] == pytest.approx(expected)
-    max_density = gdscript_float(chunk, r"vegetation_density\([^,]+, [^,]+, ([-\d.]+)\)")
-    assert world["vegetation"]["max_density"] == pytest.approx(max_density)
 
 
 def test_valid_preset_has_no_warnings() -> None:
