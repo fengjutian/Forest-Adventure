@@ -7,6 +7,7 @@ extends Node3D
 const QUEST_DEFINITIONS := [
 	"res://resources/quests/camp_comm_radio.tres",
 	"res://resources/quests/ranger_station_signal.tres",
+	"res://resources/quests/ridge_signal_device.tres",
 	"res://resources/quests/camp_herbalist.tres",
 	"res://resources/quests/hunter_legacy.tres",
 	"res://resources/quests/guardian_crystal.tres",
@@ -38,6 +39,7 @@ const ITEM_DEFINITIONS := [
 	"res://resources/items/anomaly_core.tres",
 	"res://resources/items/ranger_note.tres",
 	"res://resources/items/ranger_recording.tres",
+	"res://resources/items/reflector_plate.tres",
 	"res://resources/items/charm_ward.tres",
 	"res://resources/items/wood.tres",
 	"res://resources/items/herb.tres",
@@ -337,11 +339,23 @@ func _on_location_entered(location_id: StringName) -> void:
 	if location_id == &"ranger_station":
 		if quest_manager.get_state(&"ranger_station_signal") == null:
 			quest_manager.start_quest(&"ranger_station_signal")
+		_start_quest_once(&"ridge_signal_device")
+		return
+
+	if location_id == &"ridge_signal":
+		# 岭上装置这一章在守林站和岭上都会启动：
+		# 反射板在守林站里，装置在岭上——先到哪儿都能起头。
+		_start_quest_once(&"ridge_signal_device")
 		return
 
 	var side_quest: StringName = SIDE_QUESTS_BY_LOCATION.get(location_id, &"")
 	if side_quest == &"":
 		return
-	if quest_manager.get_state(side_quest) != null:
+	_start_quest_once(side_quest)
+
+
+## 任务只启动一次。已经领过的（含读档恢复的）不再重来。
+func _start_quest_once(quest_id: StringName) -> void:
+	if quest_manager.get_state(quest_id) != null:
 		return
-	quest_manager.start_quest(side_quest)
+	quest_manager.start_quest(quest_id)

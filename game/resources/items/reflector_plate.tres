@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="ItemDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/item_definition.gd" id="1_item"]
+
+[resource]
+script = ExtResource("1_item")
+id = &"reflector_plate"
+display_name = "反射板"
+description = "从岭上基座上拆下来的反射板。守林员把它带回了站里。"
+max_stack = 1
+tags = Array[StringName]([&"quest_item"])
+use_effect = &"read"
+readable_text = "【反射板 · 背面刻着字】
+
+一面巴掌大的铝板，正面是褪色的反光涂层，四角用铜螺栓固定。
+
+背面用刀刻了一行很浅的字：
+
+「装回基座北面的卡座。别装反了——朝向不对，装置只会对着雾发出信号。」
+
+边缘还留着山脊上的青苔。它在雾里待了很久。"

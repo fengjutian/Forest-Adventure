@@ -1,0 +1,55 @@
+[gd_resource type="Resource" script_class="QuestDefinition" load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/quest_definition.gd" id="1_def"]
+[ext_resource type="Script" path="res://scripts/gameplay/quest_stage.gd" id="2_stage"]
+[ext_resource type="Script" path="res://scripts/gameplay/quest_objective.gd" id="3_obj"]
+
+[sub_resource type="Resource" id="QuestObjective_plate"]
+script = ExtResource("3_obj")
+id = &"take_reflector_plate"
+event_type = &"item.collected"
+target = &"reflector_plate"
+amount = 1
+description = "从守林站取回反射板"
+
+[sub_resource type="Resource" id="QuestObjective_install"]
+script = ExtResource("3_obj")
+id = &"install_reflector_plate"
+event_type = &"device.repaired"
+target = &"ridge_signal_device"
+amount = 1
+description = "把反射板装回岭上的基座，启动信号装置"
+
+[sub_resource type="Resource" id="QuestObjective_return"]
+script = ExtResource("3_obj")
+id = &"report_to_camp"
+event_type = &"camp.returned"
+target = &"camp"
+amount = 1
+description = "回营地，把岭上的事说一遍"
+
+[sub_resource type="Resource" id="QuestStage_plate"]
+script = ExtResource("2_stage")
+id = &"retrieve_plate"
+description = "岭上基座的卡座是空的。守林员把反射板拆回了站里——去守林站取它。"
+objectives = [SubResource("QuestObjective_plate")]
+
+[sub_resource type="Resource" id="QuestStage_install"]
+script = ExtResource("2_stage")
+id = &"install_device"
+description = "带着反射板上岭。装回基座北面的卡座，让装置重新对北面的雾。"
+objectives = [SubResource("QuestObjective_install")]
+
+[sub_resource type="Resource" id="QuestStage_return"]
+script = ExtResource("2_stage")
+id = &"return_camp"
+description = "装置响了。往北的路通了——回营地告诉别人。"
+objectives = [SubResource("QuestObjective_return")]
+
+[resource]
+script = ExtResource("1_def")
+id = &"ridge_signal_device"
+title = "岭上的信号装置"
+description = "北面的雾早到了六周，岭上的信号装置却哑着。反射板让人拆走了，装回去它才会重新对北面的雾。"
+auto_start = false
+stages = [SubResource("QuestStage_plate"), SubResource("QuestStage_install"), SubResource("QuestStage_return")]

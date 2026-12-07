@@ -22,6 +22,7 @@ func build(height_provider: Variant, origin: Vector2) -> void:
 	_place_cabin()
 	_place_lantern()
 	_place_radio_table()
+	_place_reflector_crate()
 	_place_barrel()
 	_place_woodpile()
 	_place_herb_bush()
@@ -122,6 +123,17 @@ func _place_lantern() -> void:
 func _place_radio_table() -> void:
 	_add_prop("RadioCrate", PropKit.make_prop(&"crate"), Vector2(2.6, 1.4), 8.0,
 		Vector3(1.2, 0.9, 1.0))
+
+
+## 反射板：守林员从岭上的基座上拆下来，带回了站里。
+##
+## 板子放在工作箱上——它是这一章的钥匙：
+## 岭上基座的卡座是空的，把这块板子装回去，装置才会重新对北面的雾。
+func _place_reflector_crate() -> void:
+	var crate := _add_prop("ReflectorCrate", PropKit.make_prop(&"crate"),
+		Vector2(-4.2, -1.0), 24.0, Vector3(1.2, 0.9, 1.0))
+	PickupInteractable.attach_to(crate, &"station_reflector", &"reflector_plate", 1,
+		"取下反射板", Vector3(1.0, 1.1, 0.9))
 
 
 func _place_barrel() -> void:

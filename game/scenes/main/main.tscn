@@ -1,4 +1,4 @@
-[gd_scene load_steps=13 format=3]
+[gd_scene load_steps=16 format=3]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
 [ext_resource type="Script" path="res://scripts/world/world_manager.gd" id="2_world"]
@@ -12,6 +12,9 @@
 [ext_resource type="PackedScene" path="res://scenes/ui/hud.tscn" id="10_hud"]
 [ext_resource type="Script" path="res://scripts/world/world_event_manager.gd" id="11_events"]
 [ext_resource type="Script" path="res://scripts/world/fog_creep.gd" id="12_fog"]
+[ext_resource type="Script" path="res://scripts/world/region_system.gd" id="13_region"]
+[ext_resource type="Script" path="res://scripts/world/fast_travel.gd" id="14_travel"]
+[ext_resource type="Script" path="res://scripts/world/region_threat_spawner.gd" id="15_threat"]
 
 [node name="Main" type="Node3D"]
 script = ExtResource("1_main")
@@ -42,6 +45,15 @@ script = ExtResource("11_events")
 
 [node name="FogCreep" type="Node" parent="WorldManager"]
 script = ExtResource("12_fog")
+
+[node name="RegionSystem" type="Node" parent="WorldManager"]
+script = ExtResource("13_region")
+
+[node name="FastTravel" type="Node" parent="WorldManager" groups=["fast_travel"]]
+script = ExtResource("14_travel")
+
+[node name="RegionThreatSpawner" type="Node3D" parent="WorldManager"]
+script = ExtResource("15_threat")
 
 [node name="Player" parent="." instance=ExtResource("9_player")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 8)

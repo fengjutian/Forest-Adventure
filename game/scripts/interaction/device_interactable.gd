@@ -15,6 +15,12 @@ extends Interactable
 ## 修复成功后发放的物品，例如守林站录下的录音。
 @export var reward_item_id: StringName = &""
 @export var reward_amount: int = 1
+## 修复成功后置上的世界旗标。
+##
+## 修好岭上的信号装置 → 雾林开放（`fog_forest_open`）。
+## **旗标是世界事实**，不是任务状态：装置修好了就是修好了，
+## 跟那条任务有没有被领走无关（docs/game-design.md §11 D2 的伏笔就是这么铺的）。
+@export var sets_world_flag: StringName = &""
 
 var _repaired: bool = false
 
@@ -33,12 +39,15 @@ func can_interact(_actor: Node) -> bool:
 	return not _repaired
 
 
-func get_prompt(_actor: Node) -> String:
+func get_prompt(actor: Node) -> String:
 	if _repaired:
 		return "已修复"
 	var missing := _missing_prerequisites()
 	if not missing.is_empty():
 		return "%s（还差 %d 处地标勘测）" % [prompt_text, missing.size()]
+	var item_label := _missing_item_label(actor)
+	if item_label != "":
+		return "%s（还缺%s）" % [prompt_text, item_label]
 	return prompt_text
 
 
@@ -64,8 +73,31 @@ func interact(actor: Node) -> void:
 	_repaired = true
 	EventBus.device_repaired.emit(device_id)
 	GameLog.info("设备修复完成", {"device": device_id})
+	_set_world_flag()
 	_grant_reward(actor)
 	GameState.mark_changed(stable_id, get_persistent_state())
+
+
+## 修复成功后置上世界旗标。
+##
+## 旗标进存档（GameState.world_flags），所以读档回来雾林还是开着的。
+func _set_world_flag() -> void:
+	if sets_world_flag == &"":
+		return
+	GameState.set_flag(sets_world_flag, true)
+
+
+## 缺少修复所需物品时，给玩家看得懂的名字（「还缺反射板」而不是「还缺 reflector_plate」）。
+func _missing_item_label(actor: Node) -> String:
+	if required_item_id == &"":
+		return ""
+	var inventory := PickupInteractable.resolve_inventory(actor)
+	if inventory == null or inventory.has_item(required_item_id, required_amount):
+		return ""
+	var definition := inventory.get_definition(required_item_id)
+	if definition == null:
+		return String(required_item_id)
+	return definition.display_name
 
 
 ## 修复后发放奖励物品，并补发 item.collected。
