@@ -91,6 +91,7 @@ func _ready() -> void:
 	await _test_world_regions()
 	await _test_fog_forest_soundscape()
 	await _test_fog_forest_sites()
+	await _test_fog_forest_camp()
 	_test_clue_documents()
 	_test_death_loop()
 	await _test_side_quests()
@@ -2612,6 +2613,15 @@ func _test_death_loop() -> void:
 	if hud != null:
 		_assert(not hud.is_death_screen_open(), "重生后关闭死亡界面")
 
+	# **没歇过脚时回主营地**：据点那一套（检查点）不能改掉原来的行为。
+	# 主营地的出生点在 (0, 0, 7.5)。
+	_assert(GameState.get_last_camp() == &"",
+		"没歇过脚时没有检查点")
+	var camp_spawn := Vector2(0.0, 7.5)
+	var landed := Vector2(_player.global_position.x, _player.global_position.z)
+	_assert(landed.distance_to(camp_spawn) < 3.0,
+		"没有检查点时重生回主营地（落在 %s）" % landed)
+
 
 ## 导航面板：指南针方位与纸地图。
 ##
@@ -3267,6 +3277,119 @@ func _test_fog_forest_sites() -> void:
 
 	_player.global_position = saved_position
 	_player.velocity = saved_velocity
+
+
+## 雾林的安全据点：能歇脚、上了地图、成了落脚点、倒下后能回到这儿。
+##
+## **据点比地标多两件事**，两件都要验：
+## 1. 能休息（回血与体力），并且**记下检查点**；
+## 2. 倒下后重生**回到这儿**，而不是三百米外的主营地。
+##
+## 没有第 2 条，雾林里死了还是被送回老远的主营地——
+## 那儿就不能叫「据点」，只是一堆能生火的木头。
+func _test_fog_forest_camp() -> void:
+	var sites := get_tree().get_first_node_in_group(&"region_sites") as RegionSites
+	if sites == null:
+		return
+
+	var camp: RegionSite = null
+	for site in sites.all_sites():
+		if site.is_camp():
+			camp = site
+			break
+	_assert(camp != null, "雾林有安全据点")
+	if camp == null:
+		return
+
+	var holder := _find_site_holder(camp.id)
+	_assert(holder != null, "据点 %s 在世界里" % camp.id)
+	if holder == null:
+		return
+
+	# --- 营火在这儿，而且认得清自己是谁的 ---
+	var campfire := _find_campfire(camp.id)
+	_assert(campfire != null, "据点 %s 有营火" % camp.id)
+	if campfire == null:
+		return
+	_assert(campfire.camp_id == camp.id, "营火记的是据点自己的 id")
+	_assert(campfire.get_prompt(_player) == camp.rest_prompt,
+		"营火的提示语来自表（%s）" % camp.rest_prompt)
+
+	# 这一条用例会改玩家位置、生命与检查点。
+	# **必须复原**：否则后面的用例（比如死亡重生）会被送到雾林里去，
+	# 症状会落在毫不相干的地方。
+	var saved_position := _player.global_position
+	var saved_velocity := _player.velocity
+	var saved_health := _player.health
+	var saved_stamina := _player.stamina
+	var saved_camp := GameState.get_last_camp()
+
+	# --- 走到据点上 → 被发现 ---
+	_player.global_position = Vector3(camp.x, _ground_height(camp.x, camp.z), camp.z)
+	_player.velocity = Vector3.ZERO
+	for _i in range(20):
+		await get_tree().physics_frame
+		if GameState.is_location_discovered(camp.id):
+			break
+	_assert(GameState.is_location_discovered(camp.id), "走到据点 %s 上 → 被发现" % camp.id)
+
+	# --- 上了地图，而且画成「落脚点」而不是普通地标 ---
+	var hud := _main.get_node_or_null("UI") as HUD
+	if hud != null:
+		hud.toggle_map()
+		await get_tree().process_frame
+		var on_map := false
+		var map_kind := ""
+		for entry in hud.get_map_landmark_entries():
+			if StringName(entry.get("id", "")) == camp.id:
+				on_map = true
+				map_kind = String(entry.get("kind", ""))
+		_assert(on_map, "据点 %s 上了地图" % camp.display_name)
+		_assert(map_kind == "safe",
+			"据点在地图上画成落脚点（kind=%s）" % map_kind)
+		hud.toggle_map()
+		await get_tree().process_frame
+
+	# --- 歇脚：回血、回体力、记下检查点 ---
+	_player.health = 30.0
+	_player.stamina = 5.0
+	campfire.interact(_player)
+	_assert(is_equal_approx(_player.health, _player.tuning.max_health),
+		"在据点歇脚回满血（实际 %.1f）" % _player.health)
+	_assert(is_equal_approx(_player.stamina, _player.tuning.max_stamina),
+		"在据点歇脚回满体力（实际 %.1f）" % _player.stamina)
+	_assert(GameState.get_last_camp() == camp.id,
+		"歇脚后检查点记成了据点自己（%s）" % GameState.get_last_camp())
+
+	# --- 倒下后回到这儿 ---
+	# 走真实路径：Main 读检查点 → SpawnManager 按 id 找出生点。
+	_player.global_position = Vector3(0.0, _ground_height(0.0, 0.0), 0.0)
+	if _main.has_method("_on_respawn_requested"):
+		_main.call("_on_respawn_requested")
+	var spawn := holder.get_node_or_null("SpawnPoint") as Node3D
+	_assert(spawn != null, "据点有出生点标记")
+	if spawn != null:
+		var distance := _player.global_position.distance_to(spawn.global_position)
+		_assert(distance < 3.0, "倒下重生回到据点（离出生点 %.1f m）" % distance)
+
+	# --- 复原 ---
+	if saved_camp == &"":
+		GameState.clear_last_camp()
+	else:
+		GameState.set_last_camp(saved_camp)
+	_player.global_position = saved_position
+	_player.velocity = saved_velocity
+	_player.health = saved_health
+	_player.stamina = saved_stamina
+
+
+## 找某个据点的营火。世界里还有主营地的营火，按 stable_id 认才准。
+func _find_campfire(camp_id: StringName) -> CampfireInteractable:
+	for node in get_tree().get_nodes_in_group(&"interactable"):
+		var campfire := node as CampfireInteractable
+		if campfire != null and campfire.stable_id == camp_id:
+			return campfire
+	return null
 
 
 ## 找某个地点的采集点。世界里可能有别的采集点，
