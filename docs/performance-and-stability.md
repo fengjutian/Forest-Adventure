@@ -437,3 +437,42 @@ CI 是 Linux + 软件光栅化，内存与帧时间的绝对值天然不同，
 
 CI 里那层外层的 `timeout` 是墙钟上限：脚本解析失败时场景没有任何退出逻辑，
 没有它 Godot 会带着空窗口一直转到 job 超时。
+
+---
+
+## 9. 冒烟测试输出里的已知噪声
+
+无头冒烟测试**偶尔**会在退出时多打两行：
+
+```text
+WARNING: ObjectDB instances leaked at exit (run with --verbose for details).
+ERROR: N resources still in use at exit (run with --verbose for details).
+```
+
+**这两行不影响判定**：退出码仍是 0，检查项仍全绿，CI 也照样过。
+判据始终是**退出码 + 检查项数**，不是这两行。
+
+**来源是音频**。加 `--verbose` 跑一次就会点名：
+
+```text
+Leaked instance: AudioStreamWAV:...         - Reference count: 3
+Leaked instance: AudioStreamPlaybackWAV:... - Reference count: 1
+Resource still in use: res://assets/generated/audio/sfx/arrow_whoosh.wav (AudioStreamWAV)
+Resource still in use: res://assets/generated/audio/sfx/wolf_howl.wav (AudioStreamWAV)
+```
+
+`Sfx` autoload 持有的 `AudioStreamPlayer` 在退出那一刻还在播，
+播放对象（`AudioStreamPlaybackWAV`）因此没被释放。
+**间歇出现**：同一份代码连跑多次，多数时候没有，偶尔有——
+取决于测试收尾那一刻有没有声音正在播。
+
+**为什么要专门写一节**：这两行长得很像「刚刚改的东西泄漏了」。
+2026-12-08 做雾林地标与资源点时就被它带偏过一次：
+那次冒烟多打了这两行，于是怀疑是新加的地点系统持有资源不放。
+判据是拿同一批日志里的另一次跑做对照——
+那一次**把地点节点从场景里摘掉了**（地点系统根本没运行），
+却同样报了这个数。于是排除掉是本轮引入的。
+
+**排除「是不是我这次改的」的办法**：找一条**改动不生效**的对照跑
+（把相关节点摘掉、或用功能开关关掉），看它报不报同样的东西。
+同一个数字在「开了」和「关了」两种状态下都出现，就是既有噪声。

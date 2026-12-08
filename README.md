@@ -156,6 +156,8 @@
   挂在箭上的尘土会被带着走。
   粒子数量跟画质档位走，低档确实更少
 - 无头冒烟测试全绿（检查项数以运行输出为准，不在文档里写死）
+  （退出时偶尔多打两行 `resources still in use` 是音频残留的**已知噪声**，
+  不影响退出码与判定——见 [`docs/performance-and-stability.md`](./docs/performance-and-stability.md) §9）
 
 > **M2 代码已收尾，M3 管线的 M3-1 ~ M3-4 全部完成。**
 > - [`docs/vertical-slice-completion.md`](./docs/vertical-slice-completion.md)
