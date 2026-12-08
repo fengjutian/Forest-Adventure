@@ -47,6 +47,16 @@ extends Resource
 ## 门槛没开时给玩家看的世界内反馈。
 @export var gate_message: String = ""
 
+## 这一区**专属的音频分区**。空 = 没有专属分区（用全局层）。
+##
+## 分区资源在 `res://resources/audio/zones/`（分区表 `zones.json`）。
+## 玩家的区一变，这一套声景就跟着开关：雾林有自己的底噪与异常声响，
+## 同时把全局层（风、松针、林鸟）压低——雾林听起来该是「闷」的。
+##
+## **这是个外键**：指向的分区必须真实存在，
+## `tools/check_world_regions.py` 守着这条（否则声景是静音的，而且没人发现）。
+@export var audio_zone: StringName = &""
+
 
 ## 这个区是否要旗标才能进。
 func is_gated() -> bool:

@@ -18,3 +18,4 @@ ground_tint_amount = 0.35
 threat_multiplier = 1.8
 gate_flag = &"fog_forest_open"
 gate_message = "岭上的装置还没响，北面的雾进不去。"
+audio_zone = &"fog_forest"

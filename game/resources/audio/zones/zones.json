@@ -2,6 +2,7 @@
   "schema": "audio-zones/1",
   "note": "环境声分区表（单一事实源）。`game/tools/build_audio_zones.gd` 读它生成 .tres，`tools/check_audio_assets.py` 读它做一致性校验——两边读同一份文件，混音表不会各说各话。artistic_db 是这一层**听感上想要的响度**（dB RMS）；写进资源的 volume_db 会扣掉音源自身的响度（manifest 里的 rms_db），所以「营火」（素材本身很轻）与「发电机」（素材本身很响）能处在同一量级上。",
   "global_zone_id": "global",
+  "note_zones": "分区有**两种进入方式**：一是世界里的 LocationTrigger（location_id 与 zone_id 同名，营地、溪谷上游、守林站、猎人营地遗址）；二是**生态区带来的专属声景**——区表 `game/resources/regions/regions.json` 的 `audio_zone` 字段指到某个分区，玩家的区变了这一套声景就跟着开关（目前是雾林）。**zone_id 与区 id 同名只是巧合**，绑定关系由区表那个字段决定。",
   "zones": [
     {
       "zone_id": "global",
@@ -55,6 +56,14 @@
       "zone_id": "ranger_camp",
       "global_gain_db": -2.0,
       "layers": []
+    },
+    {
+      "zone_id": "fog_forest",
+      "global_gain_db": -6.0,
+      "layers": [
+        {"id": "fog_drone", "artistic_db": -19.0},
+        {"id": "fog_call", "artistic_db": -26.0}
+      ]
     }
   ]
 }

@@ -85,6 +85,8 @@ func _build_region(region_def: Dictionary, region_id: String) -> bool:
 	definition.threat_multiplier = float(region_def.get("threat_multiplier", 1.0))
 	definition.gate_flag = StringName(region_def.get("gate_flag", ""))
 	definition.gate_message = String(region_def.get("gate_message", ""))
+	# 专属音频分区。空 = 这一区没有专属声景（用全局层）。
+	definition.audio_zone = StringName(region_def.get("audio_zone", ""))
 
 	var tint: Variant = region_def.get("ground_tint", [])
 	if typeof(tint) == TYPE_ARRAY and (tint as Array).size() >= 3:

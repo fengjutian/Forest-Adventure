@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="AudioZone" format=3]
+
+[ext_resource type="Script" path="res://scripts/audio/audio_layer.gd" id="1_v2ilo"]
+[ext_resource type="AudioStream" path="res://assets/generated/audio/fog_drone.wav" id="2_vgwed"]
+[ext_resource type="AudioStream" path="res://assets/generated/audio/fog_call.wav" id="3_38kul"]
+[ext_resource type="Script" path="res://scripts/audio/audio_zone.gd" id="4_rt3uk"]
+
+[sub_resource type="Resource" id="Resource_sr6ms"]
+script = ExtResource("1_v2ilo")
+layer_id = &"fog_drone"
+zone_id = &"fog_forest"
+stream = ExtResource("2_vgwed")
+volume_db = -4.6000000000000005
+
+[sub_resource type="Resource" id="Resource_7xafo"]
+script = ExtResource("1_v2ilo")
+layer_id = &"fog_call"
+zone_id = &"fog_forest"
+stream = ExtResource("3_38kul")
+volume_db = -8.4
+
+[resource]
+script = ExtResource("4_rt3uk")
+zone_id = &"fog_forest"
+global_gain_db = -6.0
+layers = Array[ExtResource("1_v2ilo")]([SubResource("Resource_sr6ms"), SubResource("Resource_7xafo")])

@@ -1,6 +1,7 @@
 {
   "schema": "world-regions/1",
   "note": "生态区表（单一事实源）。`game/tools/build_world_regions.gd` 读它生成 `res://resources/regions/*.tres`，`tools/check_world_regions.py` 与 `game/tools/validate_world_regions.gd` 读**同一份**文件做校验——区表不会「代码里一份、校验器里另一份」。区域是按世界坐标的**南北向带**划分的：主山脊（z = -340）把 1 km 见方的图分成两半，北边越岭是雾林。",
+  "note_audio_zone": "audio_zone 是这一区**专属的音频分区**（分区表在 `game/resources/audio/zones/zones.json`）。玩家的区变了，这一套声景就跟着开关；空 = 没有专属分区（用全局层）。**它是一个外键**：指向的分区必须真实存在，`tools/check_world_regions.py` 守着这条。",
   "regions": [
     {
       "id": "pine_valley",
@@ -16,7 +17,8 @@
       "ground_tint_amount": 0.0,
       "threat_multiplier": 1.0,
       "gate_flag": "",
-      "gate_message": ""
+      "gate_message": "",
+      "audio_zone": ""
     },
     {
       "id": "fog_forest",
@@ -32,7 +34,8 @@
       "ground_tint_amount": 0.35,
       "threat_multiplier": 1.8,
       "gate_flag": "fog_forest_open",
-      "gate_message": "岭上的装置还没响，北面的雾进不去。"
+      "gate_message": "岭上的装置还没响，北面的雾进不去。",
+      "audio_zone": "fog_forest"
     }
   ]
 }
