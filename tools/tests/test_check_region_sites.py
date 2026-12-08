@@ -62,6 +62,22 @@ def _resource(**overrides) -> dict:
     return site
 
 
+def _camp(**overrides) -> dict:
+    site = {
+        "id": "fog_wood_shed",
+        "region_id": "fog_forest",
+        "kind": "camp",
+        "display_name": "林中的旧柴棚",
+        "x": 185.0,
+        "z": -498.0,
+        "radius": 7.0,
+        "discovery_text": "柴棚的檐下堆着劈好的柴，火塘还是温的。",
+        "rest_prompt": "在火塘边歇一会儿",
+    }
+    site.update(overrides)
+    return site
+
+
 def _table(*sites: dict) -> dict:
     return {"schema": "region-sites/1", "sites": list(sites)}
 
@@ -132,7 +148,7 @@ def test_non_positive_radius_is_flagged() -> None:
     assert any("radius" in error for error in errors), errors
 
 
-# --- 两类地点的字段 ---------------------------------------------------------
+# --- 三种地点的字段 ---------------------------------------------------------
 
 
 def test_landmark_without_discovery_text_is_flagged() -> None:
@@ -154,15 +170,58 @@ def test_resource_with_non_positive_amount_is_flagged() -> None:
 
 
 def test_landmark_carrying_item_id_is_flagged() -> None:
-    """地标带 item_id → 报错（两类字段互斥）。"""
+    """地标带 item_id → 报错（字段互斥）。"""
     errors = checker.check_table(_table(_landmark(item_id="herb")))
     assert any("不该有的字段" in error for error in errors), errors
 
 
 def test_resource_carrying_discovery_text_is_flagged() -> None:
-    """资源点带 discovery_text → 报错（两类字段互斥）。"""
+    """资源点带 discovery_text → 报错（字段互斥）。"""
     errors = checker.check_table(_table(_resource(discovery_text="这里有草")))
     assert any("不该有的字段" in error for error in errors), errors
+
+
+def test_camp_without_rest_prompt_is_flagged() -> None:
+    """据点没有 rest_prompt → 报错（歇脚时没话说）。"""
+    errors = checker.check_table(_table(_camp(rest_prompt="")))
+    assert any("rest_prompt 为空" in error for error in errors), errors
+
+
+def test_camp_without_discovery_text_is_flagged() -> None:
+    """据点没有 discovery_text → 报错（发现了没话说）。"""
+    errors = checker.check_table(_table(_camp(discovery_text="")))
+    assert any("discovery_text 为空" in error for error in errors), errors
+
+
+def test_camp_carrying_item_id_is_flagged() -> None:
+    """据点带 item_id → 报错（字段互斥）。
+
+    **据点不是资源点**：它不产出材料，只产出「能歇脚」。
+    混进 item_id 会让「这一条属于哪类」变得没法判。
+    """
+    errors = checker.check_table(_table(_camp(item_id="herb")))
+    assert any("不该有的字段" in error for error in errors), errors
+
+
+def test_landmark_carrying_rest_prompt_is_flagged() -> None:
+    """地标带 rest_prompt → 报错（字段互斥）。"""
+    errors = checker.check_table(_table(_landmark(rest_prompt="歇会儿")))
+    assert any("不该有的字段" in error for error in errors), errors
+
+
+def test_resource_carrying_rest_prompt_is_flagged() -> None:
+    """资源点带 rest_prompt → 报错（字段互斥）。"""
+    errors = checker.check_table(_table(_resource(rest_prompt="歇会儿")))
+    assert any("不该有的字段" in error for error in errors), errors
+
+
+def test_valid_camp_passes_table_checks() -> None:
+    """合法的据点不该被误报（负例之外的正例）。
+
+    没有这一条的话，「据点永远被当成非法」也能让闸门一直绿着。
+    """
+    errors = checker.check_table(_table(_camp()))
+    assert errors == [], errors
 
 
 # --- 外键 -------------------------------------------------------------------
@@ -199,9 +258,22 @@ def test_resource_item_must_exist() -> None:
 def test_valid_site_passes_foreign_keys() -> None:
     """合法的地点不该被误报（负例之外的正例）。"""
     errors = checker.check_foreign_keys(
-        _table(_landmark(), _resource()), _regions(), {"herb", "wood"}
+        _table(_landmark(), _resource(), _camp()), _regions(), {"herb", "wood"}
     )
     assert errors == [], errors
+
+
+def test_camp_outside_its_region_is_flagged() -> None:
+    """据点摆在别的区的地里 → 报错。
+
+    据点比地标更容易摆错：它是「落脚点」，摆在松木林里的话，
+    玩家在雾林里倒下后重生会被送到一个雾林之外的地方——
+    看起来像重生坏了，其实是据点摆错了。
+    """
+    errors = checker.check_foreign_keys(
+        _table(_camp(z=-100.0)), _regions(), {"herb", "wood"}
+    )
+    assert any("不在区 fog_forest 的区间" in error for error in errors), errors
 
 
 # --- 生成的资源 -------------------------------------------------------------

@@ -8,7 +8,7 @@
 「次级地标」「资源点」「安全据点」全是空的——
 玩家走进雾林，除了雾和狼，什么也遇不上。
 
-这一轮补上**地标与资源点**。地点表是
+这一轮补上**地标、资源点与安全据点**。地点表是
 ``game/resources/sites/sites.json``（单一事实源），
 ``game/tools/build_region_sites.gd`` 读它生成 ``res://resources/sites/*.tres``，
 本脚本读**同一份**文件做一致性校验——两边读同一份表，
@@ -16,7 +16,7 @@
 
 检查项
 ------
-1. **表本身合法**：schema、地点 id 合法且唯一、kind 只有两种、
+1. **表本身合法**：schema、地点 id 合法且唯一、kind 只有三种、
    坐标与半径是合法数字、世界坐标在图内。
 2. **外键闭环**：
    - 每条地点的 ``region_id`` 必须指向区表里真实存在的区；
@@ -24,9 +24,11 @@
      这一条抓的是「写在雾林名下的地点其实摆在松木林里」——
      位置错了以后没有任何程序会报错，地点就静静地待错地方；
    - 资源点的 ``item_id`` 必须指向真实存在的物品资源。
-3. **两类地点各有必填字段**：地标要 discovery_text（否则发现了没话说），
-   资源点要 item_id 与 amount（否则采了没东西）。
-   **两类互斥**：地标带 item_id、资源点带 discovery_text 都是写错了。
+3. **三种地点各有必填字段**：地标要 discovery_text（否则发现了没话说），
+   资源点要 item_id 与 amount（否则采了没东西），
+   据点要 discovery_text 与 rest_prompt（否则歇不了脚）。
+   **三种互斥**：地标带 item_id、资源点带 discovery_text、
+   据点带 item_id 都是写错了。
 4. **生成结果与表一致**：每个地点都有 ``.tres``，逐字段相同；
    目录里没有表外的残留资源。
 
@@ -60,14 +62,35 @@ WORLD_HALF_SIZE = 512.0
 # 地点 id 合法形态。
 SITE_ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
-# 两种地点。不引入第三种：分类越多，「这一条属于哪类」的判断就越容易跑偏。
-KINDS = ("landmark", "resource")
+# 三种地点。
+#
+# **新增一种 kind 的规矩**（这张表就是规矩的落点）：
+# 一要有**确实不同的行为**（不是同一套行为的开关）；
+# 二要有**显式的必填字段**，让闸门能查「声明了但没实现」；
+# 三要**把互斥关系写进 KIND_FIELDS**。
+# 分类本身不是问题——「这一条属于哪类」的判断在两处跑偏才是问题，
+# 而那个判断只有一份（在 RegionSite.is_landmark() / is_resource() / is_camp()）。
+KINDS = ("landmark", "resource", "camp")
 
-# 地标必填 / 资源点必填，以及各自的互斥字段。
-LANDMARK_REQUIRED = ("discovery_text",)
-RESOURCE_REQUIRED = ("item_id", "amount")
-LANDMARK_FORBIDDEN = ("item_id", "amount")
-RESOURCE_FORBIDDEN = ("discovery_text",)
+# 每种地点的必填字段与互斥字段。
+#
+# 地标：发现时读到的一段话。
+# 资源点：采出来的东西（item_id 与 amount），以及交互提示语（prompt）。
+# 据点：发现文案（同地标——它也要被发现、记存档、上地图）+ 歇脚的提示语（rest_prompt）。
+KIND_FIELDS: dict[str, dict[str, tuple[str, ...]]] = {
+    "landmark": {
+        "required": ("discovery_text",),
+        "forbidden": ("item_id", "amount", "prompt", "rest_prompt"),
+    },
+    "resource": {
+        "required": ("item_id", "amount"),
+        "forbidden": ("discovery_text", "rest_prompt"),
+    },
+    "camp": {
+        "required": ("discovery_text", "rest_prompt"),
+        "forbidden": ("item_id", "amount", "prompt"),
+    },
+}
 
 # 浮点容差。生成器原样写入，不做取整，所以理论上应当完全相等；
 # 留一点余量是为了不因浮点表示差异误报。
@@ -91,6 +114,7 @@ SITE_DEFAULTS: dict[str, object] = {
     "item_id": "",
     "amount": 1,
     "prompt_text": "采集",
+    "rest_prompt": "歇一会儿",
 }
 
 
@@ -188,10 +212,11 @@ def _check_numbers(label: str, site: dict) -> list[str]:
 
 
 def _check_kind_fields(label: str, site: dict, kind: str) -> list[str]:
-    """两类地点各有必填字段，且互斥。"""
+    """每种地点各有必填字段，且互斥。"""
     errors: list[str] = []
-    required = LANDMARK_REQUIRED if kind == "landmark" else RESOURCE_REQUIRED
-    forbidden = LANDMARK_FORBIDDEN if kind == "landmark" else RESOURCE_FORBIDDEN
+    spec = KIND_FIELDS[kind]
+    required = spec["required"]
+    forbidden = spec["forbidden"]
 
     for field in required:
         value = site.get(field)
@@ -206,7 +231,7 @@ def _check_kind_fields(label: str, site: dict, kind: str) -> list[str]:
         if field in site and str(site.get(field) or "").strip():
             errors.append(
                 f"{label}: {field} 是「{kind}」不该有的字段"
-                "（地标是发现时读到的一段话，资源点是采出来的东西）"
+                "（地标是发现时读到的一段话，资源点是采出来的东西，据点是歇脚时说的话）"
             )
 
     return errors
@@ -365,6 +390,7 @@ def check_generated(table: dict, site_dir: Path | None = None) -> list[str]:
             ("item_id", site.get("item_id", "")),
             ("amount", site.get("amount", 1)),
             ("prompt_text", site.get("prompt", "采集")),
+            ("rest_prompt", site.get("rest_prompt", "歇一会儿")),
         ):
             # 资源里没写的字段 = 脚本默认值（Godot 不写等于默认值的字段）。
             got = fields.get(key, SITE_DEFAULTS.get(key))

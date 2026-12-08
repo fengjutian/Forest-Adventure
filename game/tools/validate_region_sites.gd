@@ -9,7 +9,9 @@ extends SceneTree
 ##    而地点表里已经没人知道它的存在；
 ## 4. 地点摆在它所属区之外——表里写的是雾林，位置却在松木林，
 ##    玩家在雾林里永远找不到它；
-## 5. 资源点的物品资源不存在——采一次给不出东西。
+## 5. 资源点的物品资源不存在——采一次给不出东西；
+## 6. 地点的种类不认识（不是地标 / 资源点 / 据点），
+##    或者据点缺了必填字段——据点得能歇脚、也得能被发现。
 ##
 ## **与 `tools/check_region_sites.py` 的分工**：
 ## 那道闸门在文件层面比对（不需要引擎）；
@@ -122,6 +124,25 @@ func _check_site(site_def: Dictionary, regions: Dictionary, items: Dictionary) -
 		_fail("地点 %s：prompt_text 是「%s」，与表的「%s」不一致" % [
 			site_id, site.prompt_text, site_def.get("prompt", "采集")
 		])
+	if site.rest_prompt != String(site_def.get("rest_prompt", "歇一会儿")):
+		_fail("地点 %s：rest_prompt 是「%s」，与表的「%s」不一致" % [
+			site_id, site.rest_prompt, site_def.get("rest_prompt", "歇一会儿")
+		])
+
+	# 种类必须是三种之一，且每种的必填字段真的填了。
+	#
+	# **「这一条属于哪类」的判断只有一份**：RegionSite.is_landmark() /
+	# is_resource() / is_camp()。这里用同一套判定，
+	# 免得闸门与运行时各说各话。
+	if not (site.is_landmark() or site.is_resource() or site.is_camp()):
+		_fail("地点 %s：kind 是 %s，不认识" % [site_id, site.kind])
+	elif site.is_camp():
+		# 据点要能歇脚：提示语不能空。
+		if site.rest_prompt.strip_edges() == "":
+			_fail("地点 %s：据点没有 rest_prompt（歇脚时没话说）" % site_id)
+		# 据点也要能被发现：没有发现文案，发现它时一片空白。
+		if site.discovery_text.strip_edges() == "":
+			_fail("地点 %s：据点没有 discovery_text（发现了没话说）" % site_id)
 
 	# 位置必须在所属区内。表里写的是雾林，位置却在松木林——
 	# 这种错不会有任何程序报错，玩家只会觉得「雾林里什么都没有」。
