@@ -28,6 +28,11 @@
 6. **门槛闭环**：每个区门槛用的世界旗标，都必须有一个装置会把它置上；
    反过来，装置置上的每个旗标都必须真的被某个区当门槛用。
    **抓的是「雾林永远进不去」**：旗标没人置，门槛就成了一堵死墙。
+7. **区与音频分区对得上**：区表的 ``audio_zone`` 必须指向音频分区表里
+   真实存在的分区；反过来，音频分区表里的每个分区都必须有主
+   （某个区的 ``audio_zone`` 或某个 ``location trigger``）。
+   **抓的是「雾林永远是静音的」**：区表写了一个不存在的分区 id，
+   或者做了一份声景却没人激活——两种都不会有任何报错。
 
 跑法
 ----
@@ -52,6 +57,8 @@ DEFINITION_PATH = REPO_ROOT / "game" / "scripts" / "world" / "region_definition.
 TERRAIN_PATH = REPO_ROOT / "game" / "scripts" / "world" / "terrain_field.gd"
 PRESET_PATH = REPO_ROOT / "tools" / "forest_generator" / "presets" / "pine_valley.json"
 SCENE_DIR = REPO_ROOT / "game" / "scenes"
+#: 音频分区表。区表的 audio_zone 指到这里的某个分区。
+ZONE_TABLE_PATH = REPO_ROOT / "game" / "resources" / "audio" / "zones" / "zones.json"
 
 EXPECTED_SCHEMA = "world-regions/1"
 
@@ -97,6 +104,7 @@ REQUIRED_FIELDS = (
     "threat_multiplier",
     "gate_flag",
     "gate_message",
+    "audio_zone",
 )
 
 # RegionDefinition 的导出字段 → 默认值所在的那一行。
@@ -448,6 +456,7 @@ RULE_FIELDS = (
     "ground_tint",
     "ground_tint_amount",
     "threat_multiplier",
+    "audio_zone",
 )
 
 
@@ -588,6 +597,122 @@ def check_gates_closed(table: dict, scene_dir: Path = SCENE_DIR) -> list[str]:
     return errors
 
 
+# --- 区 ↔ 音频分区 -----------------------------------------------------------
+
+#: 场景里的 location_id。分区靠它被激活（LocationTrigger）。
+_LOCATION_ID_RE = re.compile(r'^\s*location_id\s*=\s*&"([^"]+)"', re.M)
+
+
+def load_zone_table(path: Path = ZONE_TABLE_PATH) -> tuple[dict | None, list[str]]:
+    """读音频分区表。返回 (表, 错误列表)。表为 None 表示读不了。"""
+    if not path.exists():
+        return None, [f"音频分区表不存在：{path}"]
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as error:
+        return None, [f"音频分区表不是合法的 UTF-8：{path}（{error}）"]
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as error:
+        return None, [f"音频分区表不是合法的 JSON：{path}（{error}）"]
+    if not isinstance(parsed, dict):
+        return None, [f"音频分区表顶层不是对象：{path}"]
+    if not isinstance(parsed.get("zones"), list):
+        return None, [f"音频分区表里没有 zones 数组：{path}"]
+    return parsed, []
+
+
+def collect_location_ids(scene_dir: Path = SCENE_DIR) -> set[str]:
+    """扫场景里 LocationTrigger 声明的 location_id。"""
+    found: set[str] = set()
+    if not scene_dir.exists():
+        return found
+    for path in sorted(scene_dir.rglob("*.tscn")):
+        found.update(_LOCATION_ID_RE.findall(path.read_text(encoding="utf-8")))
+    return found
+
+
+def check_audio_zones(
+    table: dict,
+    zone_table_path: Path = ZONE_TABLE_PATH,
+    scene_dir: Path = SCENE_DIR,
+) -> list[str]:
+    """区表与音频分区表要对得上。
+
+    抓的是这两种**静默失效**——两种都不会让任何程序报错：
+
+    1. **区指向的分区不存在**：区表写了一个分区表里没有的 id，
+       这一区的专属声景就永远是静音的（运行时只能默默跳过）。
+    2. **分区没人认领**：做了一份声景，却没有任何区的 ``audio_zone``
+       指过来、也没有 ``location trigger`` 会激活它——白做一份功。
+
+    另外两条细则：
+
+    - ``audio_zone`` 不能指向全局分区：全局层任何时候都在，
+      它不是一个区的专属声景。
+    - 生态区分区里不能有**没有定位来源**的空间音源：
+      位置分区有 ``location trigger`` 当锚点，生态区分区没有——
+      声音会钉在世界原点。
+    """
+    errors: list[str] = []
+    zone_table, zone_errors = load_zone_table(zone_table_path)
+    if zone_table is None:
+        return zone_errors
+
+    zone_ids: dict[str, dict] = {}
+    for zone in zone_table.get("zones", []):
+        if not isinstance(zone, dict):
+            continue
+        zone_id = str(zone.get("zone_id", ""))
+        if zone_id:
+            zone_ids[zone_id] = zone
+    global_zone_id = str(zone_table.get("global_zone_id", "global"))
+
+    claimed: set[str] = set()
+    for region in table.get("regions", []):
+        if not isinstance(region, dict):
+            continue
+        label = f"区 {region.get('id', '?')}"
+        audio_zone = region.get("audio_zone", "")
+        if not isinstance(audio_zone, str):
+            errors.append(f"{label}: audio_zone 必须是字符串")
+            continue
+        if not audio_zone:
+            continue
+        claimed.add(audio_zone)
+        if audio_zone not in zone_ids:
+            errors.append(
+                f"{label}: audio_zone 指向 {audio_zone}，但音频分区表里没有这个分区"
+                "（这一区的专属声景会一直是静音的）"
+            )
+            continue
+        if audio_zone == global_zone_id:
+            errors.append(
+                f"{label}: audio_zone 不能指向全局分区 {global_zone_id}"
+                "（全局层任何时候都在，它不是一个区的专属声景）"
+            )
+        for layer in zone_ids[audio_zone].get("layers", []):
+            if not isinstance(layer, dict):
+                continue
+            if layer.get("spatial") and not layer.get("position_from_group"):
+                errors.append(
+                    f"{label}: 生态区分区 {audio_zone} 里的空间音源 {layer.get('id', '?')} "
+                    "没有定位来源——生态区分区没有触发器可当锚点，声音会钉在原点"
+                )
+
+    location_ids = collect_location_ids(scene_dir)
+    for zone_id in sorted(zone_ids):
+        if zone_id == global_zone_id:
+            continue
+        if zone_id in claimed or zone_id in location_ids:
+            continue
+        errors.append(
+            f"音频分区 {zone_id} 没有任何地方认领它"
+            "（既没有区的 audio_zone 指过来，也没有 location trigger）——它永远不会被激活"
+        )
+    return errors
+
+
 # --- 汇总 --------------------------------------------------------------------
 
 
@@ -598,6 +723,7 @@ def run_all(
     definition_path: Path = DEFINITION_PATH,
     terrain_path: Path = TERRAIN_PATH,
     preset_path: Path = PRESET_PATH,
+    zone_table_path: Path = ZONE_TABLE_PATH,
 ) -> list[str]:
     """跑完所有检查，返回问题列表（空 = 全过）。"""
     table, errors = load_table(table_path)
@@ -610,6 +736,7 @@ def run_all(
     errors.extend(check_code_defaults(table, definition_path, terrain_path))
     errors.extend(check_preset_alignment(table, preset_path))
     errors.extend(check_gates_closed(table, scene_dir))
+    errors.extend(check_audio_zones(table, zone_table_path, scene_dir))
     return errors
 
 
@@ -627,6 +754,7 @@ def main() -> int:
     print("  · 脚本默认值、兜底密度与默认区一致")
     print("  · 管线 preset 的世界参数与默认区一致")
     print("  · 门槛旗标都有装置能置上，装置置的旗标都被区用着")
+    print("  · 区指向的音频分区存在，音频分区也都有人认领")
     return 0
 
 

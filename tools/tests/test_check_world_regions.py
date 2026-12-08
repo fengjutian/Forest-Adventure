@@ -37,6 +37,7 @@ _DEFAULTS = {
     "threat_multiplier": "1.0",
     "gate_flag": '&""',
     "gate_message": '""',
+    "audio_zone": '&""',
 }
 
 
@@ -56,6 +57,7 @@ def _pine_valley(**overrides) -> dict:
         "threat_multiplier": 1.0,
         "gate_flag": "",
         "gate_message": "",
+        "audio_zone": "",
     }
     region.update(overrides)
     return region
@@ -77,9 +79,28 @@ def _fog_forest(**overrides) -> dict:
         "threat_multiplier": 1.8,
         "gate_flag": "fog_forest_open",
         "gate_message": "岭上的装置还没响，北面的雾进不去。",
+        "audio_zone": "fog_forest",
     }
     region.update(overrides)
     return region
+
+
+def _zone_table(zones: list | None = None) -> dict:
+    """音频分区表。
+
+    默认只有全局分区与雾林分区：雾林那个被雾林区的 ``audio_zone`` 认领，
+    全局分区是表里写明「任何时候都在」的那一个——两者都不算孤儿分区。
+    """
+    if zones is None:
+        zones = [
+            {"zone_id": "global", "global_gain_db": 0.0, "layers": []},
+            {
+                "zone_id": "fog_forest",
+                "global_gain_db": -6.0,
+                "layers": [{"id": "fog_drone", "artistic_db": -19.0}],
+            },
+        ]
+    return {"global_zone_id": "global", "zones": zones}
 
 
 def _tres(region: dict, omit: set[str] | None = None) -> str:
@@ -105,7 +126,7 @@ def _tres(region: dict, omit: set[str] | None = None) -> str:
             lines.append(
                 "ground_tint = Color(%s, %s, %s, 1)" % tuple(components[:3])
             )
-        elif key in ("id", "gate_flag"):
+        elif key in ("id", "gate_flag", "audio_zone"):
             lines.append(f'{key} = &"{value}"')
         elif key == "display_name" or key == "gate_message":
             lines.append(f'{key} = "{value}"')
@@ -124,6 +145,8 @@ def _layout(
     terrain_density: float = 0.72,
     preset_vegetation: dict | None = None,
     device_flags: dict | None = None,
+    zones: list | None = None,
+    location_ids: list[str] | None = None,
 ) -> dict:
     """搭一套「本该全过」的仓库布局，返回各部分的路径。"""
     regions = regions if regions is not None else [_pine_valley(), _fog_forest()]
@@ -153,7 +176,7 @@ def _layout(
     defaults = defaults if defaults is not None else _DEFAULTS
     definition_lines = ["extends Resource"]
     for key, value in defaults.items():
-        if key in ("id", "gate_flag"):
+        if key in ("id", "gate_flag", "audio_zone"):
             type_name = "StringName"
         elif key in ("display_name", "gate_message"):
             type_name = "String"
@@ -198,6 +221,22 @@ def _layout(
             f'sets_world_flag = &"{flag}"\n',
             encoding="utf-8",
         )
+    # 位置触发器：分区靠 location_id 被激活。
+    location_ids = location_ids if location_ids is not None else []
+    if location_ids:
+        trigger_lines = ['[gd_scene format=3]', '[node name="Trigger" type="Area3D"]']
+        trigger_lines.extend(f'location_id = &"{value}"' for value in location_ids)
+        (scene_dir / "trigger.tscn").write_text(
+            "\n".join(trigger_lines) + "\n", encoding="utf-8"
+        )
+
+    # 音频分区表：区表的 audio_zone 指到这里的分区。
+    zone_dir = tmp_path / "zones"
+    zone_dir.mkdir(parents=True, exist_ok=True)
+    zone_table_path = zone_dir / "zones.json"
+    zone_table_path.write_text(
+        json.dumps(_zone_table(zones), ensure_ascii=False, indent=2), encoding="utf-8"
+    )
 
     return {
         "table": region_dir / "regions.json",
@@ -206,6 +245,7 @@ def _layout(
         "terrain": terrain_path,
         "preset": preset_path,
         "scene_dir": scene_dir,
+        "zone_table": zone_table_path,
     }
 
 
@@ -217,6 +257,7 @@ def _errors(layout: dict) -> list[str]:
         definition_path=layout["definition"],
         terrain_path=layout["terrain"],
         preset_path=layout["preset"],
+        zone_table_path=layout["zone_table"],
     )
 
 
@@ -435,6 +476,81 @@ def test_missing_default_region_is_reported(tmp_path: Path) -> None:
     layout = _layout(tmp_path, regions=[_fog_forest()])
     errors = _errors(layout)
     assert any("没有默认区" in error for error in errors)
+
+
+# --- 区 ↔ 音频分区 -----------------------------------------------------------
+
+
+def test_audio_zone_pointing_at_missing_zone_is_reported(tmp_path: Path) -> None:
+    """区指向一个不存在的分区：这一区的专属声景永远是静音的。"""
+    layout = _layout(tmp_path, regions=[_pine_valley(), _fog_forest(audio_zone="nowhere")])
+    errors = _errors(layout)
+    assert any("音频分区表里没有这个分区" in error for error in errors)
+
+
+def test_orphan_audio_zone_is_reported(tmp_path: Path) -> None:
+    """没人认领的分区：做了一份声景，却永远不会响。"""
+    zones = [
+        {"zone_id": "global", "global_gain_db": 0.0, "layers": []},
+        {
+            "zone_id": "fog_forest",
+            "global_gain_db": -6.0,
+            "layers": [{"id": "fog_drone", "artistic_db": -19.0}],
+        },
+        {"zone_id": "ghost_woods", "global_gain_db": -3.0, "layers": []},
+    ]
+    layout = _layout(tmp_path, zones=zones)
+    errors = _errors(layout)
+    assert any("ghost_woods" in error and "没有任何地方认领" in error for error in errors)
+
+
+def test_audio_zone_claimed_by_location_trigger_is_fine(tmp_path: Path) -> None:
+    """位置触发器认领的分区不是孤儿：营地那一套就是这么活的。"""
+    zones = [
+        {"zone_id": "global", "global_gain_db": 0.0, "layers": []},
+        {"zone_id": "camp", "global_gain_db": -4.0, "layers": []},
+    ]
+    layout = _layout(tmp_path, zones=zones, location_ids=["camp"])
+    errors = _errors(layout)
+    assert not any("没有任何地方认领" in error for error in errors)
+
+
+def test_audio_zone_cannot_be_the_global_zone(tmp_path: Path) -> None:
+    """把全局分区当成某个区的专属声景：语义不对（它任何时候都在）。"""
+    layout = _layout(tmp_path, regions=[_pine_valley(), _fog_forest(audio_zone="global")])
+    errors = _errors(layout)
+    assert any("不能指向全局分区" in error for error in errors)
+
+
+def test_spatial_layer_without_anchor_in_region_zone_is_reported(tmp_path: Path) -> None:
+    """生态区分区里的空间音源没有锚点：声音会钉在世界原点。"""
+    zones = [
+        {"zone_id": "global", "global_gain_db": 0.0, "layers": []},
+        {
+            "zone_id": "fog_forest",
+            "global_gain_db": -6.0,
+            "layers": [{"id": "fog_drone", "artistic_db": -19.0, "spatial": True}],
+        },
+    ]
+    layout = _layout(tmp_path, zones=zones)
+    errors = _errors(layout)
+    assert any("没有定位来源" in error for error in errors)
+
+
+def test_missing_audio_zone_field_is_reported(tmp_path: Path) -> None:
+    region = _fog_forest()
+    del region["audio_zone"]
+    layout = _layout(tmp_path, regions=[_pine_valley(), region])
+    errors = _errors(layout)
+    assert any("少了字段 audio_zone" in error for error in errors)
+
+
+def test_missing_zone_table_is_reported(tmp_path: Path) -> None:
+    """分区表读不到：区的声景接线无从校验，不能当成没事。"""
+    layout = _layout(tmp_path)
+    layout["zone_table"].unlink()
+    errors = _errors(layout)
+    assert any("音频分区表不存在" in error for error in errors)
 
 
 # --- 解析器本身 --------------------------------------------------------------

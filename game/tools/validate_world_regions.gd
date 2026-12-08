@@ -8,6 +8,8 @@ extends SceneTree
 ## 3. 目录里有表外的残留资源——留着它 = 运行时照样会加载，
 ##    而区表里已经没人知道它的存在；
 ## 4. 区表有缝或有重叠——玩家走进洞里，运行时只能默默用兜底定义顶上。
+## 5. 区带来的专属声景（``audio_zone``）指向的分区资源加载不出来，
+##    或者那一层没有音源——声景会一直是静音的，而区表看起来一切正常。
 ##
 ## **与 `tools/check_world_regions.py` 的分工**：
 ## 那道闸门在文件层面比对（不需要引擎）；
@@ -25,6 +27,8 @@ extends SceneTree
 
 const REGION_DIR := "res://resources/regions"
 const REGION_TABLE_PATH := "res://resources/regions/regions.json"
+## 音频分区资源目录。区表的 audio_zone 指到这里的某个分区。
+const ZONE_DIR := "res://resources/audio/zones"
 
 ## 浮点容差。生成器原样写入，不做取整，所以理论上应当完全相等；
 ## 留一点余量是为了不因浮点表示差异误报。
@@ -64,6 +68,7 @@ func _run() -> void:
 	_check_coverage(regions as Array)
 	_check_no_stale_files(regions as Array)
 	_check_runtime_lookup(regions as Array)
+	_check_audio_zones(regions as Array)
 
 	if _problems.is_empty():
 		print("生态区资源校验通过（%d 个区）" % (regions as Array).size())
@@ -234,6 +239,50 @@ func _check_runtime_lookup(regions: Array) -> void:
 		z += step
 	if RegionMap.region_at_z(WORLD_HALF_SIZE - 0.01) == null:
 		_fail("运行时有查不到的区：世界南界")
+
+
+## 生态区带来的专属声景：区的 audio_zone 必须指向一个真的能加载的分区。
+##
+## **这一条抓的是「声景一直是静音的」**：区表写了一个分区 id，
+## 但那个分区资源没生成、加载不出来、里面一层都没有，
+## 或者某一层没有素材——这些都不会让任何程序报错，
+## 玩家只会觉得「雾林好像没什么声音」。
+func _check_audio_zones(regions: Array) -> void:
+	for region_def in regions:
+		if typeof(region_def) != TYPE_DICTIONARY:
+			continue
+		var region := region_def as Dictionary
+		var region_id := String(region.get("id", ""))
+		var audio_zone := String(region.get("audio_zone", ""))
+		if audio_zone == "":
+			continue
+
+		var path := "%s/%s.tres" % [ZONE_DIR, audio_zone]
+		if not ResourceLoader.exists(path):
+			_fail("区 %s：audio_zone 指向 %s，但分区资源不存在：%s" % [
+				region_id, audio_zone, path
+			])
+			continue
+		var zone := load(path) as AudioZone
+		if zone == null:
+			_fail("区 %s：音频分区 %s 加载失败或类型不对：%s" % [region_id, audio_zone, path])
+			continue
+		if zone.layers.is_empty():
+			_fail("区 %s：音频分区 %s 一层都没有——它响不出任何东西" % [
+				region_id, audio_zone
+			])
+		for layer in zone.layers:
+			if layer == null:
+				_fail("区 %s：音频分区 %s 里有空层" % [region_id, audio_zone])
+				continue
+			if layer.stream == null:
+				_fail("区 %s：音频分区 %s 的层 %s 没有音源" % [
+					region_id, audio_zone, layer.layer_id
+				])
+			if layer.zone_id != audio_zone:
+				_fail("区 %s：音频分区 %s 的层 %s 的 zone_id 是 %s（不是这个分区）" % [
+					region_id, audio_zone, layer.layer_id, layer.zone_id
+				])
 
 
 func _load_json(path: String) -> Dictionary:
