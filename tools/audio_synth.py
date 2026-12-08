@@ -375,6 +375,53 @@ def synth_station_creak(rng: np.random.Generator) -> np.ndarray:
     return out * 1.5
 
 
+def synth_fog_drone(rng: np.random.Generator) -> np.ndarray:
+    """雾林底噪：厚重的低频涌动，几乎没有高频。
+
+    雾林在听感上是「闷」的：风与松针的高频被雾吃掉，只剩下低频在动。
+    所以这里只用很低的截止频率（150 Hz / 380 Hz / 80 Hz）叠三层，
+    外面套两个慢调制——一快一慢，出来的听感像远处有什么在缓慢起伏。
+
+    **调制频率取循环长度的整数分之一**（0.125 = 8 秒一轮，
+    0.0625 = 16 秒两轮），这样循环边界上相位是对齐的，接缝不会跳。
+    """
+    base = brown_noise(rng)
+    out = lowpass(base, 150.0) * 0.9
+    out += lowpass(base, 380.0) * 0.3
+    out *= 0.55 + 0.45 * (0.5 + 0.5 * periodic_lfo(0.125))
+    # 最慢的一层：整段只起落一次，撑住「底下有什么」的听感。
+    out += lowpass(base, 80.0) * 0.6 * (0.5 + 0.5 * periodic_lfo(0.0625))
+    return out * 1.5
+
+
+def synth_fog_call(rng: np.random.Generator) -> np.ndarray:
+    """雾林里的异常声响：稀疏、闷住、听不出是什么的低频呼唤。
+
+    八秒里只有四声，间隔长到让人怀疑自己听见了。
+    高频被低通削掉，只留下喉音般的低频——**不该被听懂的**声音。
+
+    包络两端都归零，所以瞬态跨过循环边界时接缝处不会「咔」。
+    """
+    out = np.zeros(SAMPLE_COUNT)
+    for _ in range(int(LOOP_SECONDS * 0.5)):
+        start = float(rng.uniform(0.0, LOOP_SECONDS))
+        length = float(rng.uniform(0.55, 1.15))
+
+        def call(t: np.ndarray, r: np.random.Generator) -> np.ndarray:
+            f0 = float(r.uniform(90.0, 170.0))
+            f1 = f0 * float(r.uniform(0.65, 1.4))
+            sweep = f0 + (f1 - f0) * np.clip(t / max(length, 1e-6), 0.0, 1.0)
+            phase = 2.0 * math.pi * np.cumsum(sweep) / SAMPLE_RATE
+            # 二次谐波带一点「像在叫」的喉音，再低通把高频削掉。
+            tone = np.sin(phase) + 0.32 * np.sin(2.0 * phase)
+            tone = lowpass(tone, 620.0)
+            env = np.sin(np.pi * np.clip(t / max(length, 1e-6), 0.0, 1.0)) ** 2
+            return tone * env * 0.24
+
+        add_transient(out, start, length, call, rng)
+    return out * 1.7
+
+
 # ---------------------------------------------------------------- 清单
 
 
@@ -391,6 +438,8 @@ LAYERS: dict[str, callable] = {
     "night_insects": synth_night_insects,
     "drips": synth_drips,
     "station_creak": synth_station_creak,
+    "fog_drone": synth_fog_drone,
+    "fog_call": synth_fog_call,
 }
 
 #: 每层的随机种子。固定下来 → 重新生成的结果逐字节一致，manifest 的 sha256 才站得住。
@@ -406,6 +455,8 @@ SEEDS: dict[str, int] = {
     "night_insects": 1808,
     "drips": 1909,
     "station_creak": 2010,
+    "fog_drone": 2111,
+    "fog_call": 2112,
 }
 
 

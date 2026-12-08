@@ -70,6 +70,32 @@
       "sha256": "249095842e69079a443088c4a55cd2fb37a111033b92db1081d0b06deeef277a"
     },
     {
+      "id": "fog_call",
+      "file": "generated/audio/fog_call.wav",
+      "source": "procedural",
+      "generator": "tools/audio_synth.py",
+      "seed": 2112,
+      "sample_rate": 44100,
+      "channels": 1,
+      "duration_seconds": 8.0,
+      "rms_db": -17.62,
+      "peak": 0.8499,
+      "sha256": "13bf5e4aa1abc119a13320b9f9002e6c5fc4b2f9f5b954077d577df26f516703"
+    },
+    {
+      "id": "fog_drone",
+      "file": "generated/audio/fog_drone.wav",
+      "source": "procedural",
+      "generator": "tools/audio_synth.py",
+      "seed": 2111,
+      "sample_rate": 44100,
+      "channels": 1,
+      "duration_seconds": 8.0,
+      "rms_db": -14.41,
+      "peak": 0.8499,
+      "sha256": "0bdfa9839ad0533fadb95aa95c0f2545d0cd818c9b96f9acf2ba04b2c5410e6f"
+    },
+    {
       "id": "generator",
       "file": "generated/audio/generator.wav",
       "source": "procedural",
