@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="RegionSite" format=3]
+
+[ext_resource type="Script" path="res://scripts/world/region_site.gd" id="1_site"]
+
+[resource]
+script = ExtResource("1_site")
+id = &"fog_herb_patch"
+region_id = &"fog_forest"
+kind = &"resource"
+display_name = "雾里的药草"
+x = -132.0
+z = -418.0
+radius = 2.0
+item_id = &"herb"
+amount = 2
+prompt_text = "采下这丛雾草"

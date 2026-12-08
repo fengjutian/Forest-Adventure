@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="RegionSite" format=3]
+
+[ext_resource type="Script" path="res://scripts/world/region_site.gd" id="1_site"]
+
+[resource]
+script = ExtResource("1_site")
+id = &"fog_warden_camp"
+region_id = &"fog_forest"
+kind = &"landmark"
+display_name = "守林人的旧窝棚"
+x = -64.0
+z = -487.0
+discovery_text = "一间用新木搭的窝棚，钉子还是亮的。有人在雾里等着什么，而且等了很久。"

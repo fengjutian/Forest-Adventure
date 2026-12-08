@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="RegionSite" format=3]
+
+[ext_resource type="Script" path="res://scripts/world/region_site.gd" id="1_site"]
+
+[resource]
+script = ExtResource("1_site")
+id = &"fog_rot_log"
+region_id = &"fog_forest"
+kind = &"resource"
+display_name = "朽木"
+x = -22.0
+z = -505.0
+radius = 2.0
+item_id = &"wood"
+amount = 3
+prompt_text = "掰几块能烧的朽木"

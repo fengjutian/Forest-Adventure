@@ -1,0 +1,75 @@
+{
+  "schema": "region-sites/1",
+  "note": "生态区内容表（地标与资源点）。`game/tools/build_region_sites.gd` 读它生成 `res://resources/sites/*.tres`，`tools/check_region_sites.py` 与 `game/tools/validate_region_sites.gd` 读**同一份**文件做校验——表不会「代码里一份、校验器里另一份」。\n\n**为什么单独一张表而不是塞进区表**：区表（`regions.json`）描述的是「这一区长什么样、走进去是什么规则」，而这里描述的是「这一区里有哪些具体地点」——前者是规则，后者是内容。雾林原先只有规则没有内容（docs/open-world-design.md §2.2：地标、资源点、安全据点全是空的），这一张表就是补内容的地方。\n\n**每条记录的 region_id 是外键**：指向区表里真实存在的区，位置必须落在那一区的 z 区间内。`tools/check_region_sites.py` 守着这条——否则一条写在松木林里的雾林地标会静静躺在错误的地方，谁也看不出来。\n\n**kind 只有两种**：`landmark` 是能看见、能走过去的地点（进入即发现、上地图）；`resource` 是能采集出材料的东西（摘一次就没了）。不引入第三种：分类越多，「这一条属于哪类」的判断就越容易在两处跑偏。\n\n**landmark 与 resource 的字段差别**就是那一件事——地标有 discovery_text（发现时读到的一段话），资源点有 item_id 与 amount（摘到的东西）。所以两类各有各的必填字段，缺了就报错。",
+  "sites": [
+    {
+      "id": "fog_birch_grove",
+      "region_id": "fog_forest",
+      "kind": "landmark",
+      "display_name": "白桦林",
+      "x": -180.0,
+      "z": -435.0,
+      "radius": 9.0,
+      "discovery_text": "雾里唯一亮起来的地方：一整片白桦，树皮白得发灰。地上没有脚印。",
+      "reward_items": []
+    },
+    {
+      "id": "fog_deadfall",
+      "region_id": "fog_forest",
+      "kind": "landmark",
+      "display_name": "倒木",
+      "x": 96.0,
+      "z": -462.0,
+      "radius": 9.0,
+      "discovery_text": "一棵倒下的巨木横在雾里。断口是新的，木屑还没被雨泡黑。",
+      "reward_items": []
+    },
+    {
+      "id": "fog_warden_camp",
+      "region_id": "fog_forest",
+      "kind": "landmark",
+      "display_name": "守林人的旧窝棚",
+      "x": -64.0,
+      "z": -487.0,
+      "radius": 8.0,
+      "discovery_text": "一间用新木搭的窝棚，钉子还是亮的。有人在雾里等着什么，而且等了很久。",
+      "reward_items": []
+    },
+    {
+      "id": "fog_herb_patch",
+      "region_id": "fog_forest",
+      "kind": "resource",
+      "display_name": "雾里的药草",
+      "x": -132.0,
+      "z": -418.0,
+      "radius": 2.0,
+      "item_id": "herb",
+      "amount": 2,
+      "prompt": "采下这丛雾草"
+    },
+    {
+      "id": "fog_bark_strip",
+      "region_id": "fog_forest",
+      "kind": "resource",
+      "display_name": "可剥的白桦皮",
+      "x": 52.0,
+      "z": -440.0,
+      "radius": 2.0,
+      "item_id": "wood",
+      "amount": 2,
+      "prompt": "剥下几片白桦皮"
+    },
+    {
+      "id": "fog_rot_log",
+      "region_id": "fog_forest",
+      "kind": "resource",
+      "display_name": "朽木",
+      "x": -22.0,
+      "z": -505.0,
+      "radius": 2.0,
+      "item_id": "wood",
+      "amount": 3,
+      "prompt": "掰几块能烧的朽木"
+    }
+  ]
+}

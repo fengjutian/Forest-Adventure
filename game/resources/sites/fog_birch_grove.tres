@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="RegionSite" format=3]
+
+[ext_resource type="Script" path="res://scripts/world/region_site.gd" id="1_site"]
+
+[resource]
+script = ExtResource("1_site")
+id = &"fog_birch_grove"
+region_id = &"fog_forest"
+kind = &"landmark"
+display_name = "白桦林"
+x = -180.0
+z = -435.0
+radius = 9.0
+discovery_text = "雾里唯一亮起来的地方：一整片白桦，树皮白得发灰。地上没有脚印。"
