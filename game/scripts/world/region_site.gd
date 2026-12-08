@@ -9,18 +9,23 @@ extends Resource
 ## 雾林原先只有规则没有内容（docs/open-world-design.md §2.2：
 ## 地标、资源点、安全据点全是空的），这张表就是补内容的地方。
 ##
-## **两种地点**：
+## **三种地点**：
 ## - `landmark`：能看见、能走过去的地点。进入即发现，记进存档并上图。
 ## - `resource`：能采集出材料的东西。摘一次就没了。
+## - `camp`：能歇脚的地方。能休息、记检查点、发现后成为快速旅行落脚点。
 ##
-## 两种各有各的必填字段（landmark 要 discovery_text，resource 要 item_id），
-## 缺了就报错——留一半字段在那儿等于「声明了但没实现」。
+## 三种各有各的必填字段（landmark 要 discovery_text，resource 要 item_id，
+## camp 要 rest_prompt），缺了就报错——
+## 留一半字段在那儿等于「声明了但没实现」。
+##
+## **「这一条属于哪类」的判定只有这一份**：is_landmark() / is_resource() /
+## is_camp()。运行时与闸门读的是同一个判断，不会各说各话。
 
 ## 地点 id。稳定 ID，进存档与日志用。
 @export var id: StringName = &""
 ## 属于哪一区。**外键**：指向区表里真实存在的区。
 @export var region_id: StringName = &""
-## 地点种类：`landmark` 或 `resource`。
+## 地点种类：`landmark`、`resource` 或 `camp`。
 @export var kind: StringName = &""
 ## 显示名。发现提示与地图上写的就是它。
 @export var display_name: String = ""
@@ -46,6 +51,11 @@ extends Resource
 ## 资源点专用：交互时显示的提示语。
 @export var prompt_text: String = "采集"
 
+## 安全据点专用：歇脚时显示的提示语。
+##
+## 据点也用 discovery_text：它同样要被发现、记存档、上地图。
+@export var rest_prompt: String = "歇一会儿"
+
 
 ## 这是不是一个地标。
 func is_landmark() -> bool:
@@ -55,3 +65,8 @@ func is_landmark() -> bool:
 ## 这是不是一个资源点。
 func is_resource() -> bool:
 	return kind == &"resource"
+
+
+## 这是不是一个安全据点。
+func is_camp() -> bool:
+	return kind == &"camp"

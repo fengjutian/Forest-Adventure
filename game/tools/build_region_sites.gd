@@ -6,7 +6,7 @@ extends SceneTree
 ## `tools/check_region_sites.py` 读同一份文件做一致性校验——
 ## 地点不会「脚本里一份、校验器里另一份」。
 ##
-## **为什么不手写 .tres**：字段多（坐标、半径、两种互斥的字段组），
+## **为什么不手写 .tres**：字段多（坐标、半径、三组互斥的字段），
 ## 手写时类型后缀错一个地方，Godot 只会报一句「资源找不到」。
 ## 所以资源由这个脚本生成再入库，直接改 .tres 会被下次重跑覆盖回去。
 ##
@@ -87,6 +87,7 @@ func _build_site(site_def: Dictionary, site_id: String) -> bool:
 	site.item_id = StringName(site_def.get("item_id", ""))
 	site.amount = int(site_def.get("amount", 1))
 	site.prompt_text = String(site_def.get("prompt", "采集"))
+	site.rest_prompt = String(site_def.get("rest_prompt", "歇一会儿"))
 
 	var rewards: Array[Dictionary] = []
 	for reward in site_def.get("reward_items", []):

@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="RegionSite" format=3]
+
+[ext_resource type="Script" path="res://scripts/world/region_site.gd" id="1_site"]
+
+[resource]
+script = ExtResource("1_site")
+id = &"fog_wood_shed"
+region_id = &"fog_forest"
+kind = &"camp"
+display_name = "林中的旧柴棚"
+x = 185.0
+z = -498.0
+radius = 7.0
+discovery_text = "柴棚的檐下堆着劈好的柴，火塘还是温的。有人刚走，而且不慌。"
+rest_prompt = "在火塘边歇一会儿"
