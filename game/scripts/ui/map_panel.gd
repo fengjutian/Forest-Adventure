@@ -51,6 +51,15 @@ func get_landmark_names() -> Array[String]:
 	return names
 
 
+## 地图上的全部地标条目。测试用。
+##
+## **为什么要给整个条目而不只给名字**：地标有三种画法
+## （safe 绿点 / discovery 红点 / terrain），
+## 「据点画成 safe」这件事光看名字是验不出来的。
+func get_landmark_entries() -> Array:
+	return _landmarks
+
+
 func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	var sheet := _sheet_rect()

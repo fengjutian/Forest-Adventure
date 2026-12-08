@@ -89,6 +89,8 @@ func _build_sites() -> void:
 			_build_landmark(holder, site)
 		elif site.is_resource():
 			_build_resource(holder, site)
+		elif site.is_camp():
+			_build_camp(holder, site)
 		else:
 			# 种类不认识就别硬摆：摆一个看不懂的东西，比不摆更难排查。
 			GameLog.warn("地点种类不认识，跳过", {"site": site.id, "kind": site.kind})
@@ -166,12 +168,99 @@ func _build_resource(holder: Node3D, site: RegionSite) -> void:
 	holder.add_child(pickup)
 
 
+## 安全据点：能歇脚的地方。
+##
+## **据点比地标多两件事**：
+## 1. **能休息**——营火回血、回体力，并把这里记成检查点；
+## 2. **是落脚点**——发现了就能从地图快速旅行过来。
+##
+## **三样都用现成的**：营火是 `CampfireInteractable`（休息、发 camp_returned），
+## 发现与上图是 `LocationTrigger`，快速旅行是 `FastTravelPoint`。
+## 出生点标记让倒下后能回到这儿。
+func _build_camp(holder: Node3D, site: RegionSite) -> void:
+	_attach_camp_visual(holder, site)
+
+	# --- 营火：歇脚的地方 ---
+	var campfire := CampfireInteractable.new()
+	campfire.name = "Campfire"
+	campfire.stable_id = site.id
+	campfire.camp_id = site.id
+	campfire.prompt_text = site.rest_prompt
+
+	var fire_shape := CylinderShape3D.new()
+	fire_shape.height = 0.35
+	fire_shape.radius = 0.95
+	var fire_body := StaticBody3D.new()
+	fire_body.collision_layer = 4   # interactable 层
+	fire_body.collision_mask = 0
+	var fire_collision := CollisionShape3D.new()
+	fire_collision.shape = fire_shape
+	fire_collision.position = Vector3(0.0, 0.18, 0.0)
+	fire_body.add_child(fire_collision)
+	campfire.add_child(fire_body)
+	# 营火挪到柴棚边上：柴棚是「屋子」，火塘该在屋檐外。
+	campfire.position = Vector3(2.6, 0.0, 1.8)
+	holder.add_child(campfire)
+
+	# --- 发现：进入即记进存档、上地图 ---
+	var trigger := LocationTrigger.new()
+	trigger.name = "LocationTrigger"
+	trigger.location_id = site.id
+	trigger.display_name = site.display_name
+	trigger.discoverable = true
+	trigger.discovery_text = site.discovery_text
+
+	var shape := CylinderShape3D.new()
+	shape.radius = site.radius
+	shape.height = 8.0
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	collision.position = Vector3(0.0, 4.0, 0.0)
+	trigger.add_child(collision)
+
+	trigger.collision_layer = 0
+	trigger.collision_mask = 2
+	holder.add_child(trigger)
+
+	# --- 快速旅行：发现了就能从地图传过来 ---
+	var travel := FastTravelPoint.new()
+	travel.name = "FastTravelPoint"
+	travel.fast_travel_id = site.id
+	travel.display_name = site.display_name
+	# 解锁条件是「去过」：发现过这个地方，它才成为一个落脚点。
+	travel.location_id = site.id
+	travel.position = Vector3(0.0, 0.0, 3.4)
+	holder.add_child(travel)
+
+	# --- 出生点：倒下后回到这儿 ---
+	#
+	# 稳定 ID 用地点 id，和据点自己的 id 是同一串——
+	# 玩家在哪儿歇的脚、倒下后回哪儿，用的是同一串 ID。
+	var spawn := SpawnPoint.new()
+	spawn.name = "SpawnPoint"
+	spawn.spawn_id = site.id
+	spawn.display_name = site.display_name
+	spawn.position = Vector3(0.0, 0.0, 3.4)
+	holder.add_child(spawn)
+
+	# **主动登记**：据点是运行时造出来的，分组扫描未必赶得上。
+	# 登记用的是稳定 ID，不是节点名——两个叫「SpawnPoint」的节点会互相覆盖。
+	var spawn_manager := get_tree().get_first_node_in_group(&"spawn_manager") as SpawnManager
+	if spawn_manager != null:
+		spawn_manager.register_spawn(spawn, site.id)
+	else:
+		GameLog.warn("找不到 SpawnManager，据点的出生点没登记上", {"site": site.id})
+
+
 ## 给地点挂上看得见的东西。
 ##
 ## **按种类挑不同的道具**：地标要「一眼认得出」（成片的树、横倒的巨木），
 ## 资源点要「一眼找得到」（一丛草、一段朽木）。
 ## 网格取的是植被层的那些——它们本来就在林子里出现过，
 ## 不会出现「一种只在这里才有的新模型」。
+##
+## 安全据点不在这儿摆——据点是**有布置的场所**（棚子、柴堆、灯柱各就各位），
+## 不是环形散点，见 _attach_camp_visual。
 func _attach_visual(holder: Node3D, site: RegionSite) -> void:
 	var world := get_tree().get_first_node_in_group(&"chunked_world") as ChunkedWorld
 	if world == null:
@@ -188,7 +277,7 @@ func _attach_visual(holder: Node3D, site: RegionSite) -> void:
 				keys = ["snag", "stump"]
 			_:
 				keys = ["snag"]
-	else:
+	elif site.is_resource():
 		match site.id:
 			"fog_herb_patch":
 				keys = ["shrub"]
@@ -198,6 +287,8 @@ func _attach_visual(holder: Node3D, site: RegionSite) -> void:
 				keys = ["log"]
 			_:
 				keys = ["shrub"]
+	else:
+		return
 
 	var index := 0
 	for key in keys:
@@ -212,6 +303,39 @@ func _attach_visual(holder: Node3D, site: RegionSite) -> void:
 		# 散开一点，免得几棵树长在同一个点上。
 		var angle := float(index) * TAU / float(maxi(keys.size(), 1))
 		instance.position = Vector3(cos(angle) * 1.6, 0.0, sin(angle) * 1.6)
+		holder.add_child(instance)
+		index += 1
+
+
+## 据点的视觉：**有布置的场所**，不是环形散点。
+##
+## 柴棚是「屋子」，柴堆在檐下（它叫柴棚，柴是它的名字来源），
+## 灯柱在路口那一侧。营火自己带视觉（石头、柴堆、火光、余烬），
+## 摆位在 _build_camp 里。
+##
+## 网格全部取管线已经产出的那些键——
+## 不引入「只在这个据点出现的新模型」。
+func _attach_camp_visual(holder: Node3D, site: RegionSite) -> void:
+	var world := get_tree().get_first_node_in_group(&"chunked_world") as ChunkedWorld
+	if world == null:
+		return
+
+	var layout := {
+		"supply_shed": Vector3(0.0, 0.0, 0.0),
+		"woodpile": Vector3(-3.2, 0.0, 1.1),
+		"lantern_post": Vector3(2.0, 0.0, -2.6),
+	}
+	var index := 0
+	for key in layout:
+		var mesh := world.mesh_for(String(key))
+		if mesh == null:
+			GameLog.warn("据点的网格取不到", {"site": site.id, "key": key})
+			continue
+		var instance := MeshInstance3D.new()
+		instance.name = "Visual%d" % index
+		instance.mesh = mesh
+		instance.material_override = world.painted_material()
+		instance.position = layout[key]
 		holder.add_child(instance)
 		index += 1
 

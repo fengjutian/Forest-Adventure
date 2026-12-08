@@ -1183,6 +1183,13 @@ func get_map_landmark_names() -> Array[String]:
 	return _map_panel.get_landmark_names()
 
 
+## 地图上的全部地标条目（{id, name, pos, kind}）。测试用。
+func get_map_landmark_entries() -> Array:
+	if _map_panel == null:
+		return []
+	return _map_panel.get_landmark_entries()
+
+
 ## 地图上的地标。
 ##
 ## 溪谷与山脊的坐标直接取自 TerrainField，而不是抄一份常量——
@@ -1231,19 +1238,23 @@ func _map_landmarks() -> Array:
 
 
 ## 已经发现的生态区地点。资源点不上图（采过就没了，不是地标）。
+##
+## **据点画成「safe」**：它和主营地是同一种东西——
+## 玩家歇过脚、倒下会回来的地方。图上换个颜色才分得清「地标」与「落脚点」。
 func _region_site_landmarks() -> Array:
 	var result: Array = []
 	var sites := get_tree().get_first_node_in_group(&"region_sites") as RegionSites
 	if sites == null:
 		return result
 	for site in sites.all_sites():
-		if not site.is_landmark():
+		if site.is_resource():
 			continue
 		if not GameState.is_location_discovered(site.id):
 			continue
 		result.append({
 			"id": site.id, "name": site.display_name,
-			"pos": Vector2(site.x, site.z), "kind": "discovery",
+			"pos": Vector2(site.x, site.z),
+			"kind": "safe" if site.is_camp() else "discovery",
 		})
 	return result
 
