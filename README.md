@@ -83,6 +83,12 @@
   玩家的区一变（`EventBus.region_changed`）就换声景：底噪压着全局层（雾把高频吃掉，只剩低频在动），
   外加八秒四声的闷响。绑定关系由字段决定，**不是「区 id 与 zone id 同名」**：
   两道闸门盯着这件事（指向的分区必须存在、每个分区都必须有人认领）
+- **雾林有内容了**：原先它「只有规则，没有内容」——能见度、威胁倍率都定好了，
+  走进去却和松木林没两样。现在雾林里有了三个地标（白桦林、倒木、守林人的旧窝棚，
+  走进去即发现、上了地图）与三个资源点（雾草、白桦皮、朽木，摘一次就没）。
+  地点写在 `game/resources/sites/sites.json`（唯一事实源）→ 生成器产出 `.tres` → 运行时读它们摆进世界里。
+  地点的位置**必须落在所属区的 z 区间内**，文件级、资源级、运行时三道闸门都盯着这条；
+  高度由地形决定，**拿不到地形宁可不摆**——摆在错的高度上，症状会出现在别的用例上
 - **快速旅行**：M 打开纸地图，按数字键选落脚点。解锁条件是「去过」——
   发现过那个地方才能传送；没去过的地方不给传送，那不是快速旅行，是剧透
 - **环境的雾只有一个写者**：天气定基准、区域压上限、世界事件往下拉，三者取最小，
@@ -173,7 +179,7 @@
 > - [`docs/world-regions.md`](./docs/world-regions.md)
 >   —— 生态区：区表作为唯一事实源、区域带着规则（能见度 / 植被 / 色调 / 威胁）、
 >   门槛是世界事实而不是任务状态、环境的雾只留一个写者、边界的三层反馈，
->   以及主线第一章、快速旅行与雾林的专属声景。
+>   以及主线第一章、快速旅行、雾林的专属声景与雾林的地标及资源点。
 > - [`tools/forest_generator/README.md`](./tools/forest_generator/README.md)
 >   —— 管线工具链：SceneSpec 校验、种子派生、预算检查、manifest 读写、Blender 构建。
 >
@@ -352,11 +358,12 @@ Forest-Adventure/
 │   │   ├── combat/          敌人基类、林狼、箭矢投射物
 │   │   ├── interaction/     交互契约、射线系统、勘测桩
 │   │   ├── ui/              HUD、准星、指南针、纸地图
-│   │   └── world/           昼夜、天气、区块、出生点、音频、守林站、生态区
+│   │   └── world/           昼夜、天气、区块、出生点、音频、守林站、生态区、生态区地点
 │   ├── resources/
 │   │   ├── items/           物品定义（.tres）
 │   │   ├── quests/          任务定义（.tres）
-│   │   └── regions/         生态区表（regions.json 是事实源，.tres 是生成物）
+│   │   ├── regions/         生态区表（regions.json 是事实源，.tres 是生成物）
+│   │   └── sites/           地标与资源点表（sites.json 是事实源，.tres 是生成物）
 │   ├── assets/              generated / authored / third_party
 │   ├── tests/               无头冒烟测试 + 截图工具
 │   ├── project.godot
@@ -534,6 +541,13 @@ python tools\check_world_events.py
 python tools\check_world_regions.py
 & $env:GODOT_EXE --headless --path game --script res://tools/validate_world_regions.gd
 
+# 地标与资源点：改了 sites.json 之后重跑生成器（.tres 是生成物，直接改会被覆盖）
+& $env:GODOT_EXE --headless --path game --script res://tools/build_region_sites.gd
+
+# 地标与资源点：两道校验（文件级 / 资源级）
+python tools\check_region_sites.py
+& $env:GODOT_EXE --headless --path game --script res://tools/validate_region_sites.gd
+
 # 任务链：主线与支线的形状、目标可解析性
 python tools\check_mainline_alignment.py
 ```
@@ -687,6 +701,14 @@ M3-2 把 `pine_0` 一个资产走通全链路，并把 [`docs/forest-pipeline-sp
 > 运行时冒烟测试 `_test_world_event_table` 盯住管理器加载了什么、事件有没有表现。
 > 任务链那边也归机器管：主线与支线**分开登记**，形状与目标可解析性都由
 > `tools/check_mainline_alignment.py` 守着。
+>
+> **地标与资源点**（[`docs/world-regions.md`](./docs/world-regions.md) §10）也是这套范式：
+> 地点表 `sites.json` 是唯一事实源 → 生成器产出 `.tres` → 文件级
+> `tools/check_region_sites.py` 与资源级 `game/tools/validate_region_sites.gd` 读同一份表做校验，
+> 运行时冒烟测试 `_test_fog_forest_sites` 盯住地点真的在世界里、真的能被走到、真的能被采。
+> 这一道的闸门额外守着**外键闭环**：地点指向的区必须存在，
+> 而且**位置必须落在那个区的 z 区间内**——
+> 一条属于雾林却摆在松木林里的地点，玩家在雾林里永远找不到，而没有任何报错会响。
 
 **长跑稳定性**（[`docs/performance-and-stability.md`](./docs/performance-and-stability.md)）：
 `game/tests/soak_world.gd` 跑 60 分钟——先预热让世界加载完，
