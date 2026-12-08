@@ -32,6 +32,13 @@ signal missed()
 
 ## 插在地上的箭所在的分组。
 const STUCK_GROUP := &"stuck_arrow"
+## 箭的碰撞掩码：世界层 + 敌人层 + 树（相机遮挡层）。
+##
+## **写在这里而不是散在调用处**：冒烟测试要挑一条「箭真的走得通」的弹道，
+## 用的是同一套判定（见 `test_smoke.gd` 的 `_shot_hits_wolf`）。
+## 掩码各写一份的话，改了箭这边而测试那边没改，
+## 测试挑的路就可能挡着树——箭照样飞出去，测试照样绿。
+const COLLISION_MASK := 1 | 8 | 16
 ## 场上同时存在的箭矢上限。超出的最早那支会消失——
 ## 森林里插满几千支箭既不真实也会拖垮场景。
 const MAX_STUCK_ARROWS := 40
@@ -173,7 +180,7 @@ func _physics_process(delta: float) -> void:
 	# **树这一层以前是不打箭的**：树只在近景有碰撞体，而且挂在第 16 层
 	# （相机遮挡用），箭的掩码里没有它 → 箭直接穿过树干。
 	# 「射偏的箭插在树干上，玩家能看见自己偏了多少」这条设计根本没兑现。
-	query.collision_mask = 1 | 8 | 16
+	query.collision_mask = COLLISION_MASK
 	query.collide_with_areas = false
 
 	var result := space.intersect_ray(query)

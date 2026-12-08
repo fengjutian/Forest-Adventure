@@ -917,16 +917,21 @@ func _test_combat() -> void:
 	# 从林狼正面射一支箭。
 	#
 	# 起点不能随便取：箭是逐帧射线检测，撞上地形就停在半路，
-	# 林狼一滴血都不会掉。林狼会到处走，4 米外的地面高低会跟着变，
-	# 固定朝一个方向射，这一项测试就是靠运气——实测十轮里会偶发失败。
-	# 所以沿八个方向采样地形高度，挑一条地面低于胸口的弹道。
-	var target_point: Vector3 = wolf.global_position + Vector3(0.0, 0.45, 0.0)
-	var route := _clear_shot_route(wolf.global_position, target_point.y)
-	var shot_dir: Vector3 = route[0]
-	var shot_distance: float = route[1]
-	var start_point: Vector3 = target_point + shot_dir * shot_distance
+	# 林狼一滴血都不会掉；别的狼站在中间也会截住箭。
+	# 所以先用**箭自己的判定**挑一处真的打得通的位置
+	# （见 `_clear_shot_route`：必要时会把狼挪到一处四周空旷的地上）。
 	var arrow := ArrowProjectile.new()
 	add_child(arrow)
+	var route := _clear_shot_route(wolf, arrow)
+	_assert(not route.is_empty(),
+		"存在一条箭先打到林狼的弹道（狼在 %s）" % str(wolf.global_position.round()))
+	var shot_dir: Vector3 = Vector3(0.0, 0.0, -1.0)
+	var shot_distance: float = 1.0
+	if not route.is_empty():
+		shot_dir = route[0]
+		shot_distance = route[1]
+	var target_point: Vector3 = wolf.global_position + Vector3(0.0, 0.45, 0.0)
+	var start_point: Vector3 = target_point + shot_dir * shot_distance
 	arrow.global_position = start_point
 	arrow.launch((target_point - start_point).normalized(), 1.0)
 
@@ -1475,9 +1480,15 @@ func _test_enemy_perception() -> void:
 	wolf.set_physics_process(true)
 	var start_state := wolf.state
 
-	# 把玩家挪到林狼正视方向的前方
+	# 把玩家挪到林狼**确实看得见**的地方。
+	#
+	# 「正前方 3 m」是不作数的：那个点可能正好在半坡上，
+	# 视线被地形挡住，林狼当然看不见（实测十轮里会红一轮）。
+	# 所以按林狼自己的视线判定去挑一个真的看得见的点（见 `_visible_spot`）。
 	var facing := -wolf.global_transform.basis.z
-	_player.global_position = wolf.global_position + facing * 3.0
+	var spot := _visible_spot(wolf, facing)
+	_player.global_position = spot
+	_player.velocity = Vector3.ZERO
 	EnemyBase.los_ray_casts = 0
 	for i in 30:
 		await get_tree().physics_frame
@@ -1494,6 +1505,38 @@ func _test_enemy_perception() -> void:
 	_player.heal(_player.tuning.max_health)
 
 
+## 找一个「林狼确实看得见」的位置。
+##
+## **按林狼自己的视线判定挑**：同样的射线、同样的碰撞掩码（只查世界层），
+## 只是把林狼自己排除掉。视线还要在它的视野角里（70°），
+## 所以只在它正前方 ±40°、1.5～3 m 这一小片里找。
+##
+## 找不到就退回「正前方 2 m」——那时候断言会红，
+## 而且红得有理由（那个位置林狼真的看不见）。
+func _visible_spot(wolf: EnemyBase, facing: Vector3) -> Vector3:
+	var world := _find_world()
+	var space := wolf.get_world_3d().direct_space_state
+	var eye := wolf.global_position + Vector3(0.0, 0.85, 0.0)
+	var fallback := wolf.global_position + facing * 2.0
+	var offsets: Array[float] = [0.0, 0.35, -0.35, 0.7, -0.7]
+	var distances: Array[float] = [3.0, 2.5, 2.0, 1.5]
+	for angle_offset in offsets:
+		for distance in distances:
+			var dir := facing.rotated(Vector3.UP, angle_offset).normalized()
+			var spot := wolf.global_position + dir * distance
+			if world != null:
+				# 站在地面上：林狼的原点在脚底，玩家也一样，
+				# 直接沿用它的高度会有一半沉进地里。
+				spot.y = world.height_at(spot.x, spot.z) + 0.05
+			var probe := spot + Vector3(0.0, 0.9, 0.0)
+			var query := PhysicsRayQueryParameters3D.create(eye, probe)
+			query.collision_mask = 1
+			query.exclude = [wolf.get_rid()]
+			if space.intersect_ray(query).is_empty():
+				return spot
+	return fallback
+
+
 # ------------------------------------------------------------------ 工具
 
 func _find_world() -> ChunkedWorld:
@@ -1506,37 +1549,105 @@ func _find_world() -> ChunkedWorld:
 ## 林狼会走动，它身前 4 米的地面高低随之变化，固定朝一个方向射就是靠运气。
 ## 这里沿八个方向、五个距离采样地形高度，取「地面最高点低于胸口」的最长一条。
 ## 返回 [方向, 距离]。
-func _clear_shot_route(origin: Vector3, chest_y: float) -> Array:
-	var world := _find_world()
-	if world == null:
-		return [Vector3(0.0, 0.0, -1.0), 4.0]
+## 挑一处「箭能先打到这只狼」的射击位置。返回 [方向, 距离]；空数组 = 没找到。
+##
+## **用箭自己的判定来挑**：同一条射线、同一个碰撞掩码，
+## 要求第一眼打到的是**这只**狼——别的狼站在中间也会截住箭。
+##
+## 之前是按 1 米一步采样地形高度来「猜」哪条路干净：
+## 地形在两个采样点之间鼓起来的地方就漏过去了，
+## 那种配置下箭会插进地里，林狼一滴血都不会掉——
+## 实测十轮里会红三轮，这一项测试本来就是靠运气。
+##
+## **连「站哪儿」都要一起挑**：营地一带是营火、柴堆、帐篷与发电机，
+## 狼晃进去就四面被挡，箭根本出不去（实测十轮里会红一轮）。
+## 所以先在附近找一处四周打得通的空地，把狼挪过去，再挑弹道。
+func _clear_shot_route(wolf: EnemyBase, arrow: ArrowProjectile) -> Array:
+	var space := wolf.get_world_3d().direct_space_state
+	var origin := wolf.global_position
+	var spot := _open_spot(space, wolf, origin)
+	if spot != origin:
+		wolf.global_position = spot
 
-	var distances := [4.0, 3.0, 2.0, 1.5, 1.0]
-	# 兜底：八个方向都找不到干净弹道时，贴脸打——
-	# 1 米内的地面基本不可能高过胸口 0.45 m
-	var fallback := [Vector3(0.0, 0.0, -1.0), 1.0]
-	var fallback_ridge := INF
-
+	var target_point: Vector3 = wolf.global_position + Vector3(0.0, 0.45, 0.0)
+	var distances: Array[float] = [4.0, 3.0, 2.0, 1.5, 1.0]
 	for i in 8:
 		var dir := Vector3(sin(float(i) * PI * 0.25), 0.0, cos(float(i) * PI * 0.25))
 		for distance in distances:
-			if _ridge_along(world, origin, dir, distance) < chest_y - 0.12:
+			var start_point := target_point + dir * distance
+			if _shot_hits_wolf(space, start_point, target_point, arrow, wolf):
 				return [dir, distance]
-		var near_ridge := _ridge_along(world, origin, dir, 1.0)
-		if near_ridge < fallback_ridge:
-			fallback_ridge = near_ridge
-			fallback = [dir, 1.0]
-
-	return fallback
+	return []
 
 
-## 沿某个方向采样地形高度，返回这条线上的最高点。
-func _ridge_along(world: ChunkedWorld, origin: Vector3, dir: Vector3, distance: float) -> float:
-	var ridge := -INF
-	for k in range(1, int(distance) + 1):
-		var p := origin + dir * float(k)
-		ridge = maxf(ridge, world.height_at(p.x, p.z))
-	return ridge
+## 找一处「四周打得通」的空地：胸口高度上，八个方向 1.5 m 内都没有东西。
+##
+## 地形起伏也算——箭是水平飞出去的，胸口高度上横着一块石头就出不去。
+func _open_spot(
+	space: PhysicsDirectSpaceState3D, wolf: EnemyBase, origin: Vector3
+) -> Vector3:
+	var world := _find_world()
+	var radii: Array[float] = [0.0, 2.0, 4.0, 6.0, 8.0]
+	for radius in radii:
+		for i in 8:
+			var dir := Vector3(sin(float(i) * PI * 0.25), 0.0, cos(float(i) * PI * 0.25))
+			var spot := origin + dir * radius
+			if world != null:
+				spot.y = world.height_at(spot.x, spot.z)
+			var chest := spot + Vector3(0.0, 0.45, 0.0)
+			if _surroundings_clear(space, chest, wolf):
+				return spot
+	return origin
+
+
+## 胸口高度上，八个方向 1.5 m 内有没有东西挡着。
+func _surroundings_clear(
+	space: PhysicsDirectSpaceState3D, chest: Vector3, wolf: Node3D
+) -> bool:
+	for i in 8:
+		var dir := Vector3(sin(float(i) * PI * 0.25), 0.0, cos(float(i) * PI * 0.25))
+		var query := PhysicsRayQueryParameters3D.create(chest, chest + dir * 1.5)
+		query.collision_mask = ArrowProjectile.COLLISION_MASK
+		query.collide_with_areas = false
+		query.exclude = [wolf.get_rid()]
+		if not space.intersect_ray(query).is_empty():
+			return false
+	return true
+
+
+## 从起点射向林狼，沿**箭自己的飞行轨迹**走一遍，看它会不会打到林狼。
+##
+## **判定与箭完全一致**：同一条射线、同一个碰撞掩码，
+## 连速度与重力都用箭自己的值。
+##
+## **为什么必须走轨迹而不是直线**：箭是抛物线，42 m/s 跑 4 米要 0.1 秒，
+## 期间下坠 4～5 厘米。拿直线去判会漏掉「箭擦着地面先撞上」的那一段——
+## 地形在那儿鼓起来 3 厘米的话，直线是干净的，箭却先撞了地。
+##
+## 「第一眼打到谁」就是箭实际会打在谁身上——
+## 别的狼站在中间也会截住箭，所以不能只看地形。
+func _shot_hits_wolf(
+	space: PhysicsDirectSpaceState3D,
+	from: Vector3,
+	to: Vector3,
+	arrow: ArrowProjectile,
+	wolf: Node3D,
+) -> bool:
+	var delta := get_physics_process_delta_time()
+	var velocity := (to - from).normalized() * arrow.max_speed
+	var position := from
+	for _i in 32:
+		var next := position + velocity * delta
+		var query := PhysicsRayQueryParameters3D.create(position, next)
+		query.collision_mask = ArrowProjectile.COLLISION_MASK
+		query.collide_with_areas = false
+		var hit := space.intersect_ray(query)
+		if not hit.is_empty():
+			# 箭撞上什么就停在什么上：第一眼打到谁，箭就打在谁身上。
+			return hit.get("collider") == wolf
+		position = next
+		velocity.y -= arrow.gravity * delta
+	return false
 
 
 ## 取区块网格上某个局部坐标处的顶点高度，用来验证接缝。
@@ -2956,6 +3067,8 @@ func _test_region_gate_blocks(flag: StringName) -> void:
 	_player.global_position = saved
 	_player.velocity = Vector3.ZERO
 	GameState.set_flag(flag, true)
+
+
 
 
 ## 快速旅行：去过的据点能传，没去过的不给传。
