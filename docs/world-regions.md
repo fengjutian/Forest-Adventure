@@ -1,6 +1,6 @@
 # 生态区与世界分区
 
-- 状态：**已实现**（M5 第一章）
+- 状态：**已实现**（M5 第一章 + 雾林专属声景）
 - 事实源：`game/resources/regions/regions.json`
 - 生成物：`game/resources/regions/*.tres`（由 `game/tools/build_world_regions.gd` 生成，**不要手改**）
 
@@ -49,7 +49,8 @@
   "ground_tint_amount": 0.35,
   "threat_multiplier": 1.8,
   "gate_flag": "fog_forest_open",
-  "gate_message": "岭上的装置还没响，北面的雾进不去。"
+  "gate_message": "岭上的装置还没响，北面的雾进不去。",
+  "audio_zone": "fog_forest"
 }
 ```
 
@@ -63,10 +64,15 @@
 | `threat_multiplier` | 这一带刷多少敌人（1.0 = 基准） |
 | `gate_flag` | 进入这一区需要的世界旗标。空 = 没有门槛 |
 | `gate_message` | 门槛没开时给玩家看的**世界内反馈** |
+| `audio_zone` | 这一区**专属的音频分区**。空 = 没有专属声景（用全局层） |
 
-**没有「专属音频」字段**：雾林自己的声景需要新增程序化音轨 + 音频分区 + 触发器，
-是另一条链路。字段留着不用就是半成品接口，所以这一版**没有加**——
-清单里列为下一项（见 §9）。
+`audio_zone` 是**外键**：它指向 `game/resources/audio/zones/zones.json` 里的某个分区。
+指向的分区必须真的存在——否则这一区的声景永远是静音的，
+而区表看起来一切正常（`tools/check_world_regions.py` 守着这条，见 §10）。
+
+松木林那一区的 `audio_zone` 是**空**的：它用的是全局层（风、松针、林鸟）。
+这是**声明**，不是「忘了配」——松木林是玩家待得最久的地方，
+它的声音就该是「林子本身」。
 
 ## 4. 谁读区表
 
@@ -75,9 +81,10 @@
 | `RegionMap` | 查表：`region_at_z(z)` / `by_id(id)`。**不碰 autoload** |
 | `TerrainField` | 植被密度上限、地表色调 |
 | `WorldChunk` | 树种比例（雾林里白桦是主要的活树，死树也多） |
-| `RegionSystem` | 当前区、能见度上限、门槛 |
+| `RegionSystem` | 当前区、能见度上限、门槛；进区时把「换了区」转发到 `EventBus` |
 | `RegionThreatSpawner` | 威胁倍率 → 额外刷多少敌人 |
 | `RegionGate` | 读世界旗标，判断某个区开没开 |
+| `WorldAudio` | 区的 `audio_zone` → 换一套专属声景，并压低全局层（§9） |
 
 **为什么 `RegionMap` 与 `RegionGate` 是两个类**：生成器与资源校验器在
 `--script` 模式下跑，那时 autoload 在**编译期**不可见，
@@ -163,28 +170,62 @@
   「去过哪些地方」的信息，落脚点就是那些地方的传送版；
 - 落点高度按地形算——岭上的据点不是平地，直接落下去会穿模。
 
-## 9. 还没做的
+## 9. 雾林专属声景
+
+设计稿里，雾林的特征是「**浓雾、异常声响**」（`docs/game-design.md` §5.1）。
+浓雾那一半是能见度上限（§5），异常声响这一半是这一章补上的。
+
+| 层 | 听感 | 频谱实测 |
+|---|---|---|
+| `fog_drone` | 雾林底噪：厚重的低频涌动，一快一慢两层慢调制 | 95% 能量在 400 Hz 以下（几乎没有高频） |
+| `fog_call` | 异常声响：八秒四声，闷住、听不出是什么的低频呼唤 | 100% 能量在 400 Hz 以下 |
+
+**接线**（详见 [`audio.md`](./audio.md) §4.1）：
+
+```text
+RegionSystem（按玩家位置判断进区）
+  → EventBus.region_changed(region_id, display_name)
+    → WorldAudio：查区表的 audio_zone → 换分区 → 重算目标音量
+```
+
+雾林分区同时把**全局层压低 6 dB**——雾把高频吃掉，
+风与松针该闷下去，只剩低频在动。
+
+**为什么不是「再放一个触发器」**：雾林是一片林子，不是一个点。
+位置分区靠 `LocationTrigger` 激活（营地、溪谷上游、守林站），
+那是「玩家进了某个地方」；雾林是「玩家在哪一区」——
+判定逻辑放在 `RegionSystem` 里，只有这一份。
+
+**「区 id 与 zone id 同名」只是巧合**：绑定关系由区表的 `audio_zone` 字段决定。
+两道闸门盯着这件事：区指向的分区必须存在；音频分区表里的每个分区都必须有主
+（某个区的 `audio_zone` 或某个 `location trigger`）。
+
+## 10. 还没做的
 
 | 缺口 | 为什么这轮没做 |
 |---|---|
-| 雾林专属声景 | 需要新增程序化音轨 + 音频分区 + 触发器，是另一条链路（见 [`audio.md`](./audio.md)） |
 | 雾林自己的主线 | 第一章只是**入口**：装置响、路通了，雾林里面是什么还没写 |
 | 雾林的地标与资源点 | 区域现在只有规则，没有内容 |
-| 区表里的音频字段 | **刻意没加**：加了不用就是半成品接口 |
+| 松木林的专属声景 | 它的 `audio_zone` 是**空**的（用全局层）——这是声明，不是遗漏 |
 
-## 10. 校验
+## 11. 校验
 
 三级闸门，各有各的理由：
 
 | 级别 | 脚本 | 抓什么 |
 |---|---|---|
-| 文件级 | `python tools/check_world_regions.py` | 表本身合法；区表铺满世界（无缝无叠）；生成的 `.tres` 与表逐字段一致且无残留；脚本默认值与「默认区」一致；管线 preset 与默认区一致；**门槛旗标都有装置能置上** |
-| 资源级 | `godot --headless --path game --script res://tools/validate_world_regions.gd` | 资源真的加载得起来、类型对；逐字段与表一致；`RegionMap` 真的查得到区 |
-| 运行时 | `game/tests/test_smoke.gd` 的 `_test_world_regions` | 区表分流对；门槛真的会挡住人而且给理由；装置修好后旗标置上、雾林开放；快速旅行能传送、没去过的不给送 |
+| 文件级 | `python tools/check_world_regions.py` | 表本身合法；区表铺满世界（无缝无叠）；生成的 `.tres` 与表逐字段一致且无残留；脚本默认值与「默认区」一致；管线 preset 与默认区一致；**门槛旗标都有装置能置上**；**区指向的音频分区存在、音频分区都有人认领** |
+| 资源级 | `godot --headless --path game --script res://tools/validate_world_regions.gd` | 资源真的加载得起来、类型对；逐字段与表一致；`RegionMap` 真的查得到区；**专属声景的分区加载得起来、层齐、每层有音源** |
+| 运行时 | `game/tests/test_smoke.gd` 的 `_test_world_regions` / `_test_fog_forest_soundscape` | 区表分流对；门槛真的会挡住人而且给理由；装置修好后旗标置上、雾林开放；快速旅行能传送、没去过的不给送；**走进雾林会换成雾林那套声景并压低全局层，走出来会关掉** |
 
-文件级闸门配了 **30 条负例**（`tools/tests/test_check_world_regions.py`）：
+文件级闸门配了 **37 条负例**（`tools/tests/test_check_world_regions.py`）：
 每条检查都配一条「把该坏的东西弄坏，断言它确实被报出来」——
 只断言「仓库里通过」是不够的，那和「检查器有效」看起来一模一样。
+
+运行时的声景用例**走真实路径**：把玩家挪进雾林，
+让区域系统自己判断、自己转发信号，音频层自己换分区——
+不伪造 `EventBus.region_changed`（伪造输入绕过了一半系统，
+`docs/performance-and-stability.md` §7.1）。
 
 **生成器逐字节稳定**：Godot 每次保存都随机分配 `ext_resource` id，
 生成器把 id 归一化成 `1_region`，于是「重跑一次生成器」不产生 git 噪音，
