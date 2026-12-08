@@ -53,9 +53,44 @@ _BODY_CREATE_RE = re.compile(
     r"^(?:var\s+)?(\w+)\s*(?::\s*[\w\[\]]+\s*)?(?::=|=)\s*(\w+)\.new\(\)"
 )
 _META_CALL_RE = re.compile(r"^(\w+)\.set_meta\(\s*[\"']" + SURFACE_META + r"[\"']")
-_ARROW_MASK_RE = re.compile(r"collision_mask\s*=\s*([0-9\s\|]+)")
+# 箭的**探测射线**的掩码。只认 ``query.collision_mask``：
+# 箭自己身上那些 ``body.collision_mask`` 说的是「箭不跟谁碰撞」，
+# 跟「箭能打中谁」不是一回事，混进来会查错层。
+_RAY_MASK_RE = re.compile(r"^query\.collision_mask\s*=\s*(.+?)\s*$")
+# 掩码写成常量时的表达式（如 ``const COLLISION_MASK := 1 | 8 | 16``）。
+_CONST_EXPR_RE = re.compile(r"^const\s+(\w+)\s*(?::\s*\w+\s*)?:=\s*(.+?)\s*$")
+# 只由数字与竖线组成的位掩码表达式。
+_NUM_EXPR_RE = re.compile(r"^[0-9\s\|]+$")
 _NODE_HEADER_RE = re.compile(r'^\[node\s+(?P<attrs>.*)\]\s*$')
 _NODE_ATTR_RE = re.compile(r'(\w+)="([^"]*)"')
+
+
+def _parse_mask_expr(expr: str, constants: dict[str, str], path: Path) -> set[int]:
+    """把一个掩码表达式解析成层号集合。
+
+    表达式有两种写法，都得认：
+
+    - 字面量：``1 | 8 | 16``
+    - 常量：``COLLISION_MASK`` → 回到本文件的 ``const`` 里取
+
+    认不出来的**抛错**，不返回空集——
+    空集会让这道闸门什么都不查，输出「全部通过」，
+    看上去一直在干活，其实从没看过任何东西。
+    """
+    expr = expr.split("#")[0].strip()
+    if _NUM_EXPR_RE.match(expr):
+        layers: set[int] = set()
+        for part in expr.split("|"):
+            part = part.strip()
+            if not part.isdigit():
+                raise ValueError(f"在 {path} 里解析不出掩码表达式的一层：{part!r}")
+            layers.add(int(part))
+        if not layers:
+            raise ValueError(f"在 {path} 里的掩码表达式是空的：{expr!r}")
+        return layers
+    if expr in constants:
+        return _parse_mask_expr(constants[expr], constants, path)
+    raise ValueError(f"在 {path} 里解析不出箭的碰撞掩码表达式：{expr!r}")
 
 
 def parse_arrow_layers(path: Path = ARROW_SCRIPT) -> set[int]:
@@ -63,16 +98,35 @@ def parse_arrow_layers(path: Path = ARROW_SCRIPT) -> set[int]:
 
     直接从 ``arrow_projectile.gd`` 读，不写死：
     箭改了掩码（比如又加了一层），这个检查自动跟着变。
+
+    **跟着事实源走，而不是跟着写法走**：箭把掩码收成常量
+    （``const COLLISION_MASK := 1 | 8 | 16``）之后，
+    按字面量去正则匹配就什么都读不到——读不到时返回空集的话，
+    这道闸门会变成「什么都不查还报全部通过」，
+    比没有闸门更坏（它让人以为这里有人看着）。
+    所以掩码是字面量还是常量都认，读不出来就报错。
     """
     text = path.read_text(encoding="utf-8")
-    match = _ARROW_MASK_RE.search(text)
-    if match is None:
-        raise ValueError(f"在 {path} 里找不到箭的碰撞掩码")
+
+    constants: dict[str, str] = {}
+    for line in text.splitlines():
+        match = _CONST_EXPR_RE.match(line.strip())
+        if match:
+            constants[match.group(1)] = match.group(2)
+
     layers: set[int] = set()
-    for part in match.group(1).split("|"):
-        part = part.strip()
-        if part.isdigit():
-            layers.add(int(part))
+    found = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            continue
+        match = _RAY_MASK_RE.match(stripped)
+        if match is None:
+            continue
+        found = True
+        layers |= _parse_mask_expr(match.group(1), constants, path)
+    if not found:
+        raise ValueError(f"在 {path} 里找不到箭的探测射线掩码（query.collision_mask）")
     return layers
 
 
@@ -246,7 +300,14 @@ def check_repository(
 
 
 def main(argv: list[str]) -> int:
-    problems = check_repository()
+    try:
+        problems = check_repository()
+    except ValueError as exc:
+        # 闸门自己坏掉时**必须报出来**：读不出箭的碰撞掩码就等于
+        # 这道检查没有真正跑过，此时报「全部通过」是在骗人。
+        print(f"命中面材质声明检查：闸门失效——{exc}")
+        print("（读不出箭的碰撞掩码，这道检查没有真正跑过；请更新箭的写法或这道闸门。）")
+        return 1
     if not problems:
         print("命中面材质声明检查：全部通过")
         return 0

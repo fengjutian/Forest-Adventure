@@ -48,6 +48,106 @@ def test_arrow_layers_come_from_the_project() -> None:
     assert layers == {1, 8, 16}, layers
 
 
+def test_arrow_layers_resolve_through_a_constant(tmp_path: Path) -> None:
+    """掩码收成常量后，闸门照样读得出。
+
+    **这是踩过的坑**：箭把掩码从字面量 ``1 | 8 | 16`` 改成
+    ``const COLLISION_MASK := 1 | 8 | 16`` 之后，
+    按字面量正则匹配的闸门读到的是**空集**——
+    于是它什么都不查，还报「全部通过」。
+    比没有闸门更坏：它让人以为这里一直有人看着。
+    """
+    path = _write(
+        tmp_path / "arrow.gd",
+        """extends Node3D
+
+const COLLISION_MASK := 1 | 8 | 16
+
+func _shoot() -> void:
+	var query := PhysicsRayQueryParameters3D.create(a, b)
+	query.collision_mask = COLLISION_MASK
+""",
+    )
+    assert checker.parse_arrow_layers(path) == {1, 8, 16}
+
+
+def test_arrow_layers_still_read_from_a_literal(tmp_path: Path) -> None:
+    """掩码写成字面量时也要认（别为了认常量把字面量弄丢了）。"""
+    path = _write(
+        tmp_path / "arrow.gd",
+        """extends Node3D
+
+func _shoot() -> void:
+	var query := PhysicsRayQueryParameters3D.create(a, b)
+	query.collision_mask = 1 | 8 | 16
+""",
+    )
+    assert checker.parse_arrow_layers(path) == {1, 8, 16}
+
+
+def test_arrow_layers_fail_loudly_when_mask_cannot_be_read(tmp_path: Path) -> None:
+    """掩码读不出来 → 抛错，**不能**返回空集。
+
+    空集会让这道闸门变成「什么都不查还报全部通过」。
+    """
+    path = _write(
+        tmp_path / "arrow.gd",
+        """extends Node3D
+
+func _shoot() -> void:
+	var query := PhysicsRayQueryParameters3D.create(a, b)
+	query.collision_mask = _build_mask()
+""",
+    )
+    with pytest.raises(ValueError):
+        checker.parse_arrow_layers(path)
+
+
+def test_arrow_layers_ignore_unrelated_collision_mask(tmp_path: Path) -> None:
+    """箭自己身上的 ``body.collision_mask`` 不算箭的探测掩码。
+
+    「箭不跟谁碰撞」和「箭能打中谁」是两回事，混进来会查错层。
+    """
+    path = _write(
+        tmp_path / "arrow.gd",
+        """extends Node3D
+
+func _build() -> void:
+	var body := StaticBody3D.new()
+	body.collision_layer = 1
+	body.collision_mask = 0
+
+func _shoot() -> void:
+	var query := PhysicsRayQueryParameters3D.create(a, b)
+	query.collision_mask = 1 | 8 | 16
+""",
+    )
+    assert checker.parse_arrow_layers(path) == {1, 8, 16}
+
+
+def test_main_reports_failure_when_arrow_mask_cannot_be_read(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """闸门自己失效时退出码必须是 1 —— 不能报「全部通过」。"""
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    scenes = tmp_path / "scenes"
+    scenes.mkdir()
+    arrow = _write(
+        tmp_path / "arrow.gd",
+        """extends Node3D
+
+func _shoot() -> void:
+	var query := PhysicsRayQueryParameters3D.create(a, b)
+	query.collision_mask = _build_mask()
+""",
+    )
+    monkeypatch.setattr(checker, "SCRIPTS_DIR", scripts)
+    monkeypatch.setattr(checker, "SCENES_DIR", scenes)
+    monkeypatch.setattr(checker, "ARROW_SCRIPT", arrow)
+    assert checker.main(["check_arrow_surfaces.py"]) == 1
+
+
 # --- .gd 里的碰撞体 ---------------------------------------------------------
 
 
