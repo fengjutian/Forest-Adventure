@@ -709,6 +709,8 @@ M3-2 把 `pine_0` 一个资产走通全链路，并把 [`docs/forest-pipeline-sp
 > 这一道的闸门额外守着**外键闭环**：地点指向的区必须存在，
 > 而且**位置必须落在那个区的 z 区间内**——
 > 一条属于雾林却摆在松木林里的地点，玩家在雾林里永远找不到，而没有任何报错会响。
+> 两道闸门都接进了 CI：文件级挂在 `python` job，资源级挂在 `verify` job——
+> 闸门写好却不接进 CI，等于「让人以为这里一直有人看着」。
 
 **长跑稳定性**（[`docs/performance-and-stability.md`](./docs/performance-and-stability.md)）：
 `game/tests/soak_world.gd` 跑 60 分钟——先预热让世界加载完，

@@ -76,6 +76,13 @@ jobs:
       - name: 生态区表自检
         run: python tools/check_world_regions.py
 
+      # 地标与资源点表自检：地点表（sites.json）是唯一事实源。
+      # 抓的是「改了表没重生成」「地点指向的区不存在」
+      # 「**位置落在所属区的 z 区间之外**」——那种地点玩家在雾林里永远找不到，
+      # 而没有任何报错会响。
+      - name: 地标与资源点表自检
+        run: python tools/check_region_sites.py
+
       # 场景 parent 路径扫描：Godot 的 .tscn 里 parent="X" 只解析根的直接子节点，
       # 写成孙节点的话碰撞体会变成孤儿、触发器静默失效，而且没有测试会变红。
       - name: 场景 parent 路径扫描
@@ -168,6 +175,11 @@ jobs:
       # 区表还要无缝无叠地铺满整个世界，资源也得真的加载得起来。
       - name: 生态区资源校验
         run: timeout 300 "${GODOT_EXE}" --headless --path game --script res://tools/validate_world_regions.gd
+
+      # 地标与资源点资源一致性：地点表与生成的 .tres 必须逐字段一致，
+      # 位置必须落在所属区的 z 区间内，引用的物品资源也得真的存在。
+      - name: 地标与资源点资源校验
+        run: timeout 300 "${GODOT_EXE}" --headless --path game --script res://tools/validate_region_sites.gd
 
       # 真产物必须零 P0 / 零 P1。退出码 0 才算过。
       - name: 导入检查器（真实产物应零 P0/P1）
