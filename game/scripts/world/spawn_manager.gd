@@ -11,11 +11,19 @@ const SPAWN_GROUP := &"spawn_point"
 ## 地形节点加入该分组后可提供地面高度（实现 height_at 的节点即可）。
 const TERRAIN_GROUP := &"terrain"
 
+## 默认出生点：玩家没记录检查点时回这里。
+##
+## **显式写死，不靠「谁先注册谁当默认」**：注册顺序一变，默认就变了——
+## 而「倒下后回哪儿」不该取决于场景加载顺序。
+## 雾林的据点比它更靠北，先注册上也不该抢走这个位置。
+const DEFAULT_SPAWN_ID := &"camp"
+
 var _spawns: Dictionary = {}   # StringName -> Node3D
 var _default_spawn_id: StringName = &""
 
 
 func _ready() -> void:
+	add_to_group(&"spawn_manager")
 	_scan_spawns()
 	GameLog.info("SpawnManager 就绪", {"spawns": _spawns.size()})
 
@@ -29,12 +37,19 @@ func _register(node: Node) -> void:
 	if not (node is Node3D):
 		return
 	var spawn_id := StringName(node.name)
+	# 有稳定 ID 的出生点用它：营地的据点 id 就是稳定 ID，
+	# 玩家在哪儿歇的脚、倒下后回哪儿，用的是同一串 ID。
+	var point := node as SpawnPoint
+	if point != null and point.spawn_id != &"":
+		spawn_id = point.spawn_id
 	_spawns[spawn_id] = node
 	if _default_spawn_id == &"":
 		_default_spawn_id = spawn_id
 
 
 func register_spawn(node: Node3D, spawn_id: StringName) -> void:
+	if spawn_id == &"":
+		return
 	_spawns[spawn_id] = node
 	if _default_spawn_id == &"":
 		_default_spawn_id = spawn_id
@@ -46,6 +61,17 @@ func get_spawn(spawn_id: StringName = &"") -> Node3D:
 		_scan_spawns()
 	if spawn_id != &"" and _spawns.has(spawn_id):
 		return _spawns[spawn_id]
+	# **查不到再扫一遍**：出生点有些是运行时加进来的（雾林的安全据点），
+	# 第一次扫描时它们还不在树里。
+	# 漏了这一步的后果很阴：找不到就静默回默认出生点，
+	# 玩家在雾林里倒下会被送到三百米外的主营地，
+	# 看起来像「重生坏了」，其实是据点的出生点没被登记。
+	_scan_spawns()
+	if spawn_id != &"" and _spawns.has(spawn_id):
+		return _spawns[spawn_id]
+	# 没指定就用默认出生点（主营地）。
+	if _spawns.has(DEFAULT_SPAWN_ID):
+		return _spawns[DEFAULT_SPAWN_ID]
 	if _default_spawn_id != &"" and _spawns.has(_default_spawn_id):
 		return _spawns[_default_spawn_id]
 	return null

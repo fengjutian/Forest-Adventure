@@ -96,4 +96,9 @@ func interact(actor: Node) -> void:
 			player.stamina = player.tuning.max_stamina
 			GameLog.info("营火恢复状态", {"camp": camp_id})
 
+	# **在这里记检查点**：歇过脚的地方就是倒下后会回来的地方。
+	# 没有这一条，安全据点就只是个「能回血的地方」——
+	# 在雾林里倒下还是会被送回三百米外的主营地，那儿就不叫据点了。
+	GameState.set_last_camp(camp_id)
+
 	EventBus.camp_returned.emit(camp_id)

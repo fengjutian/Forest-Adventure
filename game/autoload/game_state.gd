@@ -32,6 +32,13 @@ var chunk_modifications: Dictionary = {}
 var time_of_day_minutes: float = 8.0 * 60.0
 var weather_id: StringName = &"clear"
 
+## 最近一次歇过的据点。空 = 没歇过（倒下后回默认出生点）。
+##
+## **存的是据点 id，不是坐标**：坐标会变（地形、种子），
+## id 是稳定 ID，存档里只该有稳定 ID。
+## 主营地是 &"camp"，雾林的安全据点是它的地点 id。
+var last_camp: StringName = &""
+
 
 func _ready() -> void:
 	GameLog.info("GameState 就绪")
@@ -76,6 +83,29 @@ func mark_location_discovered(location_id: StringName) -> void:
 ## 隐藏地点是否已被发现。
 func is_location_discovered(location_id: StringName) -> bool:
 	return bool(discovered_locations.get(location_id, false))
+
+
+## 记下最近歇过的据点。玩家在这里歇脚 → 倒下后从这里重生。
+func set_last_camp(camp_id: StringName) -> void:
+	if camp_id == &"":
+		return
+	if last_camp == camp_id:
+		return
+	last_camp = camp_id
+	GameLog.info("检查点更新", {"camp": camp_id})
+
+
+## 最近歇过的据点。没歇过就是空。
+func get_last_camp() -> StringName:
+	return last_camp
+
+
+## 清除检查点，回到「没歇过脚」的状态。
+##
+## **为什么要有这个**：`set_last_camp` 收到空 id 会直接返回
+## （空 id 不是合法的据点），于是「把检查点清回去」这条路就没了。
+func clear_last_camp() -> void:
+	last_camp = &""
 
 
 ## 读取世界事件的状态快照。没有记录时返回空字典。
@@ -159,6 +189,7 @@ func to_dict() -> Dictionary:
 			"time_of_day_minutes": time_of_day_minutes,
 			"weather_id": String(weather_id),
 		},
+		"last_camp": String(last_camp),
 	}
 
 
@@ -168,6 +199,8 @@ func from_dict(data: Dictionary) -> void:
 	# 这两段是后加的，旧存档里没有：缺字段按空处理，不能让读档失败
 	discovered_locations = (data.get("discovered_locations", {}) as Dictionary).duplicate(true)
 	world_events = (data.get("world_events", {}) as Dictionary).duplicate(true)
+	# 检查点也是后加的：旧存档里没有这一段，按「没歇过」处理。
+	last_camp = StringName(data.get("last_camp", ""))
 
 	# 缺字段的旧存档按默认值处理：种子 0 = 跟随场景，区块改动为空
 	var chunked: Dictionary = data.get("chunked_world", {})

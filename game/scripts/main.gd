@@ -169,7 +169,10 @@ func _on_player_died() -> void:
 		hud.show_death_screen()
 
 
-## 原地重生：回到营地出生点，满血满体力。
+## 重生：回到**最近歇过的据点**，满血满体力。
+##
+## 没歇过（检查点为空）时回默认出生点，也就是主营地——
+## 这与之前的行为一致。
 func _on_respawn_requested() -> void:
 	if hud != null:
 		hud.hide_death_screen()
@@ -177,7 +180,7 @@ func _on_respawn_requested() -> void:
 		return
 	player.revive()
 	if spawn_manager != null:
-		spawn_manager.respawn_player(player)
+		spawn_manager.respawn_player(player, GameState.get_last_camp())
 
 
 ## 读档：存档里有血量与体力，所以只清死亡标记，不调用 revive()。

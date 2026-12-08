@@ -1,4 +1,4 @@
-[gd_scene load_steps=10 format=3]
+[gd_scene load_steps=11 format=3]
 
 [ext_resource type="PackedScene" path="res://scenes/interactables/supply_crate.tscn" id="1_crate"]
 [ext_resource type="PackedScene" path="res://scenes/interactables/camp_radio.tscn" id="2_radio"]
@@ -8,6 +8,7 @@
 [ext_resource type="Script" path="res://scripts/world/camp_builder.gd" id="6_builder"]
 [ext_resource type="PackedScene" path="res://scenes/enemies/wolf.tscn" id="7_wolf"]
 [ext_resource type="Script" path="res://scripts/world/fast_travel_point.gd" id="8_travel"]
+[ext_resource type="Script" path="res://scripts/world/spawn_point.gd" id="9_spawnpoint"]
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_camp_area"]
 size = Vector3(40, 4, 40)
@@ -29,6 +30,9 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
 
 [node name="SpawnPoint" type="Marker3D" parent="." groups=["spawn_point"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 7.5)
+script = ExtResource("9_spawnpoint")
+spawn_id = &"camp"
+display_name = "林间营地"
 
 [node name="FastTravelPoint" type="Marker3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 9)
