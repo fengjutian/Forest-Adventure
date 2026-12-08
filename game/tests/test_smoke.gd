@@ -90,6 +90,7 @@ func _ready() -> void:
 	_test_ranger_station()
 	await _test_world_regions()
 	await _test_fog_forest_soundscape()
+	await _test_fog_forest_sites()
 	_test_clue_documents()
 	_test_death_loop()
 	await _test_side_quests()
@@ -3150,6 +3151,152 @@ func _test_fog_forest_soundscape() -> void:
 	_assert(not audio.layer_wants_audio(&"fog_call"), "走出雾林 → 异常声响不再响")
 
 	region_system.blend_speed = saved_blend
+
+
+## 雾林的地标与资源点：区里有内容了。
+##
+## 雾林原先「只有规则，没有内容」——能见度、植被、威胁倍率都有，
+## 但地标与资源点都是空的（docs/open-world-design.md §2.2 那张表）。
+## 这一条查的是那些内容**真的在世界里、真的能用**。
+##
+## **走真实路径**：把玩家挪到地点上，让触发器自己判定「到了」——
+## 不直接调 `_discover()`，那样测的是「我调一下方法会不会有反应」，
+## 不是「玩家走到那儿，地点会不会被发现」。
+func _test_fog_forest_sites() -> void:
+	var sites := get_tree().get_first_node_in_group(&"region_sites") as RegionSites
+	_assert(sites != null, "地点系统已加载")
+	if sites == null:
+		return
+
+	# --- 表里的地点都变成了世界里的地点 ---
+	var all := sites.all_sites()
+	_assert(all.size() > 0, "地点系统读到了地点")
+	var fog_sites := sites.sites_in_region(&"fog_forest")
+	_assert(fog_sites.size() == all.size(),
+		"所有地点都在雾林（表里 %d 个，雾林里 %d 个）" % [all.size(), fog_sites.size()])
+
+	# 每条地点都要落在雾林那条 z 带里（z ∈ [-512, -400]）：
+	# 摆在松木林里的地点，玩家在雾林里永远找不到。
+	for site in all:
+		_assert(site.z >= -512.0 and site.z < -400.0,
+			"地点 %s 在雾林那条带子里（z=%.1f）" % [site.id, site.z])
+		_assert(RegionMap.region_at_z(site.z) == RegionMap.by_id(&"fog_forest"),
+			"地点 %s 按坐标查也在雾林" % site.id)
+
+	# **地点必须贴在真实地形高度上**。
+	#
+	# 这一条是有来历的：地点节点曾经在分块世界还没进分组时就建造，
+	# 于是拿不到地形高度，全部被摆在 y=0——
+	# 道具半截陷进地里，而「四周空旷地」的掩体判定跟着错，
+	# 连带把**别的用例**（射箭打林狼）搞红了。
+	# 症状出现在另一处，根因在这里，所以这条断言钉在这个点上。
+	var world := _find_world()
+	for site in all:
+		var holder := _find_site_holder(site.id)
+		if holder == null:
+			continue
+		var ground := world.height_at(site.x, site.z) if world != null else 0.0
+		_assert(absf(holder.global_position.y - ground) < 0.5,
+			"地点 %s 贴在地形上（y=%.2f，地形 %.2f）" % [
+				site.id, holder.global_position.y, ground
+			])
+
+	# 地标与资源点各有各的东西：地标有发现文案，资源点有产出。
+	var landmark: RegionSite = null
+	var resource: RegionSite = null
+	for site in all:
+		if landmark == null and site.is_landmark():
+			landmark = site
+		if resource == null and site.is_resource():
+			resource = site
+	_assert(landmark != null, "有地标")
+	_assert(resource != null, "有资源点")
+	if landmark == null or resource == null:
+		return
+	_assert(not landmark.discovery_text.is_empty(), "地标 %s 有发现文案" % landmark.id)
+	_assert(not resource.item_id.is_empty(), "资源点 %s 有产出" % resource.id)
+	_assert(resource.amount > 0, "资源点 %s 的产出数量为正" % resource.id)
+
+	# --- 地标：走到上面就被发现 ---
+	var saved_position := _player.global_position
+	var saved_velocity := _player.velocity
+
+	_assert(not GameState.is_location_discovered(landmark.id),
+		"走之前 %s 还没被发现" % landmark.id)
+	_player.global_position = Vector3(
+		landmark.x, _ground_height(landmark.x, landmark.z), landmark.z
+	)
+	_player.velocity = Vector3.ZERO
+	for _i in range(20):
+		await get_tree().physics_frame
+		if GameState.is_location_discovered(landmark.id):
+			break
+
+	_assert(GameState.is_location_discovered(landmark.id),
+		"走到地标 %s 上 → 被发现" % landmark.id)
+
+	# --- 地标上了地图（位置从地点读，不抄一份坐标）---
+	var hud := _main.get_node_or_null("UI") as HUD
+	if hud != null:
+		hud.toggle_map()
+		await get_tree().process_frame
+		var names := hud.get_map_landmark_names()
+		_assert(names.has(landmark.display_name),
+			"发现的地标 %s 上了地图" % landmark.display_name)
+		hud.toggle_map()
+		await get_tree().process_frame
+
+	# --- 资源点：采一次就采走，采第二次没有 ---
+	var inventory := _player.get_node_or_null("Inventory") as Inventory
+	if inventory == null:
+		_inventory = get_tree().get_first_node_in_group(&"inventory") as Inventory
+		inventory = _inventory
+	var herb_before := 0
+	if inventory != null:
+		herb_before = inventory.count_item(resource.item_id)
+
+	var pickup := _find_pickup(resource.id)
+	_assert(pickup != null, "资源点 %s 在世界里有一个采集点" % resource.id)
+	if pickup != null:
+		_assert(pickup.can_interact(_player), "采集点一开始可以采")
+		pickup.interact(_player)
+		if inventory != null:
+			_assert(inventory.count_item(resource.item_id) == herb_before + resource.amount,
+				"采到了 %d 个 %s" % [resource.amount, resource.item_id])
+		_assert(not pickup.can_interact(_player), "采过之后采点不能再采")
+
+	_player.global_position = saved_position
+	_player.velocity = saved_velocity
+
+
+## 找某个地点的采集点。世界里可能有别的采集点，
+## 按 stable_id 认才准。
+func _find_pickup(pickup_id: StringName) -> PickupInteractable:
+	for node in get_tree().get_nodes_in_group(&"interactable"):
+		var pickup := node as PickupInteractable
+		if pickup != null and pickup.stable_id == pickup_id:
+			return pickup
+	return null
+
+
+## 找某个地点在世界里的那个节点。
+func _find_site_holder(site_id: StringName) -> Node3D:
+	var sites := get_tree().get_first_node_in_group(&"region_sites") as RegionSites
+	if sites == null:
+		return null
+	for child in sites.get_children():
+		var holder := child as Node3D
+		if holder != null and holder.name == String(site_id):
+			return holder
+	return null
+
+
+## 某处的地面高度。
+func _ground_height(x: float, z: float) -> float:
+	var world := _find_world()
+	if world == null:
+		return 0.0
+	return world.height_at(x, z)
 
 
 ## 快速旅行：去过的据点能传，没去过的不给传。
