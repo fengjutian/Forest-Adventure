@@ -1,4 +1,4 @@
-[gd_scene load_steps=16 format=3]
+[gd_scene load_steps=17 format=3]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
 [ext_resource type="Script" path="res://scripts/world/world_manager.gd" id="2_world"]
@@ -15,6 +15,7 @@
 [ext_resource type="Script" path="res://scripts/world/region_system.gd" id="13_region"]
 [ext_resource type="Script" path="res://scripts/world/fast_travel.gd" id="14_travel"]
 [ext_resource type="Script" path="res://scripts/world/region_threat_spawner.gd" id="15_threat"]
+[ext_resource type="Script" path="res://scripts/world/region_sites.gd" id="16_sites"]
 
 [node name="Main" type="Node3D"]
 script = ExtResource("1_main")
@@ -54,6 +55,9 @@ script = ExtResource("14_travel")
 
 [node name="RegionThreatSpawner" type="Node3D" parent="WorldManager"]
 script = ExtResource("15_threat")
+
+[node name="RegionSites" type="Node3D" parent="WorldManager"]
+script = ExtResource("16_sites")
 
 [node name="Player" parent="." instance=ExtResource("9_player")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 8)

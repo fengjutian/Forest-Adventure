@@ -1223,7 +1223,29 @@ func _map_landmarks() -> Array:
 			"id": &"ranger_station", "name": "废弃守林站",
 			"pos": Vector2(40.0, -240.0), "kind": "discovery",
 		})
+
+	# 生态区里的地点（雾林的地标）：位置**从地点节点读**，不抄一份坐标——
+	# 抄的那份迟早会跟表对不上，而地图上会出现一个不存在的地标。
+	landmarks.append_array(_region_site_landmarks())
 	return landmarks
+
+
+## 已经发现的生态区地点。资源点不上图（采过就没了，不是地标）。
+func _region_site_landmarks() -> Array:
+	var result: Array = []
+	var sites := get_tree().get_first_node_in_group(&"region_sites") as RegionSites
+	if sites == null:
+		return result
+	for site in sites.all_sites():
+		if not site.is_landmark():
+			continue
+		if not GameState.is_location_discovered(site.id):
+			continue
+		result.append({
+			"id": site.id, "name": site.display_name,
+			"pos": Vector2(site.x, site.z), "kind": "discovery",
+		})
+	return result
 
 
 # ------------------------------------------------------------------ 快速旅行
