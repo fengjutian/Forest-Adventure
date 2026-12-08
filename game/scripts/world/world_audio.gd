@@ -13,6 +13,11 @@ extends Node
 ## 具体区域用 zone 的 `global_gain_db` 把它们压低——
 ## 营地里风声该小一点，森林里该大一点（docs/first-scene-design.md §9.2）。
 ##
+## **分区还有第二种进入方式：生态区带来的专属声景。**
+## 区表（`res://resources/regions/regions.json`）的 `audio_zone` 字段指到某个分区，
+## 玩家的区一变（`EventBus.region_changed`），这一套声景就跟着开关：
+## 雾林有自己的底噪与异常声响，并把全局层压低 6 dB——雾林听起来该是「闷」的。
+##
 ## 空间音源（溪水）按位置衰减，它同时是**导航线索**：
 ## 玩家靠水声判断哪边是溪流（docs/first-scene-design.md §12）。
 ##
@@ -35,6 +40,11 @@ const NIGHT_END_MINUTES := 240.0
 var _zones: Dictionary = {}            # zone_id → AudioZone
 var _channels: Dictionary = {}         # layer_id → AudioChannel
 var _active_locations: Dictionary = {}  # location_id → true
+## 当前生态区带来的专属分区。zone_id → true。
+##
+## **与位置触发器分开记**：位置分区有空间锚点（触发器在那儿），
+## 生态区分区没有——它是「整片林子都是这个声景」，不是「某个点」。
+var _region_zones: Dictionary = {}
 var _weather: StringName = &"clear"
 var _night: bool = false
 
@@ -151,6 +161,7 @@ func _connect_signals() -> void:
 	EventBus.location_entered.connect(_on_location_entered)
 	EventBus.location_exited.connect(_on_location_exited)
 	EventBus.weather_changed.connect(_on_weather_changed)
+	EventBus.region_changed.connect(_on_region_changed)
 
 
 # ---------------------------------------------------------------- 区域与条件
@@ -171,6 +182,32 @@ func _on_weather_changed(new_weather: StringName) -> void:
 	_refresh_targets()
 
 
+## 玩家的区变了。换成这一区带来的专属声景。
+##
+## **区的 audio_zone 是外键**：它指向的分区必须真的在 `_zones` 里。
+## 找不到（表里写错了、或生成资源没入库）就当这一区没有专属声景——
+## 但要在日志里报出来，**不能默默少一套声景**：
+## 「声明了但没生效」是这类系统最常见的静默失效。
+func _on_region_changed(region_id: StringName, _display_name: String) -> void:
+	_region_zones.clear()
+	var region := RegionMap.by_id(region_id)
+	if region == null:
+		GameLog.warn("收到未知生态区的变更", {"region": region_id})
+		_refresh_targets()
+		return
+	if region.audio_zone == &"":
+		_refresh_targets()
+		return
+	if not _zones.has(region.audio_zone):
+		GameLog.warn("生态区指向的音频分区不存在", {
+			"region": region_id, "audio_zone": region.audio_zone,
+		})
+		_refresh_targets()
+		return
+	_region_zones[region.audio_zone] = true
+	_refresh_targets()
+
+
 ## 昼夜由 GameState 的时间推。TimeOfDay 每帧更新它，
 ## 这里不另外接信号，少一处可能对不上的地方。
 func _update_night_state() -> void:
@@ -188,9 +225,13 @@ func _update_night_state() -> void:
 
 
 ## 某一层现在该不该响。
+##
+## **一条层有两条路可以响**：跟着位置触发器（营地、溪谷上游……），
+## 或者跟着当前生态区（雾林那套专属声景）。两条都不在 → 不响。
 func _layer_active(layer: AudioLayer) -> bool:
-	if layer.zone_id != &"" and not _active_locations.has(layer.zone_id):
-		return false
+	if layer.zone_id != &"":
+		if not _active_locations.has(layer.zone_id) and not _region_zones.has(layer.zone_id):
+			return false
 	return _condition_met(layer.condition)
 
 
@@ -210,10 +251,13 @@ func _condition_met(condition: StringName) -> bool:
 
 
 ## 当前区域对全局层的压低量。多个区域同时生效时取压得最狠的那个。
+##
+## **生效的分区有两类**：位置触发器所在的分区 + 当前生态区带来的专属分区。
+## 两者都算，因为它们压的是同一批全局层（风、松针、林鸟）。
 func _active_duck_db() -> float:
 	var duck := 0.0
 	var found := false
-	for zone_id in _active_locations:
+	for zone_id in _duck_sources():
 		var zone: AudioZone = _zones.get(zone_id, null)
 		if zone == null:
 			continue
@@ -221,6 +265,17 @@ func _active_duck_db() -> float:
 			duck = zone.global_gain_db
 			found = true
 	return duck
+
+
+## 所有对全局层生效的分区。
+func _duck_sources() -> Array[StringName]:
+	var result: Array[StringName] = []
+	for zone_id in _active_locations:
+		result.append(zone_id)
+	for zone_id in _region_zones:
+		if not result.has(zone_id):
+			result.append(zone_id)
+	return result
 
 
 ## 重算每层的目标音量。
@@ -339,6 +394,31 @@ func channel_count() -> int:
 ## 已装配的分区数。
 func zone_count() -> int:
 	return _zones.size()
+
+
+## 某个分区在不在。区表指向的分区不存在时，靠它查出来。
+func zone_exists(zone_id: StringName) -> bool:
+	return _zones.has(zone_id)
+
+
+## 某个分区里的层 id。测试用它检查「分区该有的层齐不齐」。
+func zone_layer_ids(zone_id: StringName) -> Array[StringName]:
+	var result: Array[StringName] = []
+	var zone: AudioZone = _zones.get(zone_id, null)
+	if zone == null:
+		return result
+	for layer in zone.layers:
+		if layer != null:
+			result.append(layer.layer_id)
+	return result
+
+
+## 当前生态区带来的专属分区。测试用。
+func active_region_zones() -> Array[StringName]:
+	var result: Array[StringName] = []
+	for zone_id in _region_zones:
+		result.append(zone_id)
+	return result
 
 
 ## 列出所有层 id。测试用它逐层检查素材齐不齐。

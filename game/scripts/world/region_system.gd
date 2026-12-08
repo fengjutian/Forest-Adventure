@@ -74,6 +74,9 @@ func _enter_region(region: RegionDefinition) -> void:
 	_current = region
 	_limit_target = region.visibility_cap
 	region_changed.emit(region.id, region.display_name)
+	# **转发到全局总线**：别处想知道「玩家现在在哪一区」听这一条，
+	# 不要各自去查坐标。音频层靠它切换生态区专属的声景。
+	EventBus.region_changed.emit(region.id, region.display_name)
 	if _announced:
 		_notice(region.display_name, false)
 	else:

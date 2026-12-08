@@ -32,6 +32,13 @@ signal device_repaired(device_id: StringName)
 signal camp_returned(camp_id: StringName)
 ## 天气切换。世界事件的条件依赖它，所以走全局总线而不是只在控制器上发。
 signal weather_changed(new_weather: StringName)
+## 玩家进了另一个生态区。参数：区 id、显示名。
+##
+## **由 `RegionSystem` 转发**：它按玩家位置判断自己在哪一区，
+## 别处想知道「现在在哪一区」就听这一条，不要各自去查坐标。
+## 音频层靠它切换**生态区专属的声景**（雾林有自己的底噪与异常声响，
+## 并把全局层压低）。
+signal region_changed(region_id: StringName, display_name: String)
 
 # ---------------------------------------------------------------- 任务
 signal quest_started(quest_id: StringName)
