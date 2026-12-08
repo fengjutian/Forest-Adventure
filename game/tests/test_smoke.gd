@@ -89,6 +89,7 @@ func _ready() -> void:
 	_test_pause_and_settings()
 	_test_ranger_station()
 	await _test_world_regions()
+	await _test_fog_forest_soundscape()
 	_test_clue_documents()
 	_test_death_loop()
 	await _test_side_quests()
@@ -3069,6 +3070,86 @@ func _test_region_gate_blocks(flag: StringName) -> void:
 	GameState.set_flag(flag, true)
 
 
+
+## 雾林的专属声景：区 → 音频分区 → 声景开关。
+##
+## **走真实路径**：把玩家挪进雾林，让区域系统自己判断进区、自己转发信号，
+## 音频层自己换分区——不伪造信号。
+## （伪造 `EventBus.region_changed` 测出来的是「我发个信号，监听者会不会动」，
+## 不是「玩家走进雾林，雾林的声音真的会响起来」。后者才是玩家遇到的事。）
+func _test_fog_forest_soundscape() -> void:
+	var audio := get_tree().get_first_node_in_group(&"world_audio") as WorldAudio
+	_assert(audio != null, "WorldAudio 已挂载")
+	if audio == null:
+		return
+
+	var fog_forest := RegionMap.by_id(&"fog_forest")
+	var pine_valley := RegionMap.by_id(&"pine_valley")
+	_assert(fog_forest != null, "区表里有雾林")
+	_assert(pine_valley != null, "区表里有松木林")
+	if fog_forest == null or pine_valley == null:
+		return
+
+	# --- 静态接线：区指向的分区必须真的在 ---
+	_assert(fog_forest.audio_zone == &"fog_forest", "雾林带着自己的音频分区")
+	_assert(pine_valley.audio_zone == &"", "松木林没有专属音频分区（用全局层）")
+	_assert(audio.zone_exists(&"fog_forest"), "雾林的音频分区被加载了")
+	var fog_layers := audio.zone_layer_ids(&"fog_forest")
+	_assert(fog_layers.has(&"fog_drone"), "雾林分区有底噪层")
+	_assert(fog_layers.has(&"fog_call"), "雾林分区有异常声响层")
+	for layer_id in [&"fog_drone", &"fog_call"]:
+		_assert(audio.layer_has_source(layer_id), "层 %s 有音源" % layer_id)
+		_assert(audio.layer_loops(layer_id), "层 %s 的素材在循环" % layer_id)
+
+	# --- 玩家在松木林：这一区不带分区，所以没有专属声景 ---
+	_assert(audio.active_region_zones().is_empty(),
+		"松木林没有专属声景（当前区不带分区）")
+
+	var region_system := get_tree().get_first_node_in_group(&"region_system") as RegionSystem
+	_assert(region_system != null, "区域系统已加载")
+	if region_system == null:
+		return
+
+	# 能见度上限从 420 m 压到 70 m 要走将近 4 秒。
+	# **那一段动画与声景无关，却会把「上限还没退干净」的状态漏给后面的断言**，
+	# 所以这里把过渡速度拉满，让它一帧之内走完。
+	var saved_blend := region_system.blend_speed
+	region_system.blend_speed = 100000.0
+
+	var saved_position := _player.global_position
+	var saved_velocity := _player.velocity
+
+	# --- 走进雾林 ---
+	_player.global_position = Vector3(saved_position.x, saved_position.y, -430.0)
+	_player.velocity = Vector3.ZERO
+	for _i in range(30):
+		await get_tree().process_frame
+		if audio.active_region_zones().has(&"fog_forest"):
+			break
+
+	_assert(audio.active_region_zones().has(&"fog_forest"),
+		"走进雾林 → 声景换成雾林那套")
+	_assert(audio.layer_wants_audio(&"fog_drone"), "雾林底噪开始响")
+	_assert(audio.layer_wants_audio(&"fog_call"), "雾林的异常声响开始响")
+	var fog_gain := audio.zone_gain_db(&"fog_forest")
+	_assert(fog_gain < 0.0, "雾林分区把全局层压低（%.1f dB）" % fog_gain)
+	_assert(is_equal_approx(audio.layer_target_db(&"wind_forest"),
+			audio.layer_base_db(&"wind_forest") + fog_gain),
+		"雾林里全局层被压低 %.1f dB" % fog_gain)
+
+	# --- 走出雾林 ---
+	_player.global_position = saved_position
+	_player.velocity = saved_velocity
+	for _i in range(60):
+		await get_tree().process_frame
+		if audio.active_region_zones().is_empty():
+			break
+
+	_assert(audio.active_region_zones().is_empty(), "走出雾林 → 专属声景关掉")
+	_assert(not audio.layer_wants_audio(&"fog_drone"), "走出雾林 → 雾林底噪不再响")
+	_assert(not audio.layer_wants_audio(&"fog_call"), "走出雾林 → 异常声响不再响")
+
+	region_system.blend_speed = saved_blend
 
 
 ## 快速旅行：去过的据点能传，没去过的不给传。
