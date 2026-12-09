@@ -95,6 +95,7 @@ func _ready() -> void:
 	_test_clue_documents()
 	_test_death_loop()
 	await _test_side_quests()
+	await _test_fog_forest_quests()
 	# **必须 await**：这个用例里有 await（等雾的渐变），
 	# 不等的话它会在 teardown 之后才恢复——那时节点已经被释放，
 	# 断言会变成「对已释放对象调用方法」的脚本报错，而不是一条检查。
@@ -4110,6 +4111,172 @@ func _test_guardian_crystal() -> void:
 	_assert(_quest_manager.is_quest_completed(&"guardian_crystal"), "支线「涌泉的结晶」完成")
 	_assert(_inventory.count_item(&"first_aid") == aid_before + 1,
 		"支线奖励已发放（急救包 ×1）")
+
+
+# ------------------------------------------------------------------ 雾林的世界任务
+
+
+## 雾林的三条支线：走到地方才启动 → 发现奖励发材料 → 制作 → 交回柴棚。
+##
+## **每一步都走真实路径**：走进地标（真的触发发现与奖励）、
+## 搓绳索与包急救包走真实的制作流程、交回用真实的营火交互。
+## 伪造 `EventBus.item_collected.emit(...)` 只能测「收到信号会怎样」，
+## 测不到「东西到底拿不拿得到」——而后者才是支线会不会卡死的原因。
+##
+## **为什么先把发现状态清掉**：发现奖励**只发一次**。
+## 前面的用例已经把三个地标走过去了（发现状态早置上了），
+## 不清掉的话奖励不会再发，这条链就测不到「发现 → 拿到材料」。
+func _test_fog_forest_quests() -> void:
+	for quest_id in [&"fog_birch_wood", &"fog_warden_kit", &"fog_deadfall_trail"]:
+		_assert(_quest_manager.get_definition(quest_id) != null,
+			"雾林支线任务 %s 已注册" % quest_id)
+
+	# 这一组用例会把玩家搬到雾林、歇脚（会记检查点）。
+	# **必须复原**：否则后面的用例会跟着跑到雾林里去，
+	# 症状会落在毫不相干的地方。
+	var saved_position := _player.global_position
+	var saved_velocity := _player.velocity
+	var saved_camp := GameState.get_last_camp()
+	# 发现奖励要发得进背包。测试走到这里时背包基本满了
+	# （前面几十个用例收集了十来种东西），发不出去的话
+	# 测的就不是「发现 → 拿到材料 → 任务推进」这条链了。
+	var saved_capacity := _inventory.capacity
+	_inventory.capacity = maxi(saved_capacity, 24)
+
+	await _test_fog_birch_wood()
+	await _test_fog_warden_kit()
+	await _test_fog_deadfall_trail()
+
+	_inventory.capacity = saved_capacity
+	GameState.set_last_camp(saved_camp)
+	_player.global_position = saved_position
+	_player.velocity = saved_velocity
+
+
+## 白桦林里的柴：掰干木 → 搓绳索 → 交回柴棚。
+func _test_fog_birch_wood() -> void:
+	# 发现奖励：白桦林给 2 份干木（正好够搓一根绳索）。
+	#
+	# **先把发现状态清掉**：奖励只发一次，前面的用例已经走过白桦林了。
+	# 清掉之后重新走一遍「第一次发现」，这条链才测得到。
+	#
+	# **先走进地方，再看任务**：支线是走到那儿才启动的，
+	# 顺序反了的话，看到的是「任务还没启动」，而不是「任务没被触发」。
+	var wood_before := _inventory.count_item(&"wood")
+	GameState.discovered_locations.erase(&"fog_birch_grove")
+	await _walk_to_site(&"fog_birch_grove")
+
+	var state := _quest_manager.get_state(&"fog_birch_wood")
+	_assert(state != null, "支线「白桦林里的柴」在走进白桦林时启动")
+	if state == null:
+		return
+
+	_assert(_inventory.count_item(&"wood") == wood_before + 2,
+		"发现白桦林 → 拿到 2 份干木（实际多了 %d 份）"
+		% (_inventory.count_item(&"wood") - wood_before))
+	_assert(state.is_objective_completed(&"gather_birch_wood"),
+		"「掰下 2 份干木」完成")
+
+	# 搓绳索：走真实制作流程（2 份干木 → 1 根绳索）。
+	var crafting := get_tree().get_first_node_in_group(&"crafting") as CraftingManager
+	_assert(crafting != null, "制作管理器已挂载")
+	if crafting != null:
+		_assert(crafting.craft(&"cord", _inventory), "搓出绳索")
+	_assert(state.is_objective_completed(&"twist_cord"), "「搓出 1 根绳索」完成")
+
+	# 交回柴棚：在据点的火塘边歇一脚。
+	var fire := _find_campfire(&"fog_wood_shed")
+	_assert(fire != null, "柴棚的营火在世界里")
+	var battery_before := _inventory.count_item(&"battery")
+	if fire != null:
+		fire.interact(_player)
+	_assert(state.is_completed, "支线「白桦林里的柴」完成")
+	_assert(_inventory.count_item(&"battery") == battery_before + 1,
+		"支线奖励已发放（电池 ×1）")
+
+
+## 守林人的旧窝棚：拿草药 → 包急救包 → 交回柴棚。
+func _test_fog_warden_kit() -> void:
+	# 发现奖励：一把草药 + 两块干木（正好够包一个急救包）。
+	var herb_before := _inventory.count_item(&"herb")
+	GameState.discovered_locations.erase(&"fog_warden_camp")
+	await _walk_to_site(&"fog_warden_camp")
+
+	var state := _quest_manager.get_state(&"fog_warden_kit")
+	_assert(state != null, "支线「守林人的旧窝棚」在走进窝棚时启动")
+	if state == null:
+		return
+
+	_assert(_inventory.count_item(&"herb") == herb_before + 2,
+		"发现守林人的旧窝棚 → 拿到 2 份草药（实际多了 %d 份）"
+		% (_inventory.count_item(&"herb") - herb_before))
+
+	# 包急救包：2 份草药 + 1 根绳索。绳索先用窝棚给的干木搓出来。
+	var crafting := get_tree().get_first_node_in_group(&"crafting") as CraftingManager
+	_assert(crafting != null, "制作管理器已挂载")
+	if crafting != null:
+		_assert(crafting.craft(&"cord", _inventory), "搓出绳索")
+		_assert(crafting.craft(&"first_aid", _inventory), "包出急救包")
+	_assert(state.is_objective_completed(&"make_first_aid"), "「包好 1 个急救包」完成")
+
+	var fire := _find_campfire(&"fog_wood_shed")
+	_assert(fire != null, "柴棚的营火在世界里")
+	var ration_before := _inventory.count_item(&"ration")
+	if fire != null:
+		fire.interact(_player)
+	_assert(state.is_completed, "支线「守林人的旧窝棚」完成")
+	_assert(_inventory.count_item(&"ration") == ration_before + 1,
+		"支线奖励已发放（口粮 ×1）")
+
+
+## 倒木的新断口：掰干木 → 堆到柴棚 → 回主营地报一声。
+func _test_fog_deadfall_trail() -> void:
+	# 发现奖励：3 份干木。
+	var wood_before := _inventory.count_item(&"wood")
+	GameState.discovered_locations.erase(&"fog_deadfall")
+	await _walk_to_site(&"fog_deadfall")
+
+	var state := _quest_manager.get_state(&"fog_deadfall_trail")
+	_assert(state != null, "支线「倒木的新断口」在走进倒木时启动")
+	if state == null:
+		return
+
+	_assert(_inventory.count_item(&"wood") == wood_before + 3,
+		"发现倒木 → 拿到 3 份干木（实际多了 %d 份）"
+		% (_inventory.count_item(&"wood") - wood_before))
+	_assert(state.is_objective_completed(&"take_deadfall_wood"),
+		"「掰下 3 份干木」完成")
+
+	# 堆到柴棚：在据点的火塘边歇一脚。
+	var shed_fire := _find_campfire(&"fog_wood_shed")
+	_assert(shed_fire != null, "柴棚的营火在世界里")
+	if shed_fire != null:
+		shed_fire.interact(_player)
+	_assert(state.is_objective_completed(&"stack_at_shed"), "「在柴棚歇脚把柴堆上」完成")
+
+	# 回主营地报一声：这一条交回的是中央营火。
+	var main_fire := _find_interactable_by_id(&"campfire")
+	_assert(main_fire != null, "中央营火在场景里")
+	var aid_before := _inventory.count_item(&"first_aid")
+	if main_fire != null:
+		main_fire.interact(_player)
+	_assert(state.is_completed, "支线「倒木的新断口」完成")
+	_assert(_inventory.count_item(&"first_aid") == aid_before + 1,
+		"支线奖励已发放（急救包 ×1）")
+
+
+## 走到某个地点上（真的踩进它的触发器里）。
+func _walk_to_site(site_id: StringName) -> void:
+	var sites := get_tree().get_first_node_in_group(&"region_sites") as RegionSites
+	if sites == null:
+		return
+	var site := sites.site_by_id(site_id)
+	if site == null:
+		return
+	_player.global_position = Vector3(site.x, _ground_height(site.x, site.z), site.z)
+	_player.velocity = Vector3.ZERO
+	for _i in range(20):
+		await get_tree().physics_frame
 
 
 ## 事件表与运行时一致：管理器加载了哪些事件、表现节点在不在、雾提前的效果。
