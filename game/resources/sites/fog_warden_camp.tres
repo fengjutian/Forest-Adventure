@@ -10,4 +10,11 @@ kind = &"landmark"
 display_name = "守林人的旧窝棚"
 x = -64.0
 z = -487.0
-discovery_text = "一间用新木搭的窝棚，钉子还是亮的。有人在雾里等着什么，而且等了很久。"
+discovery_text = "一间用新木搭的窝棚，钉子还是亮的。有人在雾里等着什么，而且等了很久。角落里留着一把草药和两块干木，像是有人备好了要带走的。"
+reward_items = Array[Dictionary]([{
+"amount": 2.0,
+"id": "herb"
+}, {
+"amount": 2.0,
+"id": "wood"
+}])

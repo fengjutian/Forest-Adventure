@@ -11,4 +11,8 @@ display_name = "倒木"
 x = 96.0
 z = -462.0
 radius = 9.0
-discovery_text = "一棵倒下的巨木横在雾里。断口是新的，木屑还没被雨泡黑。"
+discovery_text = "一棵倒下的巨木横在雾里。断口是新的，木屑还没被雨泡黑。断口边的木头还干着，掰几块够烧好一阵。"
+reward_items = Array[Dictionary]([{
+"amount": 3.0,
+"id": "wood"
+}])

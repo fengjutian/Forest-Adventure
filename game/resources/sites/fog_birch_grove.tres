@@ -11,4 +11,8 @@ display_name = "白桦林"
 x = -180.0
 z = -435.0
 radius = 9.0
-discovery_text = "雾里唯一亮起来的地方：一整片白桦，树皮白得发灰。地上没有脚印。"
+discovery_text = "雾里唯一亮起来的地方：一整片白桦，树皮白得发灰。地上没有脚印。倒着的枝干还是干的，掰两根够搓一根绳。"
+reward_items = Array[Dictionary]([{
+"amount": 2.0,
+"id": "wood"
+}])
