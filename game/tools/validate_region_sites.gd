@@ -12,6 +12,9 @@ extends SceneTree
 ## 5. 资源点的物品资源不存在——采一次给不出东西；
 ## 6. 地点的种类不认识（不是地标 / 资源点 / 据点），
 ##    或者据点缺了必填字段——据点得能歇脚、也得能被发现。
+## 7. 发现奖励：**只有地标有**（资源点与据点不读这个字段），
+##    奖励里的物品要真的存在，资源里写的要与表一致——
+##    改表忘了重跑生成器，玩家走到那儿什么也没拿到，而任务还在等那份材料。
 ##
 ## **与 `tools/check_region_sites.py` 的分工**：
 ## 那道闸门在文件层面比对（不需要引擎）；
@@ -167,6 +170,60 @@ func _check_site(site_def: Dictionary, regions: Dictionary, items: Dictionary) -
 			_fail("地点 %s：物品 %s 在 %s 里不存在（采一次给不出东西）" % [
 				site_id, site.item_id, ITEM_DIR
 			])
+
+	_check_rewards(site_id, site_def, site, items)
+
+
+## 发现奖励：只有地标有，物品要真的存在，资源里写的要与表一致。
+##
+## **为什么单独一段**：奖励是「表里写了、运行时才发」的东西。
+## 改表忘了重跑生成器 → 玩家走到那儿什么也没拿到，
+## 而任务的目标还在等那份材料——这类错不会自己浮出来。
+func _check_rewards(site_id: String, site_def: Dictionary, site: RegionSite, items: Dictionary) -> void:
+	var table_rewards := _table_rewards(site_def)
+	var resource_rewards := site.reward_items
+
+	if site.kind != &"landmark" and resource_rewards.size() > 0:
+		_fail("地点 %s：只有地标才有发现奖励（%s 不发东西）" % [site_id, site.kind])
+
+	if resource_rewards.size() != table_rewards.size():
+		_fail("地点 %s：发现奖励有 %d 条，与表的 %d 条不一致" % [
+			site_id, resource_rewards.size(), table_rewards.size()
+		])
+		return
+
+	for index in table_rewards.size():
+		var expected := table_rewards[index] as Dictionary
+		var got := resource_rewards[index] as Dictionary
+		if String(got.get("id", "")) != String(expected.get("id", "")) \
+				or int(got.get("amount", 1)) != int(expected.get("amount", 1)):
+			_fail("地点 %s：第 %d 条发现奖励与表不一致" % [site_id, index + 1])
+
+	for reward in resource_rewards:
+		var reward_id := String(reward.get("id", ""))
+		if reward_id == "":
+			_fail("地点 %s：有一条发现奖励没有物品 id" % site_id)
+		elif not items.has(reward_id):
+			_fail("地点 %s：发现奖励里的物品 %s 在 %s 里不存在" % [
+				site_id, reward_id, ITEM_DIR
+			])
+
+
+## 表里的发现奖励。返回 [{id: String, amount: int}]。
+func _table_rewards(site_def: Dictionary) -> Array:
+	var result: Array = []
+	var raw: Variant = site_def.get("reward_items", [])
+	if typeof(raw) != TYPE_ARRAY:
+		return result
+	for entry in (raw as Array):
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var dict_entry := entry as Dictionary
+		result.append({
+			"id": String(dict_entry.get("id", "")),
+			"amount": int(dict_entry.get("amount", 1)),
+		})
+	return result
 
 
 func _check_float(site_id: String, field: String, expected: float, got: float) -> void:
