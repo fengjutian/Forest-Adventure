@@ -148,6 +148,43 @@ SIDE_QUESTS: dict[str, dict] = {
             ("return_to_camp", "camp.returned", "camp", 1),
         ],
     },
+    # 雾林那三条（docs/open-world-design.md §2.2：三到五个世界任务）。
+    #
+    # **形状是这么定的**：材料由「任务起步那个地标的发现奖励」给
+    # （白桦林给干木、窝棚给草药与干木、倒木给干木），
+    # 中间做一次制作，末了交回雾林深处的柴棚。
+    # 「交回」用的是 camp.returned ——**只有营火会发这个事件**，
+    # 而柴棚是雾林里唯一能歇脚的地方。
+    "fog_birch_wood": {
+        "title": "白桦林里的柴",
+        "auto_start": False,
+        "stages": ["gather", "craft", "deliver"],
+        "objectives": [
+            ("gather_birch_wood", "item.collected", "wood", 2),
+            ("twist_cord", "item.crafted", "cord", 1),
+            ("leave_cord_at_shed", "camp.returned", "fog_wood_shed", 1),
+        ],
+    },
+    "fog_warden_kit": {
+        "title": "守林人的旧窝棚",
+        "auto_start": False,
+        "stages": ["take", "craft", "deliver"],
+        "objectives": [
+            ("take_herbs", "item.collected", "herb", 2),
+            ("make_first_aid", "item.crafted", "first_aid", 1),
+            ("deliver_kit_to_shed", "camp.returned", "fog_wood_shed", 1),
+        ],
+    },
+    "fog_deadfall_trail": {
+        "title": "倒木的新断口",
+        "auto_start": False,
+        "stages": ["take", "stack", "report"],
+        "objectives": [
+            ("take_deadfall_wood", "item.collected", "wood", 3),
+            ("stack_at_shed", "camp.returned", "fog_wood_shed", 1),
+            ("report_to_camp", "camp.returned", "camp", 1),
+        ],
+    },
 }
 
 # 这些词属于**完整版**（山脊信号装置那一支），垂直切片的正文里不该出现。

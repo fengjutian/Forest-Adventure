@@ -11,6 +11,9 @@ const QUEST_DEFINITIONS := [
 	"res://resources/quests/camp_herbalist.tres",
 	"res://resources/quests/hunter_legacy.tres",
 	"res://resources/quests/guardian_crystal.tres",
+	"res://resources/quests/fog_birch_wood.tres",
+	"res://resources/quests/fog_warden_kit.tres",
+	"res://resources/quests/fog_deadfall_trail.tres",
 ]
 
 ## 支线任务：走到那个地方才启动。
@@ -19,10 +22,18 @@ const QUEST_DEFINITIONS := [
 ## 玩家只该看见「眼下该做的事」——世界任务该在玩家到了地方、
 ## 看到那里有件事可做的时候才出现（docs/open-world-design.md §4
 ## 「三到五个世界任务」）。
+##
+## **地点 id 就是地点表里的 id**（`res://resources/sites/sites.json`）：
+## 雾林那三条支线挂在三个地标上，玩家走进那个地方，任务才出现。
+## 柴棚（`fog_wood_shed`）不挂任务——它是那三条支线的**交货点**，
+## 交回柴棚就是在那儿的火塘边歇一脚。
 const SIDE_QUESTS_BY_LOCATION := {
 	&"camp": &"camp_herbalist",
 	&"ranger_camp": &"hunter_legacy",
 	&"creek_upper": &"guardian_crystal",
+	&"fog_birch_grove": &"fog_birch_wood",
+	&"fog_warden_camp": &"fog_warden_kit",
+	&"fog_deadfall": &"fog_deadfall_trail",
 }
 
 ## 物品定义（docs/game-design.md §6.2：工具 / 消耗品 / 资源 / 线索）。

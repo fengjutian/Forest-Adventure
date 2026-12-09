@@ -1,0 +1,56 @@
+[gd_resource type="Resource" script_class="QuestDefinition" load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/quest_definition.gd" id="1_def"]
+[ext_resource type="Script" path="res://scripts/gameplay/quest_stage.gd" id="2_stage"]
+[ext_resource type="Script" path="res://scripts/gameplay/quest_objective.gd" id="3_obj"]
+
+[sub_resource type="Resource" id="QuestObjective_take_deadfall_wood"]
+script = ExtResource("3_obj")
+id = &"take_deadfall_wood"
+event_type = &"item.collected"
+target = &"wood"
+amount = 3
+description = "掰下 3 份干木"
+
+[sub_resource type="Resource" id="QuestObjective_stack_at_shed"]
+script = ExtResource("3_obj")
+id = &"stack_at_shed"
+event_type = &"camp.returned"
+target = &"fog_wood_shed"
+amount = 1
+description = "在柴棚的火塘边歇脚，把柴堆上"
+
+[sub_resource type="Resource" id="QuestObjective_report_to_camp"]
+script = ExtResource("3_obj")
+id = &"report_to_camp"
+event_type = &"camp.returned"
+target = &"camp"
+amount = 1
+description = "回主营地，在营火边歇脚，报一声"
+
+[sub_resource type="Resource" id="QuestStage_take"]
+script = ExtResource("2_stage")
+id = &"take"
+description = "断口边的木头还干着，掰几块下来。"
+objectives = [SubResource("QuestObjective_take_deadfall_wood")]
+
+[sub_resource type="Resource" id="QuestStage_stack"]
+script = ExtResource("2_stage")
+id = &"stack"
+description = "柴棚的檐下堆着劈好的柴。把你的也堆上去。"
+objectives = [SubResource("QuestObjective_stack_at_shed")]
+
+[sub_resource type="Resource" id="QuestStage_report"]
+script = ExtResource("2_stage")
+id = &"report"
+description = "雾里有人在伐木。这件事得让主营地知道。"
+objectives = [SubResource("QuestObjective_report_to_camp")]
+
+[resource]
+script = ExtResource("1_def")
+id = &"fog_deadfall_trail"
+title = "倒木的新断口"
+description = "倒木的断口是新的，木屑还没被雨泡黑。有人在这儿伐过木——把柴背到柴棚，再回主营地报一声。"
+auto_start = false
+reward_items = Array[Dictionary]([{"id": &"first_aid", "amount": 1}])
+stages = [SubResource("QuestStage_take"), SubResource("QuestStage_stack"), SubResource("QuestStage_report")]

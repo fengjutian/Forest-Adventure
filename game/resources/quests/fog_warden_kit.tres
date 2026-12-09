@@ -1,0 +1,56 @@
+[gd_resource type="Resource" script_class="QuestDefinition" load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/quest_definition.gd" id="1_def"]
+[ext_resource type="Script" path="res://scripts/gameplay/quest_stage.gd" id="2_stage"]
+[ext_resource type="Script" path="res://scripts/gameplay/quest_objective.gd" id="3_obj"]
+
+[sub_resource type="Resource" id="QuestObjective_take_herbs"]
+script = ExtResource("3_obj")
+id = &"take_herbs"
+event_type = &"item.collected"
+target = &"herb"
+amount = 2
+description = "拿起 2 份草药"
+
+[sub_resource type="Resource" id="QuestObjective_make_first_aid"]
+script = ExtResource("3_obj")
+id = &"make_first_aid"
+event_type = &"item.crafted"
+target = &"first_aid"
+amount = 1
+description = "包好 1 个急救包"
+
+[sub_resource type="Resource" id="QuestObjective_deliver_kit_to_shed"]
+script = ExtResource("3_obj")
+id = &"deliver_kit_to_shed"
+event_type = &"camp.returned"
+target = &"fog_wood_shed"
+amount = 1
+description = "在柴棚的火塘边歇脚，把急救包放下"
+
+[sub_resource type="Resource" id="QuestStage_take"]
+script = ExtResource("2_stage")
+id = &"take"
+description = "窝棚角落里的草药还带着水气。拿走。"
+objectives = [SubResource("QuestObjective_take_herbs")]
+
+[sub_resource type="Resource" id="QuestStage_craft"]
+script = ExtResource("2_stage")
+id = &"craft"
+description = "草药配上一根绳索，包成急救包。"
+objectives = [SubResource("QuestObjective_make_first_aid")]
+
+[sub_resource type="Resource" id="QuestStage_deliver"]
+script = ExtResource("2_stage")
+id = &"deliver"
+description = "柴棚离这儿不远。把做好的急救包带过去。"
+objectives = [SubResource("QuestObjective_deliver_kit_to_shed")]
+
+[resource]
+script = ExtResource("1_def")
+id = &"fog_warden_kit"
+title = "守林人的旧窝棚"
+description = "窝棚是新搭的，钉子还亮着。里面留着一把草药和几块干木——把草药包成急救包，带去柴棚。"
+auto_start = false
+reward_items = Array[Dictionary]([{"id": &"ration", "amount": 1}])
+stages = [SubResource("QuestStage_take"), SubResource("QuestStage_craft"), SubResource("QuestStage_deliver")]

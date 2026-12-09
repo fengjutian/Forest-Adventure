@@ -1,0 +1,56 @@
+[gd_resource type="Resource" script_class="QuestDefinition" load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/quest_definition.gd" id="1_def"]
+[ext_resource type="Script" path="res://scripts/gameplay/quest_stage.gd" id="2_stage"]
+[ext_resource type="Script" path="res://scripts/gameplay/quest_objective.gd" id="3_obj"]
+
+[sub_resource type="Resource" id="QuestObjective_gather_birch_wood"]
+script = ExtResource("3_obj")
+id = &"gather_birch_wood"
+event_type = &"item.collected"
+target = &"wood"
+amount = 2
+description = "掰下 2 份干木"
+
+[sub_resource type="Resource" id="QuestObjective_twist_cord"]
+script = ExtResource("3_obj")
+id = &"twist_cord"
+event_type = &"item.crafted"
+target = &"cord"
+amount = 1
+description = "搓出 1 根绳索"
+
+[sub_resource type="Resource" id="QuestObjective_leave_cord_at_shed"]
+script = ExtResource("3_obj")
+id = &"leave_cord_at_shed"
+event_type = &"camp.returned"
+target = &"fog_wood_shed"
+amount = 1
+description = "在柴棚的火塘边歇脚，把绳索留下"
+
+[sub_resource type="Resource" id="QuestStage_gather"]
+script = ExtResource("2_stage")
+id = &"gather"
+description = "白桦林里倒着的枝干还是干的。掰两根就够。"
+objectives = [SubResource("QuestObjective_gather_birch_wood")]
+
+[sub_resource type="Resource" id="QuestStage_craft"]
+script = ExtResource("2_stage")
+id = &"craft"
+description = "干木搓成绳索。"
+objectives = [SubResource("QuestObjective_twist_cord")]
+
+[sub_resource type="Resource" id="QuestStage_deliver"]
+script = ExtResource("2_stage")
+id = &"deliver"
+description = "柴棚在雾林东边，火塘还是温的。把搓好的绳索留下。"
+objectives = [SubResource("QuestObjective_leave_cord_at_shed")]
+
+[resource]
+script = ExtResource("1_def")
+id = &"fog_birch_wood"
+title = "白桦林里的柴"
+description = "雾里那一片白桦是唯一亮起来的地方。掰两根干枝，搓成绳索带回柴棚——手边总得有点绳子。"
+auto_start = false
+reward_items = Array[Dictionary]([{"id": &"battery", "amount": 1}])
+stages = [SubResource("QuestStage_gather"), SubResource("QuestStage_craft"), SubResource("QuestStage_deliver")]
