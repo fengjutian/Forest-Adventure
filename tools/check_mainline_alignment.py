@@ -25,7 +25,10 @@
 2. 支线任务链的**形状**：支线不在裁决 D2 的范围里（那是主线的事），
    但它们同样不该悄悄跑偏，所以另有一份 ``SIDE_QUESTS`` 清单管着。
 3. 任务目标**可解析**：每个 objective 的 target 必须能落到真实的
-   物品资源、场景对象（stable_id / device_id）或区域（location_id）上。
+   物品资源、场景对象（stable_id / device_id）、区域（location_id）
+   或**地点表里的地点 id**上（雾林那批地点是运行时造出来的，
+   不在任何 .tscn 里，只扫场景会误判「找不到」）。
+   目标**数量**也要与清单一致——「采 20 份草药」的任务永远做不完。
 4. 文档**不许回退**：垂直切片的两段正文里不得再出现完整版专属的道具，
    并且必须提到垂直切片实际发生的事。
 5. 裁决记录**不许被删**：``docs/game-design.md`` 必须留着 §11 决策记录。
@@ -40,6 +43,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 from dataclasses import dataclass, field
@@ -51,6 +55,9 @@ QUEST_DIR = REPO_ROOT / "game" / "resources" / "quests"
 ITEM_DIR = REPO_ROOT / "game" / "resources" / "items"
 SCENE_DIR = REPO_ROOT / "game" / "scenes"
 DOC_DIR = REPO_ROOT / "docs"
+# 地点表（唯一事实源）。雾林那批地点是**运行时造出来的**，
+# 它们的 id 不出现在任何 .tscn 里。
+SITE_TABLE_PATH = REPO_ROOT / "game" / "resources" / "sites" / "sites.json"
 
 # --- 裁决 D2 的机器可读形态 -------------------------------------------------
 #
@@ -63,6 +70,10 @@ DOC_DIR = REPO_ROOT / "docs"
 # **耦合提醒**：改动主线任务链（加阶段、改目标、改任务资源）时，
 # 本文件的 ``EXPECTED_QUESTS`` 必须一起改，否则这个检查会失败——
 # 那是故意的。它就是防止「代码悄悄跑偏、文档悄悄回退」的那道闸。
+#
+# 目标写成四元组：``(目标 id, 事件类型, 目标, 数量)``。
+# **数量也在里面**：它决定这条任务差多少材料——
+# 写成 20 份的任务永远做不完，写成 1 份则白送一步。
 
 EXPECTED_QUESTS: dict[str, dict] = {
     "camp_comm_radio": {
@@ -70,9 +81,9 @@ EXPECTED_QUESTS: dict[str, dict] = {
         "auto_start": True,
         "stages": ["collect_fuse", "repair_radio", "return_camp"],
         "objectives": [
-            ("collect_fuse", "item.collected", "fuse"),
-            ("repair_radio", "device.repaired", "camp_radio"),
-            ("return_camp", "camp.returned", "camp"),
+            ("collect_fuse", "item.collected", "fuse", 1),
+            ("repair_radio", "device.repaired", "camp_radio", 1),
+            ("return_camp", "camp.returned", "camp", 1),
         ],
     },
     "ranger_station_signal": {
@@ -80,11 +91,11 @@ EXPECTED_QUESTS: dict[str, dict] = {
         "auto_start": False,
         "stages": ["survey", "calibrate", "recover"],
         "objectives": [
-            ("survey_north", "object.inspected", "survey_north"),
-            ("survey_east", "object.inspected", "survey_east"),
-            ("survey_south", "object.inspected", "survey_south"),
-            ("calibrate_radio", "device.repaired", "ranger_station_radio"),
-            ("recover_recording", "item.collected", "ranger_recording"),
+            ("survey_north", "object.inspected", "survey_north", 1),
+            ("survey_east", "object.inspected", "survey_east", 1),
+            ("survey_south", "object.inspected", "survey_south", 1),
+            ("calibrate_radio", "device.repaired", "ranger_station_radio", 1),
+            ("recover_recording", "item.collected", "ranger_recording", 1),
         ],
     },
     "ridge_signal_device": {
@@ -92,9 +103,9 @@ EXPECTED_QUESTS: dict[str, dict] = {
         "auto_start": False,
         "stages": ["retrieve_plate", "install_device", "return_camp"],
         "objectives": [
-            ("take_reflector_plate", "item.collected", "reflector_plate"),
-            ("install_reflector_plate", "device.repaired", "ridge_signal_device"),
-            ("report_to_camp", "camp.returned", "camp"),
+            ("take_reflector_plate", "item.collected", "reflector_plate", 1),
+            ("install_reflector_plate", "device.repaired", "ridge_signal_device", 1),
+            ("report_to_camp", "camp.returned", "camp", 1),
         ],
     },
 }
@@ -112,10 +123,10 @@ SIDE_QUESTS: dict[str, dict] = {
         "auto_start": False,
         "stages": ["gather", "craft", "deliver"],
         "objectives": [
-            ("gather_herb", "item.collected", "herb"),
-            ("craft_cord", "item.crafted", "cord"),
-            ("craft_first_aid", "item.crafted", "first_aid"),
-            ("deliver_to_camp", "camp.returned", "camp"),
+            ("gather_herb", "item.collected", "herb", 2),
+            ("craft_cord", "item.crafted", "cord", 1),
+            ("craft_first_aid", "item.crafted", "first_aid", 1),
+            ("deliver_to_camp", "camp.returned", "camp", 1),
         ],
     },
     "hunter_legacy": {
@@ -123,9 +134,9 @@ SIDE_QUESTS: dict[str, dict] = {
         "auto_start": False,
         "stages": ["relic", "return"],
         "objectives": [
-            ("take_ward", "item.collected", "charm_ward"),
-            ("take_note", "item.collected", "ranger_note"),
-            ("return_to_camp", "camp.returned", "camp"),
+            ("take_ward", "item.collected", "charm_ward", 1),
+            ("take_note", "item.collected", "ranger_note", 1),
+            ("return_to_camp", "camp.returned", "camp", 1),
         ],
     },
     "guardian_crystal": {
@@ -133,8 +144,8 @@ SIDE_QUESTS: dict[str, dict] = {
         "auto_start": False,
         "stages": ["crystal", "return"],
         "objectives": [
-            ("take_core", "item.collected", "anomaly_core"),
-            ("return_to_camp", "camp.returned", "camp"),
+            ("take_core", "item.collected", "anomaly_core", 1),
+            ("return_to_camp", "camp.returned", "camp", 1),
         ],
     },
 }
@@ -228,6 +239,7 @@ def load_quest(path: Path) -> dict:
                     obj.fields.get("id", ""),
                     obj.fields.get("event_type", ""),
                     obj.fields.get("target", ""),
+                    _parse_amount(obj.fields.get("amount", "")),
                 )
             )
         stages.append({"id": stage.fields.get("id", ""), "objectives": objectives})
@@ -238,6 +250,18 @@ def load_quest(path: Path) -> dict:
         "auto_start": main.fields.get("auto_start", "false") == "true",
         "stages": stages,
     }
+
+
+def _parse_amount(raw: str) -> int:
+    """目标数量。读不出来就当 1——形状检查会把它报出来。
+
+    **数量也是形状的一部分**：「采 2 份草药」写成「采 20 份」，
+    任务就永远差材料；写成「采 1 份」则白送一步。
+    """
+    try:
+        return int(str(raw).strip())
+    except (TypeError, ValueError):
+        return 1
 
 
 def load_item_ids() -> set[str]:
@@ -251,12 +275,38 @@ def load_item_ids() -> set[str]:
     return {i for i in ids if i}
 
 
+def load_site_ids() -> set[str]:
+    """地点表里的地点 id。
+
+    **为什么这里也要读地点表**：雾林那批地点（地标、资源点、据点）
+    是运行时造出来的——`RegionSites` 读 `sites.json` 生成资源，
+    再把资源摆进世界。它们不在任何 .tscn 里，
+    只扫场景文件的话，「交回柴棚」这种目标会被判成「在场景里找不到」，
+    而柴棚明明在那儿。
+    """
+    if not SITE_TABLE_PATH.exists():
+        return set()
+    try:
+        parsed = json.loads(SITE_TABLE_PATH.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return set()
+    if not isinstance(parsed, dict):
+        return set()
+    ids: set[str] = set()
+    for site in parsed.get("sites", []):
+        if isinstance(site, dict) and isinstance(site.get("id"), str) and site["id"]:
+            ids.add(site["id"])
+    return ids
+
+
 def load_scene_ids() -> set[str]:
-    """场景里出现过的稳定 ID：stable_id / device_id / location_id。"""
+    """场景里出现过的稳定 ID：stable_id / device_id / location_id，
+    外加地点表里的地点 id。"""
     ids: set[str] = set()
     pattern = re.compile(r'^\s*(stable_id|device_id|location_id)\s*=\s*&"([^"]+)"', re.M)
     for path in sorted(SCENE_DIR.rglob("*.tscn")):
         ids.update(match.group(2) for match in pattern.finditer(path.read_text(encoding="utf-8")))
+    ids.update(load_site_ids())
     return ids
 
 
@@ -337,7 +387,10 @@ def check_targets_resolvable(
 
     for quest_id, quest in quests.items():
         for stage in quest["stages"]:
-            for obj_id, event_type, target in stage["objectives"]:
+            for objective in stage["objectives"]:
+                # 按位置取，不按元组长度解包：数量是第四项，
+                # 而外部喂进来的旧格式（三元组）也该照样能查。
+                obj_id, event_type, target = objective[0], objective[1], objective[2]
                 if not target:
                     errors.append(f"{quest_id}/{stage['id']}/{obj_id}: target 为空")
                     continue

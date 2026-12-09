@@ -236,6 +236,94 @@ def test_unregistered_quest_is_reported() -> None:
     assert any("mystery_quest" in e for e in errors), errors
 
 
+# --- 地点 id 与目标数量 -----------------------------------------------------
+
+
+def test_site_ids_from_table_are_resolvable() -> None:
+    """地点表里的 id 也要算「找得到的目标」。
+
+    雾林那批地点是**运行时造出来的**（`RegionSites` 读 `sites.json`
+    生成资源再摆进世界），它们不在任何 .tscn 里。
+    只扫场景文件的话，「交回柴棚」会被判成找不到——而柴棚明明在那儿。
+    """
+    ids = check.load_scene_ids()
+    assert "fog_wood_shed" in ids, ids
+    assert "fog_birch_grove" in ids, ids
+
+
+def test_load_site_ids_reads_the_table() -> None:
+    """地点表里的地点 id 都要读出来。"""
+    ids = check.load_site_ids()
+    assert "fog_wood_shed" in ids, ids
+    assert "fog_herb_patch" in ids, ids
+
+
+def test_missing_site_table_yields_no_ids(monkeypatch, tmp_path: Path) -> None:
+    """地点表读不到时返回空集，不崩。"""
+    monkeypatch.setattr(check, "SITE_TABLE_PATH", tmp_path / "missing.json")
+    assert check.load_site_ids() == set()
+
+
+def test_camp_returned_to_a_site_target_resolves() -> None:
+    """以据点 id 为目标的支线目标 → 不该报错。"""
+    quests = {
+        "fog_test": {
+            "id": "fog_test",
+            "title": "测试",
+            "auto_start": False,
+            "stages": [
+                {
+                    "id": "deliver",
+                    "objectives": [
+                        ("deliver_to_shed", "camp.returned", "fog_wood_shed", 1),
+                    ],
+                }
+            ],
+        }
+    }
+    errors = check.check_targets_resolvable(quests)
+    assert errors == [], errors
+
+
+def test_unknown_site_target_is_detected() -> None:
+    """目标指向不存在的地点 id → 必须报错。"""
+    quests = {
+        "fog_test": {
+            "id": "fog_test",
+            "title": "测试",
+            "auto_start": False,
+            "stages": [
+                {
+                    "id": "deliver",
+                    "objectives": [
+                        ("deliver_nowhere", "camp.returned", "fog_nowhere", 1),
+                    ],
+                }
+            ],
+        }
+    }
+    errors = check.check_targets_resolvable(quests)
+    assert any("fog_nowhere" in e for e in errors), errors
+
+
+def test_objective_amount_drift_is_detected() -> None:
+    """目标数量被改动 → 必须报错。
+
+    「采 2 份草药」写成「采 20 份」，任务就永远差材料——
+    而它看上去一切正常：任务在、阶段在，就是推不动。
+    """
+    quests = _real_quests()
+    quests["camp_herbalist"]["stages"][0]["objectives"][0] = (
+        "gather_herb",
+        "item.collected",
+        "herb",
+        20,
+    )
+
+    errors = check.check_quest_shape(quests)
+    assert any("目标列表不匹配" in e for e in errors), errors
+
+
 # --- 解析器 -----------------------------------------------------------------
 
 
