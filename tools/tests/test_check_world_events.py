@@ -242,6 +242,20 @@ def test_negative_cooldown_is_reported(tmp_path: Path) -> None:
     assert any("cooldown_minutes 不能是负数" in error for error in errors)
 
 
+def test_region_condition_without_region_is_reported(tmp_path: Path) -> None:
+    """生态区条件（`region`）与地点条件（`player_in_region`）是两回事。
+
+    前者读 RegionSystem（整片生态区），后者读地点触发器（一个点）。
+    少了参数的话，条件会永远求值为假——事件在表里、在世界里从不发生，
+    而没有任何报错。所以缺参数必须在这里被拦住。
+    """
+    layout = _layout(
+        tmp_path, events=[_event(conditions=[{"type": "region", "region": ""}])]
+    )
+    errors = _errors(layout)
+    assert any("region 为空" in error for error in errors)
+
+
 def test_generated_resource_mismatch_is_reported(tmp_path: Path) -> None:
     layout = _layout(
         tmp_path,

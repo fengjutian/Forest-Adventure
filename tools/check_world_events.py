@@ -55,6 +55,7 @@ KNOWN_CONDITION_TYPES = {
     "weather",
     "weather_duration",
     "player_in_region",
+    "region",
     "quest",
     "world_flag",
 }
@@ -204,6 +205,10 @@ def _check_conditions(label: str, event: dict) -> list[str]:
             elif minutes < 0:
                 errors.append(f"{where}: minutes 不能是负数")
         elif kind == "player_in_region":
+            if not str(condition.get("region", "")).strip():
+                errors.append(f"{where}: region 为空")
+        elif kind == "region":
+            # 生态区（「片」），不是地点触发器（「点」）。参数是一个区 id。
             if not str(condition.get("region", "")).strip():
                 errors.append(f"{where}: region 为空")
         elif kind == "quest":
