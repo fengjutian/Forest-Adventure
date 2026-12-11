@@ -1,0 +1,51 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/wolf_den.gd" id="1_den"]
+[ext_resource type="Script" path="res://scripts/world/wolf_den_builder.gd" id="2_builder"]
+[ext_resource type="PackedScene" path="res://scenes/enemies/wolf.tscn" id="3_wolf"]
+[ext_resource type="Script" path="res://scripts/world/location_trigger.gd" id="4_trigger"]
+
+[sub_resource type="CylinderShape3D" id="CylinderShape3D_trigger"]
+radius = 13.0
+height = 10.0
+
+[node name="WolfDen" type="Node3D"]
+script = ExtResource("1_den")
+position = Vector3(-230, 0, -470)
+
+[node name="AuthoredProps" type="Node3D" parent="."]
+script = ExtResource("2_builder")
+
+[node name="Wolves" type="Node3D" parent="."]
+
+[node name="WolfWest" parent="Wolves" instance=ExtResource("3_wolf")]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, -2.9, 0, 1.7)
+stable_id = &"fog_den_wolf_1"
+leash_radius = 18.0
+patrol_radius = 5.0
+
+[node name="WolfEast" parent="Wolves" instance=ExtResource("3_wolf")]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 2.3, 0, 2.5)
+stable_id = &"fog_den_wolf_2"
+leash_radius = 18.0
+patrol_radius = 5.0
+
+[node name="WolfMouth" parent="Wolves" instance=ExtResource("3_wolf")]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, -0.2, 0, 3.9)
+stable_id = &"fog_den_wolf_3"
+leash_radius = 18.0
+patrol_radius = 5.0
+
+[node name="Cache" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.7, 0, 1.2)
+
+[node name="LocationTrigger" type="Area3D" parent="."]
+collision_layer = 0
+collision_mask = 2
+script = ExtResource("4_trigger")
+location_id = &"fog_wolf_den"
+display_name = "雾里的狼窝"
+discoverable = true
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="LocationTrigger"]
+shape = SubResource("CylinderShape3D_trigger")

@@ -59,6 +59,34 @@ static func extra_count(threat_multiplier: float) -> int:
 	return maxi(1, int(round(BASE_COUNT * (threat_multiplier - 1.0))))
 
 
+## 这一区**眼下**该多刷几只。
+##
+## 与 `extra_count` 的区别：那个只看倍率，这个还看**这一区安不安全**。
+## 清掉敌人据点之后，这一区不再多刷怪（docs/open-world-design.md §8：
+## 清理敌人据点之后世界要有变化）。据点自己回答两件事：
+## 清没清（`is_cleared`）、属于哪一区（`region_id`）——
+## 刷怪器不认识「狼窝」这种具体的东西，只认识「据点」。
+func effective_extra(region: RegionDefinition) -> int:
+	if region == null:
+		return 0
+	var extra := extra_count(region.threat_multiplier)
+	if extra > 0 and _region_is_safer(region.id):
+		return 0
+	return extra
+
+
+## 这一区里有没有已经被清掉的敌人据点。
+func _region_is_safer(region_id: StringName) -> bool:
+	for node in get_tree().get_nodes_in_group(WolfDen.OUTPOST_GROUP):
+		if not node.has_method("is_cleared") or not node.has_method("region_id"):
+			continue
+		if not bool(node.call("is_cleared")):
+			continue
+		if StringName(node.call("region_id")) == region_id:
+			return true
+	return false
+
+
 func _tick() -> void:
 	var player := get_tree().get_first_node_in_group(&"player") as Player
 	if player == null:
@@ -72,7 +100,7 @@ func _tick() -> void:
 	if region.is_gated() and not RegionGate.is_open(region):
 		return
 
-	var wanted := extra_count(region.threat_multiplier)
+	var wanted := effective_extra(region)
 	var alive := _count_spawned()
 	if alive >= wanted:
 		return

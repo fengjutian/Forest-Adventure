@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="ItemDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/item_definition.gd" id="1_item"]
+
+[resource]
+script = ExtResource("1_item")
+id = &"wolf_fang"
+display_name = "狼牙"
+description = "从雾林狼窝里带出来的一颗狼牙，牙根上还带着干了的血锈。窝里再没有狼了。"
+max_stack = 1
+tags = Array[StringName]([&"trophy"])

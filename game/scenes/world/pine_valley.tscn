@@ -1,4 +1,4 @@
-[gd_scene load_steps=13 format=3]
+[gd_scene load_steps=14 format=3]
 
 [ext_resource type="Script" path="res://scripts/world/chunked_world.gd" id="1_world"]
 [ext_resource type="PackedScene" path="res://scenes/world/camp_site.tscn" id="2_camp"]
@@ -10,6 +10,7 @@
 [ext_resource type="PackedScene" path="res://scenes/world/ridge_signal.tscn" id="8_ridge"]
 [ext_resource type="Script" path="res://scripts/world/fog_lanterns.gd" id="9_lanterns"]
 [ext_resource type="PackedScene" path="res://scenes/world/lamp_niche.tscn" id="10_niche"]
+[ext_resource type="PackedScene" path="res://scenes/world/wolf_den.tscn" id="11_den"]
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_creek_upper"]
 size = Vector3(80, 40, 120)
@@ -38,6 +39,8 @@ script = ExtResource("5_bloom")
 script = ExtResource("9_lanterns")
 
 [node name="LampNiche" parent="ChunkedWorld" instance=ExtResource("10_niche")]
+
+[node name="WolfDen" parent="ChunkedWorld" instance=ExtResource("11_den")]
 
 [node name="CreekUpperRegion" type="Area3D" parent="ChunkedWorld"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 10, 0, -150)
