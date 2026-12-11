@@ -94,6 +94,7 @@ func _ready() -> void:
 	await _test_fog_forest_camp()
 	await _test_fog_lanterns()
 	await _test_fog_lamp_niche()
+	await _test_wolf_den()
 	_test_clue_documents()
 	_test_death_loop()
 	await _test_side_quests()
@@ -916,8 +917,17 @@ func _test_combat() -> void:
 	if wolf == null:
 		return
 
+	# 别的敌人站进弹道会把箭截住，而且它们还在走（只有目标狼被冻住）。
+	# 这里把它们挪到 45 m 外并冻住，打完再放回去——这条用例要验的是
+	# 「这一箭打不打得到狼」，不是「当时有几只狼站在中间」。
+	var parked := _park_other_enemies(wolf)
+
 	# 冻结林狼，保证命中判定可复现
 	wolf.set_physics_process(false)
+	# **挪完要等一帧物理**：`global_position` 改完，物理服务器上的碰撞体
+	# 要等下一个物理帧才跟过来（实测：瞬移后当帧射线打不到狼，下一帧才有）。
+	# 上面挪走的别的敌人同理——不等的话，挑弹道时它们还「站在」旧位置上。
+	await get_tree().physics_frame
 	var health_before := wolf.get_health()
 
 	# 从林狼正面射一支箭。
@@ -928,7 +938,7 @@ func _test_combat() -> void:
 	# （见 `_clear_shot_route`：必要时会把狼挪到一处四周空旷的地上）。
 	var arrow := ArrowProjectile.new()
 	add_child(arrow)
-	var route := _clear_shot_route(wolf, arrow)
+	var route: Array = await _clear_shot_route(wolf, arrow)
 	_assert(not route.is_empty(),
 		"存在一条箭先打到林狼的弹道（狼在 %s）" % str(wolf.global_position.round()))
 	var shot_dir: Vector3 = Vector3(0.0, 0.0, -1.0)
@@ -950,6 +960,9 @@ func _test_combat() -> void:
 		])
 	_assert(is_equal_approx(wolf.get_health(), health_before - arrow.damage),
 		"普通伤害按弓的基础伤害结算")
+
+	# 放回别的敌人：后面的用例（守护者、雾林狼窝）还要用它们自己的敌人。
+	_restore_parked_enemies(parked)
 
 	# 弱点判定：命中点高于阈值算弱点，伤害翻倍
 	var weak_point: Vector3 = wolf.global_position + Vector3(0.0, wolf.weak_point_height + 0.1, 0.0)
@@ -1568,15 +1581,27 @@ func _find_world() -> ChunkedWorld:
 ## **连「站哪儿」都要一起挑**：营地一带是营火、柴堆、帐篷与发电机，
 ## 狼晃进去就四面被挡，箭根本出不去（实测十轮里会红一轮）。
 ## 所以先在附近找一处四周打得通的空地，把狼挪过去，再挑弹道。
+## 从林狼周围挑一条真的打得通的弹道（方向、距离）。挑不到返回 []。
+##
+## **挪完狼要等一帧物理**：`CharacterBody3D` 的 `global_position` 改完，
+## 物理服务器上的碰撞体要等下一个物理帧才跟过来。不等的话，
+## 这里问到的是**旧位置**的几何——实测：瞬移后当帧射线打不到狼，
+## 下一帧就打得到。这就是那条「箭矢命中林狼」偶发失败的根因：
+## 挑弹道时的那几帧里，物理世界和场景里的狼不是同一个位置。
 func _clear_shot_route(wolf: EnemyBase, arrow: ArrowProjectile) -> Array:
-	var space := wolf.get_world_3d().direct_space_state
 	var origin := wolf.global_position
+	var space := wolf.get_world_3d().direct_space_state
 	var spot := _open_spot(space, wolf, origin)
 	if spot != origin:
 		wolf.global_position = spot
+		await get_tree().physics_frame
+		# 跨帧之后重新取一次：上一帧的 space state 不能继续用。
+		space = wolf.get_world_3d().direct_space_state
 
 	var target_point: Vector3 = wolf.global_position + Vector3(0.0, 0.45, 0.0)
-	var distances: Array[float] = [4.0, 3.0, 2.0, 1.5, 1.0]
+	# 近处优先（越近越不容易被别的东西挡住），也试远一点的：
+	# 贴着营地道具时，4 m 内的每一个方向都可能被挡。
+	var distances: Array[float] = [4.0, 3.0, 2.0, 1.5, 1.0, 6.0, 8.0]
 	for i in 8:
 		var dir := Vector3(sin(float(i) * PI * 0.25), 0.0, cos(float(i) * PI * 0.25))
 		for distance in distances:
@@ -1586,6 +1611,38 @@ func _clear_shot_route(wolf: EnemyBase, arrow: ArrowProjectile) -> Array:
 	return []
 
 
+## 把别的敌人挪到 45 m 外并冻住，返回恢复用的快照。
+##
+## **为什么要挪**：箭是逐帧射线检测，别的狼站在弹道中间就会把箭截住；
+## 而它们没被冻住，还在朝玩家走——「挑好的弹道」在箭飞出去的半秒里
+## 可能被一只路过的狼堵上。这类偶发失败看起来像「箭的命中坏了」，
+## 实际上是测试没控制住它自己依赖的状态。
+func _park_other_enemies(keep: EnemyBase) -> Array:
+	var parked: Array = []
+	for node in get_tree().get_nodes_in_group(&"enemy"):
+		var enemy := node as EnemyBase
+		if enemy == null or enemy == keep or not enemy.is_alive():
+			continue
+		parked.append({
+			"enemy": enemy,
+			"position": enemy.global_position,
+			"physics": enemy.is_physics_processing(),
+		})
+		enemy.global_position += Vector3(0.0, 0.0, 45.0)
+		enemy.set_physics_process(false)
+	return parked
+
+
+## 把 `_park_other_enemies` 挪走的敌人放回去。
+func _restore_parked_enemies(parked: Array) -> void:
+	for entry in parked:
+		var enemy: EnemyBase = entry["enemy"]
+		if not is_instance_valid(enemy):
+			continue
+		enemy.global_position = entry["position"]
+		enemy.set_physics_process(bool(entry["physics"]))
+
+
 ## 找一处「四周打得通」的空地：胸口高度上，八个方向 1.5 m 内都没有东西。
 ##
 ## 地形起伏也算——箭是水平飞出去的，胸口高度上横着一块石头就出不去。
@@ -1593,7 +1650,9 @@ func _open_spot(
 	space: PhysicsDirectSpaceState3D, wolf: EnemyBase, origin: Vector3
 ) -> Vector3:
 	var world := _find_world()
-	var radii: Array[float] = [0.0, 2.0, 4.0, 6.0, 8.0]
+	# 半径一路放大到 16 m：营地边上道具密，贴着一圈木箱找空地时
+	# 2～8 m 可能每个方向都被挡（那些位置本来就不该用来射箭）。
+	var radii: Array[float] = [0.0, 2.0, 4.0, 6.0, 8.0, 12.0, 16.0]
 	for radius in radii:
 		for i in 8:
 			var dir := Vector3(sin(float(i) * PI * 0.25), 0.0, cos(float(i) * PI * 0.25))
@@ -3554,6 +3613,103 @@ func _test_fog_lanterns() -> void:
 	_player.velocity = saved_velocity
 	time_node.time_locked = was_locked
 	time_node.locked_minutes = was_minutes
+
+
+## 雾林的敌人据点：雾里的狼窝。
+##
+## 验的是「清理据点」这条闭环——它是**世界事实**，不是任务：
+## ① 三只狼都倒下 → 清理标记置上（进存档）、补给箱打开、这一区不再多刷怪；
+## ② 只倒下两只不算清；③ 读档回来狼窝还是清的（据点自己记着）。
+##
+## **为什么「只清一只就安全」那条也要验**：清点的是「一开始有几只」，
+## 不是「现在还剩几只」。写成后者的话，死到只剩最后一只时
+## `alive_count() == 0` 与 `_pack.size()` 的关系会骗过「全清」判定。
+func _test_wolf_den() -> void:
+	var den := get_tree().get_first_node_in_group(&"enemy_outpost") as WolfDen
+	_assert(den != null, "雾林里有敌人据点（雾里的狼窝）")
+	if den == null:
+		return
+
+	var fog_forest := RegionMap.by_id(&"fog_forest")
+	_assert(RegionMap.region_at_z(den.global_position.z) == fog_forest,
+		"狼窝在雾林那条带子里（z=%.1f）" % den.global_position.z)
+	_assert(den.region_id() == &"fog_forest", "狼窝自己报的区也是雾林（从坐标查，不另存一份）")
+
+	var world := _find_world()
+	if world != null:
+		var ground := world.height_at(den.global_position.x, den.global_position.z)
+		_assert(absf(den.global_position.y - ground) < 0.5,
+			"狼窝贴在地形上（y=%.2f，地形 %.2f）" % [den.global_position.y, ground])
+		_assert(world.in_clearance(Vector2(den.global_position.x, den.global_position.z)),
+			"狼窝周围登记了清林区（狼窝不是长在草丛里的）")
+
+	# --- 一开始：三只狼都在、窝没被清、补给拿不到、这一区还多刷 2 只 ---
+	_assert(den.pack_size() >= 3, "窝里有三只狼（实际 %d）" % den.pack_size())
+	_assert(den.alive_count() == den.pack_size(), "一开始狼都还在")
+	_assert(not den.is_cleared(), "一开始狼窝没被清")
+	_assert(not den.cache_enabled(), "清之前补给箱拿不到")
+	_assert(not GameState.get_flag(WolfDen.CLEARED_FLAG), "清之前没有清理标记")
+
+	var spawner := get_tree().get_first_node_in_group(&"region_threat_spawner") as RegionThreatSpawner
+	_assert(spawner != null, "区域威胁刷怪器已加载")
+	if spawner != null:
+		_assert(spawner.effective_extra(fog_forest) == 2,
+			"清之前雾林多刷 2 只（实际 %d）" % spawner.effective_extra(fog_forest))
+
+	var wolves := den.wolves()
+	if wolves.size() < 3:
+		_fail("狼窝里的狼不够三只，后面的清理断言没法验")
+		return
+
+	# --- 只清掉两只：还不算清 ---
+	wolves[0].apply_damage(99999.0)
+	wolves[1].apply_damage(99999.0)
+	for _i in range(5):
+		await get_tree().process_frame
+	_assert(den.alive_count() == 1, "倒了两只还剩一只（实际 %d）" % den.alive_count())
+	_assert(not den.is_cleared(), "只清掉两只不算清理")
+
+	# --- 三只都倒下：清理 ---
+	wolves[2].apply_damage(99999.0)
+	for _i in range(10):
+		await get_tree().process_frame
+	_assert(den.is_cleared(), "三只都倒下 → 狼窝被清理")
+	_assert(GameState.get_flag(WolfDen.CLEARED_FLAG), "清理标记置上（进存档）")
+	_assert(den.cache_enabled(), "清理之后补给箱能拿了")
+	if spawner != null:
+		_assert(spawner.effective_extra(fog_forest) == 0,
+			"清理之后雾林不再多刷怪（实际 %d）" % spawner.effective_extra(fog_forest))
+		var pine_valley := RegionMap.by_id(&"pine_valley")
+		_assert(spawner.effective_extra(pine_valley) == 0, "松木林本来就不多刷怪")
+
+	# --- 拿补给：狼牙只拿一次 ---
+	var fang := _find_pickup(&"fog_den_cache_fang")
+	_assert(fang != null, "窝口的补给箱里有狼牙")
+	if fang != null:
+		_assert(_inventory.can_add(&"wolf_fang", 1), "背包放得下狼牙")
+		_assert(fang.can_interact(_player), "清完之后狼牙能拿")
+		fang.interact(_player)
+		_assert(_inventory.count_item(&"wolf_fang") == 1, "拿到狼牙")
+		_assert(not fang.can_interact(_player), "狼牙只拿一次")
+
+	# --- 读档回来还是清的 ---
+	#
+	# 敌人的状态整体还不入档（作者摆的敌人读档会复活），
+	# 所以「狼窝清过」只能由据点自己记着。新起一个狼窝节点：
+	# 它一 `_ready` 就该读到标记、把窝里的狼收掉、把补给箱打开。
+	var scene := load("res://scenes/world/wolf_den.tscn") as PackedScene
+	_assert(scene != null, "狼窝场景加载得起来")
+	if scene != null and world != null:
+		var reloaded := scene.instantiate() as WolfDen
+		reloaded.position = den.position
+		world.add_child(reloaded)
+		for _i in range(6):
+			await get_tree().process_frame
+		_assert(reloaded.is_cleared(), "读档回来狼窝还是清的")
+		_assert(reloaded.alive_count() == 0, "读档回来窝里的狼不在了")
+		_assert(reloaded.cache_enabled(), "读档回来补给箱是开着的")
+		reloaded.queue_free()
+		await get_tree().process_frame
 
 
 ## 把玩家挪到某处并等区域系统自己判出来。测试里「走真实路径」的那一步。
