@@ -92,6 +92,8 @@ func _ready() -> void:
 	await _test_fog_forest_soundscape()
 	await _test_fog_forest_sites()
 	await _test_fog_forest_camp()
+	await _test_fog_lanterns()
+	await _test_fog_lamp_niche()
 	_test_clue_documents()
 	_test_death_loop()
 	await _test_side_quests()
@@ -1827,6 +1829,18 @@ func _test_hidden_location() -> void:
 	trigger._discover()
 	_assert(_inventory.count_item(&"ranger_note") == notes_now, "重复进入不重复发放奖励")
 
+	# 发现会打开那段话（HUD 订阅 location_discovered；discovery_text 以前是死数据）。
+	#
+	# **这里必须收起来**：阅读界面开着时指南针是藏起来的，
+	# 留着它会让后面「按住 C 看指南针」那条用例变红——
+	# 症状出现在别的用例上，根因在这条用例没收拾现场。
+	var hud := _main.get_node_or_null("UI") as HUD
+	if hud != null:
+		_assert(hud.is_document_open(), "发现遗址时那段话被打开了")
+		_assert(hud.get_document_body().contains("昨天"),
+			"打开的就是触发器上的 discovery_text")
+		hud.close_document()
+
 
 ## 两个世界事件：条件求值、表现开关、存档。
 func _test_world_events() -> void:
@@ -2535,6 +2549,15 @@ func _find_night_bloom() -> NightBloom:
 		var bloom := node as NightBloom
 		if bloom != null:
 			return bloom
+	return null
+
+
+## 找「雾里的灯」的表现节点。
+func _find_fog_lanterns() -> FogLanterns:
+	for node in get_tree().get_nodes_in_group(&"world_event_effect"):
+		var lanterns := node as FogLanterns
+		if lanterns != null:
+			return lanterns
 	return null
 
 
@@ -3307,6 +3330,13 @@ func _test_fog_forest_camp() -> void:
 	if holder == null:
 		return
 
+	# 柴棚是房子：周围要登记清林区，否则树会从檐下穿过去。
+	# 而「贴着地形」那条断言只量高度，穿模它管不着。
+	var world := _find_world()
+	if world != null:
+		_assert(world.in_clearance(Vector2(camp.x, camp.z)),
+			"据点 %s 周围登记了清林区" % camp.id)
+
 	# --- 营火在这儿，而且认得清自己是谁的 ---
 	var campfire := _find_campfire(camp.id)
 	_assert(campfire != null, "据点 %s 有营火" % camp.id)
@@ -3382,6 +3412,278 @@ func _test_fog_forest_camp() -> void:
 	_player.velocity = saved_velocity
 	_player.health = saved_health
 	_player.stamina = saved_stamina
+
+
+## 雾林自己的世界事件：夜里在雾林，北去的路旁亮起一串灯。
+##
+## **它验的是三件事**，三件都是「世界事件」这件事本身的性质：
+## 1. 条件读的是**生态区**（RegionSystem 判的「片」），
+##    不是某个地点触发器（那些「点」）——白天不亮，站在松木林里也不亮；
+## 2. 灯链在**世界里站得住**：每一盏都落在雾林那条 z 带里、都贴在地形上；
+## 3. 灯链**收在灯龛前**：一串灯指的不是「那边」，是「那儿」。
+##
+## 第 2、3 条是这一轮最容易静默失效的两处：灯全掉在雾林外面、
+## 或者灯链的尽头是片空地——事件照样「点亮」，玩家跟过去什么也找不到。
+func _test_fog_lanterns() -> void:
+	var manager := get_tree().get_first_node_in_group(&"world_event_manager") as WorldEventManager
+	_assert(manager != null, "世界事件管理器已挂载")
+	if manager == null:
+		return
+	var lanterns := _find_fog_lanterns()
+	_assert(lanterns != null, "场景里有「雾里的灯」表现节点")
+	if lanterns == null:
+		return
+	var region_system := get_tree().get_first_node_in_group(&"region_system") as RegionSystem
+	_assert(region_system != null, "区域系统已加载")
+	if region_system == null:
+		return
+	var time_node := get_tree().get_first_node_in_group(&"time_of_day") as TimeOfDay
+	_assert(time_node != null, "昼夜系统已加载")
+	if time_node == null:
+		return
+
+	var saved_position := _player.global_position
+	var saved_velocity := _player.velocity
+	var was_locked := time_node.time_locked
+	var was_minutes := time_node.locked_minutes
+
+	# 先把事件收干净，再验「点亮 / 熄灭」。
+	#
+	# 前面的用例把玩家在雾林里放了好一阵子，那时如果刚好是夜里，
+	# 管理器会**自然**把这条事件拉起来——那是它该做的事。
+	# 用例要验的是切换，不是「它有没有自己起来」（后者由条件断言管）。
+	time_node.time_locked = true
+	time_node.locked_minutes = 12.0 * 60.0
+	time_node.set_minutes(12.0 * 60.0)
+	await _move_to_region(Vector3(0.0, 0.0, 8.0), &"pine_valley")
+	if lanterns.is_lit():
+		manager.force_end(&"fog_lanterns", &"test")
+		for _i in range(180):
+			await get_tree().process_frame
+			if not lanterns.is_lit():
+				break
+	_assert(not lanterns.is_lit(), "事件之外灯链是暗的")
+
+	# 时间锁在夜里：不锁的话 TimeOfDay 每帧把 GameState 的时间写回自己的循环值。
+	time_node.locked_minutes = 22.0 * 60.0
+	time_node.set_minutes(22.0 * 60.0)
+
+	# 把玩家挪进雾林，让区域系统自己判断（不伪造 region_changed）。
+	await _move_to_region(Vector3(-140.0, 0.0, -480.0), &"fog_forest")
+	_assert(region_system.current_region() != null
+			and region_system.current_region().id == &"fog_forest",
+		"玩家真的在雾林里（区域系统自己判的）")
+	_assert(manager.conditions_met_for(&"fog_lanterns"),
+		"夜里在雾林 → 满足「雾里的灯」")
+
+	# 白天不亮。
+	time_node.locked_minutes = 12.0 * 60.0
+	time_node.set_minutes(12.0 * 60.0)
+	_assert(not manager.conditions_met_for(&"fog_lanterns"), "白天不满足「雾里的灯」")
+	time_node.locked_minutes = 22.0 * 60.0
+	time_node.set_minutes(22.0 * 60.0)
+
+	# 同样是夜里，站在松木林里不满足：它只发生在雾林。
+	await _move_to_region(Vector3(0.0, 0.0, 8.0), &"pine_valley")
+	_assert(not manager.conditions_met_for(&"fog_lanterns"),
+		"夜里在松木林不满足「雾里的灯」（它读的是生态区，不是全图）")
+	await _move_to_region(Vector3(-140.0, 0.0, -480.0), &"fog_forest")
+
+	# --- 点亮 ---
+	# 从这两行起不再断言「它是暗的」：玩家现在夜里站在雾林里，
+	# 管理器随时可能把事件自然拉起来——那是对的，断言它暗着才是错的。
+	manager.force_start(&"fog_lanterns")
+	for _i in range(120):
+		await get_tree().process_frame
+		if lanterns.is_lit():
+			break
+	_assert(lanterns.is_lit(), "事件点亮了灯链")
+
+	# --- 灯链站在世界里 ---
+	var world := _find_world()
+	var positions := lanterns.light_positions()
+	_assert(positions.size() >= 10, "灯链上有若干盏灯（%d 盏）" % positions.size())
+	var fog_forest := RegionMap.by_id(&"fog_forest")
+	var outside := 0
+	var floating := 0
+	for position in positions:
+		if RegionMap.region_at_z(position.z) != fog_forest:
+			outside += 1
+		if world != null and absf(position.y - world.height_at(position.x, position.z)) > 0.05:
+			floating += 1
+	_assert(outside == 0, "灯链全部落在雾林那一条带子里（越界 %d 盏）" % outside)
+	_assert(floating == 0, "灯链全部贴在地形上（悬空 %d 盏）" % floating)
+
+	# 灯与灯之间要清出来：雾林密得视线只有十几米，树会把一串灯切成碎段——
+	# 玩家看得见一盏，看不见「一串」。这条量的是**路**，不是灯。
+	if world != null and positions.size() >= 2:
+		var a := Vector2(positions[0].x, positions[0].z)
+		var b := Vector2(positions[1].x, positions[1].z)
+		_assert(world.in_clearance((a + b) * 0.5),
+			"两盏灯之间清出来了（灯链才连得起来，不是散点）")
+
+	# --- 灯链的尽头是灯龛 ---
+	var niche := get_tree().get_first_node_in_group(&"lamp_niche") as LampNiche
+	_assert(niche != null, "场景里有北界灯龛")
+	if niche != null:
+		var end := lanterns.path_end()
+		var niche_xz := Vector2(niche.global_position.x, niche.global_position.z)
+		_assert(end.distance_to(niche_xz) < 20.0,
+			"灯链收在灯龛前（尽头离灯龛 %.1f m）" % end.distance_to(niche_xz))
+	# 起点在岭隘口：灯链从玩家进雾林的那条路开始，不是从林子中间冒出来。
+	_assert(absf(lanterns.path_start().y - (-400.0)) < 15.0,
+		"灯链从岭隘口（雾林南界）开始（z=%.1f）" % lanterns.path_start().y)
+
+	# --- 事件结束就暗下去 ---
+	#
+	# 先把时间拨回白天再结束事件：这条事件**没有冷却**（它不是一个稀有事件，
+	# 是这条路入夜之后的样子），所以只要条件还成立，管理器会在下一个求值周期
+	# 把它重新拉起来——那样就测不到「结束之后熄灭」了。
+	time_node.locked_minutes = 12.0 * 60.0
+	time_node.set_minutes(12.0 * 60.0)
+	manager.force_end(&"fog_lanterns")
+	_assert(is_zero_approx(lanterns.target_glow()), "事件结束后灯链开始暗下去")
+	for _i in range(180):
+		await get_tree().process_frame
+		if not lanterns.is_lit():
+			break
+	_assert(not lanterns.is_lit(), "事件结束后灯链熄灭")
+
+	# 复原现场。
+	_player.global_position = saved_position
+	_player.velocity = saved_velocity
+	time_node.time_locked = was_locked
+	time_node.locked_minutes = was_minutes
+
+
+## 把玩家挪到某处并等区域系统自己判出来。测试里「走真实路径」的那一步。
+func _move_to_region(spot: Vector3, region_id: StringName) -> void:
+	var region_system := get_tree().get_first_node_in_group(&"region_system") as RegionSystem
+	_player.global_position = Vector3(spot.x, _ground_height(spot.x, spot.z), spot.z)
+	_player.velocity = Vector3.ZERO
+	for _i in range(30):
+		await get_tree().process_frame
+		var current := region_system.current_region() if region_system != null else null
+		if current != null and current.id == region_id:
+			return
+
+
+## 雾林的隐藏地点：北界灯龛。
+##
+## **隐藏地点不是地点表里的一条**：它由作者摆进场景，因为它的价值在布置与来历，
+## 不在「地图上一个点」。这条用例验的是它**真的在世界里**：
+## 在雾林里、贴在地形上、走进去会被发现、发现时那段话读得到、
+## 两件独特物品只发一次、而且发现之后才上地图（位置从节点读，不抄坐标）。
+##
+## **顺带守住发现文案**：`discovery_text` 以前是**死数据**——
+## 触发器带着它、闸门要求它，但没有任何一处订阅 `location_discovered`，
+## 玩家走到地方只会看到一行区域名。这条用例盯着那段话真的被打开。
+func _test_fog_lamp_niche() -> void:
+	var niche := get_tree().get_first_node_in_group(&"lamp_niche") as LampNiche
+	_assert(niche != null, "场景里有北界灯龛（雾林的隐藏地点）")
+	if niche == null:
+		return
+
+	var fog_forest := RegionMap.by_id(&"fog_forest")
+	_assert(RegionMap.region_at_z(niche.global_position.z) == fog_forest,
+		"灯龛在雾林那条带子里（z=%.1f）" % niche.global_position.z)
+
+	var world := _find_world()
+	if world != null:
+		var ground := world.height_at(niche.global_position.x, niche.global_position.z)
+		_assert(absf(niche.global_position.y - ground) < 0.5,
+			"灯龛贴在地形上（y=%.2f，地形 %.2f）" % [niche.global_position.y, ground])
+
+		# 石龛是人立起来的东西：周围要登记清林区。
+		# **不登记的话，一棵树会从屋顶中间长出来**——而「贴着地形」照样成立，
+		# 别的断言也照样绿。这条只能靠「量清林区」抓。
+		var niche_xz := Vector2(niche.global_position.x, niche.global_position.z)
+		_assert(world.in_clearance(niche_xz), "灯龛登记了清林区（否则树会从屋顶长出来）")
+		_assert(not world.in_clearance(niche_xz + Vector2(40.0, 0.0)),
+			"清林区只盖住灯龛周围，不是把整片林子清掉")
+
+	# 灯在龛里：那团暖光就是「灯链的尽头」所指的东西。
+	_assert(niche.lamp_position().distance_to(niche.global_position) < 4.0, "灯立在龛里")
+
+	var trigger := _find_location(&"fog_lamp_niche")
+	_assert(trigger != null, "灯龛有发现触发器")
+	if trigger == null:
+		return
+	_assert(trigger.discoverable, "灯龛是一处可发现的地点")
+	_assert(not trigger.discovery_text.is_empty(), "灯龛有发现文案")
+
+	var hud := _main.get_node_or_null("UI") as HUD
+	_assert(hud != null, "HUD 存在（发现文案与地图都挂在它上面）")
+	if hud == null:
+		return
+
+	# --- 没发现之前不上图 ---
+	hud.toggle_map()
+	await get_tree().process_frame
+	_assert(not hud.get_map_landmark_names().has("北界灯龛"), "没发现之前灯龛不上地图")
+	hud.toggle_map()
+	await get_tree().process_frame
+
+	# --- 走进去：真实路径，让 Area3D 自己判定 ---
+	#
+	# 两件奖励是**线索/纪念品**，不占任务物品那四个槽位（它们不是任何任务需要的东西）。
+	# 背包满了奖励不发是既定行为，不是这条用例要验的东西——所以先断言放得下，
+	# 否则测出来的红会是「包满了」，指的却不是奖励没实现。
+	_assert(_inventory.can_add(&"lamp_tablet", 1) and _inventory.can_add(&"lamp_ember", 1),
+		"背包放得下这两件发现奖励")
+
+	var saved_position := _player.global_position
+	var saved_velocity := _player.velocity
+	# 站在龛口前三四米：半径 6 的触发器够得着，又不至于卡进石头里。
+	var approach := Vector3(niche.global_position.x, 0.0, niche.global_position.z + 3.5)
+	_player.global_position = Vector3(approach.x, _ground_height(approach.x, approach.z), approach.z)
+	_player.velocity = Vector3.ZERO
+	for _i in range(20):
+		await get_tree().physics_frame
+		if GameState.is_location_discovered(&"fog_lamp_niche"):
+			break
+	_assert(GameState.is_location_discovered(&"fog_lamp_niche"), "走进灯龛 → 被发现")
+
+	# --- 那段话真的打开了 ---
+	_assert(hud.is_document_open(), "发现后打开了灯龛的那段话")
+	_assert(hud.get_document_title() == "北界灯龛", "那段话的标题是地点名")
+	_assert(hud.get_document_body().contains("别把灯关掉"), "那段话里有那句话")
+	hud.close_document()
+
+	# --- 奖励：两件独特物品，只发一次 ---
+	_assert(_inventory.count_item(&"lamp_tablet") == 1, "拿到灯下的木牌")
+	_assert(_inventory.count_item(&"lamp_ember") == 1, "拿到守林员的灯油")
+	_assert(_inventory.get_definition(&"lamp_tablet") != null, "木牌有物品定义")
+	_assert(_inventory.can_use(&"lamp_tablet"), "木牌可阅读")
+	_inventory.use_item(&"lamp_tablet")
+	_assert(hud.is_document_open(), "木牌打开了阅读界面")
+	_assert(hud.get_document_body().contains("别把灯关掉"), "木牌上写着同一句话")
+	hud.close_document()
+
+	# --- 发现之后上图，而且位置是从节点读的 ---
+	hud.toggle_map()
+	await get_tree().process_frame
+	_assert(hud.get_map_landmark_names().has("北界灯龛"), "发现后灯龛上了地图")
+	var map_position := Vector2.ZERO
+	var on_map := false
+	for entry in hud.get_map_landmark_entries():
+		if StringName(entry.get("id", "")) == &"fog_lamp_niche":
+			on_map = true
+			map_position = entry.get("pos", Vector2.ZERO)
+	hud.toggle_map()
+	await get_tree().process_frame
+	_assert(on_map, "地图条目认得灯龛自己（id=~fog_lamp_niche）")
+	var node_xz := Vector2(niche.global_position.x, niche.global_position.z)
+	_assert(map_position.distance_to(node_xz) < 0.5,
+		"地图上的位置就是从节点读的（差 %.2f m）" % map_position.distance_to(node_xz))
+
+	# --- 再走一遍不重复发放 ---
+	trigger._discover()
+	_assert(_inventory.count_item(&"lamp_tablet") == 1, "重复进入不重复发放")
+	_assert(_inventory.count_item(&"lamp_ember") == 1, "重复进入不重复发放（灯油）")
+
+	_player.global_position = saved_position
+	_player.velocity = saved_velocity
 
 
 ## 找某个据点的营火。世界里还有主营地的营火，按 stable_id 认才准。
@@ -4286,10 +4588,10 @@ func _test_world_event_table() -> void:
 	if manager == null:
 		return
 
-	# 事件表（events.json）是唯一事实源：表里三个事件，运行时就该加载三个
-	_assert(manager.definition_count() == 3,
-		"管理器加载了 3 个事件定义（实际 %d）" % manager.definition_count())
-	for event_id in [&"night_bloom", &"creek_surge", &"fog_creep"]:
+	# 事件表（events.json）是唯一事实源：表里几个事件，运行时就该加载几个
+	_assert(manager.definition_count() == 4,
+		"管理器加载了 4 个事件定义（实际 %d）" % manager.definition_count())
+	for event_id in [&"night_bloom", &"creek_surge", &"fog_creep", &"fog_lanterns"]:
 		_assert(manager.has_definition(event_id), "事件 %s 已加载" % event_id)
 
 	# 雾提前：夜间 + 下雨 → 条件成立；事件生效 → 能见度下降

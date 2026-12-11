@@ -45,7 +45,7 @@ func _discover() -> void:
 	GameState.mark_location_discovered(location_id)
 
 	var name_text := display_name if display_name != "" else String(location_id)
-	EventBus.location_discovered.emit(location_id, name_text)
+	EventBus.location_discovered.emit(location_id, name_text, discovery_text)
 	GameLog.info("发现隐藏地点", {"location": location_id, "name": name_text})
 
 	for reward in reward_items:

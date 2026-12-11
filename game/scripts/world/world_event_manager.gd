@@ -22,6 +22,7 @@ const EVENT_DEFINITIONS := [
 	"res://resources/events/night_bloom.tres",
 	"res://resources/events/creek_surge.tres",
 	"res://resources/events/fog_creep.tres",
+	"res://resources/events/fog_lanterns.tres",
 ]
 
 ## 效果节点所在的分组。
@@ -130,6 +131,22 @@ func _check_condition(condition: Dictionary) -> bool:
 		"player_in_region":
 			var region := StringName(condition.get("region", &""))
 			return bool(_player_regions.get(region, false))
+		"region":
+			# 玩家在某个**生态区**里（不是「某个地点触发器里」）。
+			#
+			# 判区只有一份答案：`RegionSystem` 按玩家位置查区表。
+			# 这里不自己再算一遍「x/z 落在哪条带子里」——
+			# 两份判定迟早会各说各话，而区表是规则的事实源。
+			#
+			# 与 `player_in_region` 的区别：那个读的是**地点触发器**（营地、溪谷上游、
+			# 守林站这些「点」），这个读的是**生态区**（雾林这种「片」）。
+			# 雾林里没有「整个区」的触发器——它是一片林子，不是一个点。
+			var wanted_region := StringName(condition.get("region", &""))
+			var system := get_tree().get_first_node_in_group(&"region_system") as RegionSystem
+			if system == null:
+				return false
+			var current := system.current_region()
+			return current != null and current.id == wanted_region
 		"quest":
 			return _check_quest_condition(condition)
 		"world_flag":

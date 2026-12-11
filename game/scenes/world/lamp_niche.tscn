@@ -1,0 +1,29 @@
+[gd_scene load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/lamp_niche.gd" id="1_niche"]
+[ext_resource type="Script" path="res://scripts/world/lamp_niche_builder.gd" id="2_builder"]
+[ext_resource type="Script" path="res://scripts/world/location_trigger.gd" id="3_trigger"]
+
+[sub_resource type="CylinderShape3D" id="CylinderShape3D_trigger"]
+radius = 6.0
+height = 8.0
+
+[node name="LampNiche" type="Node3D"]
+script = ExtResource("1_niche")
+position = Vector3(-140, 0, -503)
+
+[node name="AuthoredProps" type="Node3D" parent="."]
+script = ExtResource("2_builder")
+
+[node name="LocationTrigger" type="Area3D" parent="."]
+collision_layer = 0
+collision_mask = 2
+script = ExtResource("3_trigger")
+location_id = &"fog_lamp_niche"
+display_name = "北界灯龛"
+discoverable = true
+reward_items = Array[Dictionary]([{"id": &"lamp_tablet", "amount": 1}, {"id": &"lamp_ember", "amount": 1}])
+discovery_text = "石龛背风，龛里的灯还亮着，灯芯剪得很齐。灯下压着一块木牌，炭写着：别把灯关掉。牌背面是一排正字，数到第八十一天就断了。"
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="LocationTrigger"]
+shape = SubResource("CylinderShape3D_trigger")

@@ -54,6 +54,8 @@ var _terrain_mat: StandardMaterial3D
 var _painted_mat: StandardMaterial3D
 var _sway_mat: ShaderMaterial
 var _meshes: Dictionary = {}
+## 「别长植被」的区域。作者摆的场所自己登记（见 register_clearance）。
+var _clearance_zones: Array[Dictionary] = []
 
 
 func _enter_tree() -> void:
@@ -125,6 +127,33 @@ func _process(delta: float) -> void:
 ## 全局地面高度。加入 terrain 分组后，出生点、敌人、营地都通过它贴地。
 func height_at(x: float, z: float) -> float:
 	return field.height_at(x, z)
+
+
+## 登记一块「别长植被」的地方（作者摆的场所：石龛、柴棚……）。
+##
+## **为什么要有这个接口，而不是再加一条常量**：营地与守林站的清空半径
+## 是 `world_chunk.gd` 里的常量（那两处的坐标也写在世界里），
+## 再加一处就等于**同一个坐标有两个来源**——场景挪了、常量没挪，
+## 症状是「树穿过屋顶」，而没有任何东西会变红。
+## 摆件自己知道自己在哪（节点位置），登记一次就够。
+##
+## **必须在区块建起来之前登记**：区块的植被是建块时按这组区域筛出来的。
+## 场景里的作者节点在 `_ready` 里登记——子节点的 `_ready` 早于世界的
+## `_ready`，而初始区块是在世界 `_ready` 里建的，所以来得及。
+## （运行时才造出来的地方要清树，得重建那几块，还没做。）
+func register_clearance(center: Vector2, radius: float) -> void:
+	if radius <= 0.0:
+		return
+	_clearance_zones.append({"center": center, "radius": radius})
+	GameLog.info("登记清林区", {"center": center, "radius": radius})
+
+
+## 这个位置属于「别长植被」的区域吗。区块生成植被时逐点问它。
+func in_clearance(position: Vector2) -> bool:
+	for zone: Dictionary in _clearance_zones:
+		if position.distance_to(zone["center"]) < float(zone["radius"]):
+			return true
+	return false
 
 
 func world_to_chunk(position: Vector3) -> Vector2i:

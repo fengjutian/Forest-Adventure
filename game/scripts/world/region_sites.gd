@@ -85,6 +85,12 @@ func _build_sites() -> void:
 		holder.position = _grounded_position(site, field)
 		add_child(holder)
 
+		# **据点周围别长树**：柴棚是房子，树不该从檐下穿过去。
+		# 地标与资源点不登记——它们本来就是林子里的一部分
+		#（白桦林、倒木、一丛草药，清掉树反而怪）。
+		if site.is_camp() and world != null:
+			world.register_clearance(Vector2(site.x, site.z), site.radius)
+
 		if site.is_landmark():
 			_build_landmark(holder, site)
 		elif site.is_resource():

@@ -94,7 +94,13 @@ signal world_event_started(event_id: StringName)
 signal world_event_ended(event_id: StringName, reason: StringName)
 
 # ---------------------------------------------------------------- 隐藏地点
-signal location_discovered(location_id: StringName, display_name: String)
+## 发现一处地方。参数：地点 id、显示名、发现时读到的一段话。
+##
+## **发现文案跟着信号一起走**：就地点的「发现」而言，
+## 「发现了什么」与「那儿是什么样子」是同一件事的两半。
+## 让 UI 自己去场景里找触发器读文案，等于让 UI 认识场景结构——
+## 而 HUD 只该认识事件。
+signal location_discovered(location_id: StringName, display_name: String, discovery_text: String)
 signal location_reward_claimed(location_id: StringName, item_id: StringName)
 
 # ---------------------------------------------------------------- 存档

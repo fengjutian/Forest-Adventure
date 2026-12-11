@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="ItemDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/item_definition.gd" id="1_item"]
+
+[resource]
+script = ExtResource("1_item")
+id = &"lamp_tablet"
+display_name = "灯下的木牌"
+description = "从灯龛里取出的木牌，炭写的字被灯烟熏得发黑。背面刻着一排正字。"
+max_stack = 1
+tags = Array[StringName]([&"clue"])
+use_effect = &"read"
+readable_text = "【灯下的木牌】
+
+别把灯关掉。
+
+（背面是刻痕，一道压着一道，数到第八十一天就断了。最后几道刻得很浅，像是手已经没力气了。）
+
+（木牌底下压着一小把干柴，灯芯剪得整整齐齐——有人每天都来剪。）"

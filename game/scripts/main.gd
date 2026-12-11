@@ -52,6 +52,8 @@ const ITEM_DEFINITIONS := [
 	"res://resources/items/ranger_recording.tres",
 	"res://resources/items/reflector_plate.tres",
 	"res://resources/items/charm_ward.tres",
+	"res://resources/items/lamp_tablet.tres",
+	"res://resources/items/lamp_ember.tres",
 	"res://resources/items/wood.tres",
 	"res://resources/items/herb.tres",
 	"res://resources/items/cord.tres",

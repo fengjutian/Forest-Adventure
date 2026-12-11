@@ -156,6 +156,7 @@ func _ready() -> void:
 	EventBus.enemy_health_changed.connect(_on_enemy_health_changed)
 	EventBus.player_view_changed.connect(_on_player_view_changed)
 	EventBus.document_opened.connect(show_document)
+	EventBus.location_discovered.connect(_on_location_discovered)
 
 	_player = get_tree().get_first_node_in_group(&"player") as Player
 	_quest_manager = get_tree().get_first_node_in_group(&"quest_manager") as QuestManager
@@ -1231,10 +1232,32 @@ func _map_landmarks() -> Array:
 			"pos": Vector2(40.0, -240.0), "kind": "discovery",
 		})
 
+	# 雾林里那处隐藏地点（北界灯龛）：和猎人营地遗址一个规矩——
+	# 只有真被发现后才画上纸面。**位置从节点读**，不抄一份坐标：
+	# 抄的那份迟早会跟场景里摆的对不上，而地图上会出现一个不存在的地方。
+	var niche := _find_location_trigger(&"fog_lamp_niche")
+	if niche != null and GameState.is_location_discovered(&"fog_lamp_niche"):
+		landmarks.append({
+			"id": &"fog_lamp_niche",
+			"name": niche.display_name if niche.display_name != "" else "北界灯龛",
+			"pos": Vector2(niche.global_position.x, niche.global_position.z),
+			"kind": "discovery",
+		})
+
 	# 生态区里的地点（雾林的地标）：位置**从地点节点读**，不抄一份坐标——
 	# 抄的那份迟早会跟表对不上，而地图上会出现一个不存在的地标。
 	landmarks.append_array(_region_site_landmarks())
 	return landmarks
+
+
+## 按 id 找场景里的地点触发器。地图要读它的位置与名字——
+## 「地图上的坐标」与「世界里的那处地方」必须是同一个数。
+func _find_location_trigger(location_id: StringName) -> LocationTrigger:
+	for node in get_tree().get_nodes_in_group(&"location_trigger"):
+		var trigger := node as LocationTrigger
+		if trigger != null and trigger.location_id == location_id:
+			return trigger
+	return null
 
 
 ## 已经发现的生态区地点。资源点不上图（采过就没了，不是地标）。
@@ -1641,6 +1664,19 @@ func _build_document_panel() -> void:
 	hint.add_theme_font_size_override("font_size", 11)
 	hint.add_theme_color_override("font_color", Color(0.7, 0.73, 0.7))
 	box.add_child(hint)
+
+
+## 发现一处地方：把那段话打开给玩家读。
+##
+## **发现文案以前是死的**：触发器一直带着 `discovery_text`，
+## 地点闸门也要求地标必须有它，但全仓库没有任何一处订阅 `location_discovered`——
+## 玩家走到地方只会看到一行区域名，那段话从来没出现过。
+## 「声明了但没接上」是最难自己发现的一类错：它看起来和「已经有了」一模一样。
+func _on_location_discovered(
+		_location_id: StringName, display_name: String, discovery_text: String) -> void:
+	show_notice("发现：%s" % display_name, 4.0)
+	if discovery_text.strip_edges() != "":
+		show_document(display_name, discovery_text)
 
 
 ## 显示一段文本。交互物与背包都通过 EventBus.document_opened 调到这里。

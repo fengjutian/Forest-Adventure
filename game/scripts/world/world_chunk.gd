@@ -470,6 +470,10 @@ func _is_excluded(position: Vector2) -> bool:
 		return true
 	if position.distance_to(STATION_CENTER) < STATION_CLEAR_RADIUS:
 		return true
+	# 作者摆的场所（石龛、柴棚……）自己登记的清林区。
+	# 不登记的话，一棵树会从屋顶中间长出来——而这不会有任何东西变红。
+	if _world != null and _world.in_clearance(position):
+		return true
 	if absf(position.x - _field.creek_center_x) < 4.2:
 		return true
 	if _distance_to_path(position) < PATH_HALF_WIDTH:
@@ -478,6 +482,8 @@ func _is_excluded(position: Vector2) -> bool:
 
 
 func _is_grass_excluded(position: Vector2) -> bool:
+	if _world != null and _world.in_clearance(position):
+		return true
 	if absf(position.x - _field.creek_center_x) < 3.0:
 		return true
 	if _distance_to_path(position) < PATH_HALF_WIDTH * 0.8:
