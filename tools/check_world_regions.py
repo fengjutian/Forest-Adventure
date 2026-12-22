@@ -59,6 +59,8 @@ PRESET_PATH = REPO_ROOT / "tools" / "forest_generator" / "presets" / "pine_valle
 SCENE_DIR = REPO_ROOT / "game" / "scenes"
 #: 音频分区表。区表的 audio_zone 指到这里的某个分区。
 ZONE_TABLE_PATH = REPO_ROOT / "game" / "resources" / "audio" / "zones" / "zones.json"
+#: 路线表。路线也有自己的门槛旗标（那条路自己还要满足的条件）。
+ROUTE_TABLE_PATH = REPO_ROOT / "game" / "resources" / "routes" / "routes.json"
 
 EXPECTED_SCHEMA = "world-regions/1"
 
@@ -570,14 +572,39 @@ def collect_device_flags(scene_dir: Path = SCENE_DIR) -> dict[str, list[str]]:
     return found
 
 
-def check_gates_closed(table: dict, scene_dir: Path = SCENE_DIR) -> list[str]:
-    """门槛旗标必须有装置能置上；装置置的旗标必须真被某个区用着。"""
+def collect_route_flags(route_table_path: Path = ROUTE_TABLE_PATH) -> set[str]:
+    """路线表里的门槛旗标。
+
+    **路线也有自己的门槛**（`docs/open-world-design.md` §2）：
+    区开着不代表每条路都开着。所以「装置置上了旗标却没人用」这条检查，
+    认的是「区或路线」两边。
+    """
+    flags: set[str] = set()
+    if not route_table_path.exists():
+        return flags
+    try:
+        parsed = json.loads(route_table_path.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return flags
+    for route in parsed.get("routes", []):
+        if isinstance(route, dict) and route.get("gate_flag"):
+            flags.add(str(route["gate_flag"]))
+    return flags
+
+
+def check_gates_closed(
+    table: dict,
+    scene_dir: Path = SCENE_DIR,
+    route_table_path: Path = ROUTE_TABLE_PATH,
+) -> list[str]:
+    """门槛旗标必须有装置能置上；装置置的旗标必须真被某个区或路线用着。"""
     errors: list[str] = []
     gate_flags = {
         str(r.get("gate_flag", ""))
         for r in table.get("regions", [])
         if isinstance(r, dict) and r.get("gate_flag")
     }
+    known_flags = gate_flags | collect_route_flags(route_table_path)
     device_flags = collect_device_flags(scene_dir)
 
     for flag in sorted(gate_flags):
@@ -588,9 +615,9 @@ def check_gates_closed(table: dict, scene_dir: Path = SCENE_DIR) -> list[str]:
             )
 
     for flag in sorted(device_flags):
-        if flag not in gate_flags:
+        if flag not in known_flags:
             errors.append(
-                f"装置会置上旗标 `{flag}`，但没有区把它当门槛用"
+                f"装置会置上旗标 `{flag}`，但没有区或路线把它当门槛用"
                 "（要么在区表里给它派上用场，要么把它删掉）"
             )
 

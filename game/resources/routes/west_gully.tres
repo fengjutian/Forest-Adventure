@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="RouteDefinition" format=3]
+
+[ext_resource type="Script" path="res://scripts/world/route_definition.gd" id="1_resource"]
+
+[resource]
+script = ExtResource("1_resource")
+id = &"west_gully"
+display_name = "西坡的碎石沟"
+region_id = &"fog_forest"
+gate_flag = &"west_gully_open"
+gate_message = "沟口的倒木横在路中间，徒手拖不动——得有根结实的绳子才拖得开。"
+points = PackedVector2Array(-196, -352, -205, -378, -211, -400, -217, -424, -225, -448)
+carve_depth = 2.6
+region_z_min = -512.0
+region_z_max = -400.0

@@ -30,6 +30,8 @@ signal region_blocked(region_id: StringName, message: String)
 @export var block_notice_interval: float = 2.0
 ## 提示停留时长（秒）。
 @export var notice_seconds: float = 4.0
+## 离关口多远之内才提示「这条路为什么走不通」（米）。
+@export var route_notice_radius: float = 12.0
 
 var _player: Player
 var _weather: WeatherController
@@ -44,6 +46,9 @@ var _announced: bool = false
 var _limit: float = 0.0
 var _limit_target: float = 0.0
 var _last_block_notice: float = -999.0
+## 路线门槛提示的最后一次时间。跟区块的提示分开算：
+## 两条提示的节奏不一样，混在一起会互相吞掉。
+var _last_route_notice: float = -999.0
 
 
 func _ready() -> void:
@@ -63,6 +68,7 @@ func _process(delta: float) -> void:
 	var region := RegionMap.region_at_z(_player.global_position.z)
 	if region != null and region != _current:
 		_enter_region(region)
+	_check_route_gate()
 	_update_limit(delta)
 
 
@@ -95,6 +101,35 @@ func _block(region: RegionDefinition) -> void:
 		_notice(region.gate_message)
 		region_blocked.emit(region.id, region.gate_message)
 		GameLog.info("生态区未开放", {"region": region.id})
+
+
+## 路线的门槛：玩家走近一条关着的路时，给一句为什么。
+##
+## **区的理由优先**：区还没开的时候，挡路的是区（岭上的装置没响），
+## 这时再说「倒木拖不动」是把两件事说反了。
+##
+## **只在关口附近才说**：走廊有一百米长，站在南头就说「倒木拖不动」太早。
+func _check_route_gate() -> void:
+	if _player == null:
+		return
+	var position := _player.global_position
+	var route := RouteMap.route_at(position.x, position.z)
+	if route == null or not route.is_gated():
+		return
+	var region := RouteMap.owner_of(route)
+	if region == null or not RegionGate.is_open(region):
+		return
+	if RouteGate.is_open(route):
+		return
+	var distance := Vector2(position.x, position.z).distance_to(route.gate_point())
+	if distance > route_notice_radius:
+		return
+	var now := Time.get_ticks_msec() / 1000.0
+	if now - _last_route_notice < block_notice_interval:
+		return
+	_last_route_notice = now
+	_notice(route.gate_message)
+	GameLog.info("路线未开放", {"route": route.id, "distance": distance})
 
 
 ## 能见度上限的过渡。
@@ -170,3 +205,12 @@ func current_region_open() -> bool:
 	if _current == null:
 		return true
 	return RegionGate.is_open(_current)
+
+
+## 测试用：把提示的节流清掉。
+##
+## 提示两秒内不重复（免得刷屏）。测试里连续要好几次提示时，
+## 节流会把后几条吞掉——那就量不到「这次提示说的是哪一条理由」。
+func reset_notice_throttle() -> void:
+	_last_block_notice = -999.0
+	_last_route_notice = -999.0

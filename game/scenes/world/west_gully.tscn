@@ -1,0 +1,52 @@
+[gd_scene load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/west_gully.gd" id="1_gully"]
+[ext_resource type="Script" path="res://scripts/world/west_gully_builder.gd" id="2_builder"]
+[ext_resource type="Script" path="res://scripts/interaction/device_interactable.gd" id="3_device"]
+[ext_resource type="Script" path="res://scripts/interaction/clue_interactable.gd" id="4_clue"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_winch"]
+size = Vector3(1.4, 1.2, 0.9)
+
+[node name="WestGully" type="Node3D"]
+script = ExtResource("1_gully")
+
+[node name="AuthoredProps" type="Node3D" parent="."]
+script = ExtResource("2_builder")
+
+[node name="Interactables" type="Node3D" parent="."]
+
+[node name="Winch" type="Node3D" parent="Interactables"]
+position = Vector3(2.2, 0, 3)
+script = ExtResource("3_device")
+stable_id = &"west_gully_winch"
+device_id = &"west_gully_winch"
+required_item_id = &"cord"
+required_amount = 1
+prompt_text = "用绳索拖开倒木"
+sets_world_flag = &"west_gully_open"
+build_visual = false
+
+[node name="Body" type="StaticBody3D" parent="Interactables/Winch"]
+metadata/arrow_surface = &"wood"
+collision_layer = 1
+collision_mask = 0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Interactables/Winch/Body"]
+position = Vector3(0, 0.6, 0)
+shape = SubResource("BoxShape3D_winch")
+
+[node name="Notice" type="Node3D" parent="Interactables"]
+position = Vector3(-2.6, 0, 2.2)
+script = ExtResource("4_clue")
+stable_id = &"west_gully_notice"
+title = "沟口的告示"
+prompt_text = "看沟口那块牌子"
+body = "西坡的碎石沟 —— 守林人的旧路
+
+沟口那根巨木是去年秋天风倒的，粗得两人合抱，徒手掰不动。
+
+绞盘还在，木头烂的绳子早没了。搓一根新的（干木两根就够），
+套上去，绞盘就能把它拖到沟边上去。
+
+拖开之后这条沟直通雾林深处，比绕岭隘口近得多。"

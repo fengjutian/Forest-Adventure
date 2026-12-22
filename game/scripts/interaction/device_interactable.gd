@@ -21,11 +21,18 @@ extends Interactable
 ## **旗标是世界事实**，不是任务状态：装置修好了就是修好了，
 ## 跟那条任务有没有被领走无关（docs/game-design.md §11 D2 的伏笔就是这么铺的）。
 @export var sets_world_flag: StringName = &""
+## 要不要自己画外观。关掉它 = 外观由作者摆件负责。
+##
+## **绞盘不是一只箱子**：沟口那台绞盘有自己画的架子，
+## 再让设备脚本画一个道具网格，地上就多出一堆木头。
+@export var build_visual: bool = true
 
 var _repaired: bool = false
 
 
 func _build_visual() -> void:
+	if not build_visual:
+		return
 	var mesh := PropKit.make_prop(prop_visual)
 	if mesh == null:
 		return

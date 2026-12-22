@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="RouteDefinition" format=3]
+
+[ext_resource type="Script" path="res://scripts/world/route_definition.gd" id="1_resource"]
+
+[resource]
+script = ExtResource("1_resource")
+id = &"ridge_pass"
+display_name = "岭隘口"
+region_id = &"fog_forest"
+points = PackedVector2Array(-30, -356, -30, -400, -33, -420)
+width = 14.0
+clear_radius = 5.0
+carve_width = 0.0
+region_z_min = -512.0
+region_z_max = -400.0

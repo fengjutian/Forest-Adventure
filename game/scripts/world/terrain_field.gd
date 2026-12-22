@@ -23,6 +23,19 @@ const DEFAULT_SIZE := 1024.0
 ## （`tools/check_world_regions.py` 查区表有没有缝）。
 const DEFAULT_VEGETATION_DENSITY := 0.72
 
+## 沟的收口长度（米）。沟的两头在这么长的一段里渐渐变浅，
+## 否则地形上会出现一个方形的坑。
+const CARVE_FADE_LENGTH := 16.0
+
+## 路线挖出来的地形要不要生效。
+##
+## **只给测量用**：地形有噪声，同一个点上「挖过的」与「没挖过的」高度
+## 差多少，光看两次采样是说不准的（噪声能差好几米）。
+## 把同一份高度场算两遍——一遍挖、一遍不挖——差值才是这条沟挖了多深。
+## 那是唯一不受噪声干扰的量法。
+## 平时永远是 true。
+@export var apply_route_carve: bool = true
+
 var world_seed: int = DEFAULT_SEED
 var world_size: float = DEFAULT_SIZE
 
@@ -137,7 +150,37 @@ func height_at(x: float, z: float) -> float:
 		)
 		h = lerpf(h, camp_height, t * t * (3.0 - 2.0 * t))
 
+	# 沿路线挖出来的地形：西坡的碎石沟（docs/open-world-design.md §2 的第二条路线）。
+	#
+	# **沟的走向来自路线表**（`res://resources/routes/routes.json`），这里只负责
+	# 按那份坐标把地面压下去——坐标只有一份，地形与清林宽度都从它推出来。
+	if apply_route_carve:
+		h -= _route_carve(x, z)
+
 	return h
+
+
+## 沿路线挖出来的深度（米）。没有要挖的路线时是 0。
+##
+## **两头要收口**：沟不能挖到头，否则地形上会出现一个方形的坑。
+## 断面是平滑的碗形：中间最深，往两边抬起来。
+func _route_carve(x: float, z: float) -> float:
+	var deepest := 0.0
+	var point := Vector2(x, z)
+	for route in RouteMap.all():
+		if route.carve_depth <= 0.0:
+			continue
+		var distance := route.distance_to(x, z)
+		if distance >= route.carve_width:
+			continue
+		var across := 1.0 - distance / route.carve_width
+		across = across * across * (3.0 - 2.0 * across)
+		var ends := point.distance_to(route.points[0])
+		ends = minf(ends, point.distance_to(route.points[route.points.size() - 1]))
+		var along := clampf(ends / CARVE_FADE_LENGTH, 0.0, 1.0)
+		along = along * along * (3.0 - 2.0 * along)
+		deepest = maxf(deepest, route.carve_depth * across * along)
+	return deepest
 
 
 ## 用中心差分求法线。step 与网格步长一致时，结果与网格法线一致。
