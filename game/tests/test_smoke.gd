@@ -100,6 +100,7 @@ func _ready() -> void:
 	await _test_fog_lanterns()
 	await _test_fog_lamp_niche()
 	await _test_wolf_den()
+	await _test_west_gully()
 	_test_clue_documents()
 	_test_death_loop()
 	await _test_side_quests()
@@ -1513,15 +1514,24 @@ func _test_enemy_perception() -> void:
 	# 「正前方 3 m」是不作数的：那个点可能正好在半坡上，
 	# 视线被地形挡住，林狼当然看不见（实测十轮里会红一轮）。
 	# 所以按林狼自己的视线判定去挑一个真的看得见的点（见 `_visible_spot`）。
-	var facing := -wolf.global_transform.basis.z
-	var spot := _visible_spot(wolf, facing)
-	_player.global_position = spot
-	_player.velocity = Vector3.ZERO
-	EnemyBase.los_ray_casts = 0
-	for i in 30:
-		await get_tree().physics_frame
+	#
+	# **重试三轮**：狼在巡逻，测试的这半秒里它会转身走位——
+	# 挑好的位置可能掉出它的视野角（70°）。这是时序，不是功能坏了，
+	# 所以每次重新挑一个「此刻确实看得见」的位置，而不是把断言改软。
+	var noticed := false
+	for attempt in range(3):
+		var facing := -wolf.global_transform.basis.z
+		var spot := _visible_spot(wolf, facing)
+		_player.global_position = spot
+		_player.velocity = Vector3.ZERO
+		EnemyBase.los_ray_casts = 0
+		for i in 30:
+			await get_tree().physics_frame
+		if wolf.state != start_state or wolf.is_threatening():
+			noticed = true
+			break
 
-	_assert(wolf.state != start_state or wolf.is_threatening(),
+	_assert(noticed,
 		"林狼发现靠近的玩家（状态 %s）" % wolf.state_name_text())
 	# 感知节流的回归护栏：30 帧 = 0.5 s，10 Hz 下每只敌人最多 5 次；
 	# 没节流时是 30 次/只。留一倍余量，仍能一眼看出退化成逐帧。
@@ -3721,6 +3731,165 @@ func _test_wolf_den() -> void:
 		await get_tree().process_frame
 
 
+## 西坡的碎石沟：通往雾林的**第二条路线**。
+##
+## 验的是这条路从表到世界是通的：
+## ① 路线表里雾林至少有两条路线（设计要求 §2：每个区至少两条）；
+## ② 沟真的挖进了地形（拿同一份高度场「挖」与「不挖」各算一遍，比差值——
+##    光看两次采样是说不准的，地形噪声能差好几米）；
+## ③ 倒木真的横在关口上，绞盘没有绳索就用不了；
+## ④ 绳索到手 → 绞盘拖开倒木 → 旗标置上 → 这条路由关变开；
+## ⑤ **理由的优先级**：区还没开时说区的（岭上的装置没响），
+##    区开了才说路的（倒木太粗）——两件事说反了，玩家会白折腾。
+func _test_west_gully() -> void:
+	var gully := get_tree().get_first_node_in_group(&"west_gully") as WestGully
+	_assert(gully != null, "世界里有西坡的碎石沟")
+	if gully == null:
+		return
+
+	var route := RouteMap.by_id(&"west_gully")
+	_assert(route != null, "路线表里有西坡的碎石沟")
+	if route == null:
+		return
+
+	# --- ① 雾林至少两条路线 ---
+	var fog_routes := RouteMap.routes_of(&"fog_forest")
+	_assert(fog_routes.size() >= 2,
+		"雾林至少有两条路线（实际 %d 条）" % fog_routes.size())
+
+	# --- ② 沟真的挖进了地形 ---
+	var world := _find_world()
+	var gate := route.gate_point()
+	if world != null and world.field != null:
+		# 同一份高度场算两遍：一遍挖、一遍不挖。
+		# 差值才是这条沟挖了多深——地形有噪声，
+		# 拿两次普通采样相减，差的是噪声不是沟。
+		var plain := TerrainField.new(world.field.world_seed, world.field.world_size)
+		plain.apply_route_carve = false
+		var carved := world.field.height_at(gate.x, gate.y)
+		var uncarved := plain.height_at(gate.x, gate.y)
+		_assert(carved < uncarved - 1.0,
+			"沟口真的挖下去了（挖过的 %.2f m，没挖的 %.2f m）" % [carved, uncarved])
+		_assert(absf(carved - gully.global_position.y) < 0.5,
+			"碎石沟贴在挖出来的地形上（沟 %.2f，地形 %.2f）" % [
+				gully.global_position.y, carved])
+
+	# --- 关口认得出是哪条路 ---
+	var found := RouteMap.route_at(gate.x, gate.y)
+	_assert(found != null and found.id == &"west_gully",
+		"关口落在碎石沟的走廊里（查到的是 %s）" % [
+			found.id if found != null else &"无"])
+
+	# --- ③ 倒木与绞盘 ---
+	var jam := gully.props.get_node_or_null("LogJam") as Node3D
+	_assert(jam != null, "沟口有挡路的倒木")
+
+	# 背包里的绳索先清掉：这条用例要验「没有绳索时拖不动」。
+	# （前面的制作用例搓过绳索，背包里是有的。）
+	var cord_before := _inventory.count_item(&"cord")
+	while _inventory.count_item(&"cord") > 0:
+		_inventory.remove_item(&"cord", 1)
+
+	var winch := _find_interactable_by_id(&"west_gully_winch") as DeviceInteractable
+	_assert(winch != null, "沟口有一台绞盘")
+	if winch == null:
+		return
+	_assert(winch.required_item_id == &"cord", "绞盘要的是绳索")
+
+	# --- ⑤ 理由的优先级（先把两个旗标都还原成「没开」）---
+	var region_was_open := GameState.get_flag(&"fog_forest_open", false)
+	var route_was_open := GameState.get_flag(&"west_gully_open", false)
+	GameState.set_flag(&"fog_forest_open", false)
+	GameState.set_flag(&"west_gully_open", false)
+	var saved_position := _player.global_position
+	var hud := _main.get_node_or_null("UI") as HUD
+	var region_system := get_tree().get_first_node_in_group(&"region_system") as RegionSystem
+
+	# 站在关口南侧（松木林那一边），离关口几米。
+	_player.global_position = Vector3(gate.x, world.height_at(gate.x, gate.y + 3.0), gate.y + 3.0)
+	for _i in range(4):
+		await get_tree().process_frame
+	if hud != null:
+		_assert(not hud.get_notice_text().contains(route.gate_message),
+			"区还没开时不提路的理由（现在提示的是「%s」）" % hud.get_notice_text())
+
+	# 往北撞边界：这次该说区的理由。
+	#
+	# **提示有两秒的节流**：上一条提示还挂着的时候再来一条，会被节流吞掉，
+	# 于是量到的还是上一次的文字——「区没开时说的是区的理由」就会量到狼窝那条。
+	# 测试要量「这次说的是哪一条理由」，先把节流清掉。
+	if region_system != null:
+		region_system.reset_notice_throttle()
+	_player.global_position = Vector3(gate.x, world.height_at(gate.x, gate.y - 3.0), gate.y - 3.0)
+	for _i in range(6):
+		await get_tree().process_frame
+	if hud != null:
+		var region_message := RegionMap.by_id(&"fog_forest").gate_message
+		_assert(hud.get_notice_text().contains(region_message),
+			"区没开时说的是区的理由（现在提示的是「%s」）" % hud.get_notice_text())
+		_assert(_player.global_position.z > gate.y - 3.0,
+			"区没开时被挡在边界外")
+
+	# --- ④ 区开了、路还关着：这才是路的理由该出场的时候 ---
+	#
+	# **这一步必须排在用绞盘之前**：绞盘一用，旗标置上，路就开了，
+	# 「路还关着」这个前提没了，`RouteGate.is_open` 直接返回 true，
+	# 后面的断言就再也量不到路的理由了。
+	GameState.set_flag(&"fog_forest_open", true)
+	_player.global_position = Vector3(gate.x, world.height_at(gate.x, gate.y + 3.0), gate.y + 3.0)
+	if region_system != null:
+		region_system.reset_notice_throttle()
+	for _i in range(6):
+		await get_tree().process_frame
+	if hud != null:
+		_assert(hud.get_notice_text().contains(route.gate_message),
+			"区开了、路还关着时说的是路的理由（现在提示的是「%s」）" % hud.get_notice_text())
+
+	# --- ③ 没有绳索：绞盘用不了 ---
+	var prompt := winch.get_prompt(_player)
+	_assert(prompt.contains("绳索"),
+		"绞盘的提示里说缺什么（实际「%s」）" % prompt)
+	winch.interact(_player)
+	_assert(not GameState.get_flag(&"west_gully_open"),
+		"没有绳索时绞盘拖不动倒木")
+	if jam != null:
+		_assert(_collision_enabled(jam), "没有绳索时倒木还挡在路上")
+
+	# --- ④ 有绳索：拖开 ---
+	_inventory.add_item(&"cord", 1)
+	winch.interact(_player)
+	_assert(GameState.get_flag(&"west_gully_open"),
+		"拖开倒木后旗标置上（世界事实，进存档）")
+	_assert(_inventory.count_item(&"cord") == 0, "绳索被绞盘吃掉了")
+	_assert(RouteGate.is_open(route), "这条路线现在开着")
+	await get_tree().process_frame
+	if jam != null:
+		_assert(not _collision_enabled(jam), "倒木被挪开了（碰撞也关掉了）")
+
+	# 旗标进存档。
+	var flags: Variant = GameState.to_dict().get("world_flags", {})
+	_assert(flags is Dictionary and (flags as Dictionary).has(&"west_gully_open"),
+		"拖开倒木的旗标进了存档")
+
+	# --- 复原现场 ---
+	_player.global_position = saved_position
+	GameState.set_flag(&"fog_forest_open", region_was_open)
+	GameState.set_flag(&"west_gully_open", route_was_open)
+	if cord_before > 0:
+		_inventory.add_item(&"cord", cord_before)
+
+
+## 这个节点（或它的后代）里有没有还开着的碰撞体。
+func _collision_enabled(node: Node) -> bool:
+	for child in node.get_children():
+		if child is CollisionObject3D:
+			if (child as CollisionObject3D).collision_layer != 0:
+				return true
+		if _collision_enabled(child):
+			return true
+	return false
+
+
 ## 敌人状态入档：作者摆的敌人死了就是死了，读档不复活。
 ##
 ## 规格出处：docs/vertical-slice-completion.md §4「读档后不复活」、
@@ -4928,6 +5097,18 @@ func _test_world_event_table() -> void:
 	EventBus.weather_changed.emit(&"rain")
 	_assert(manager.conditions_met_for(&"fog_creep"),
 		"夜间 + 下雨 → 满足雾提前的条件")
+
+	# **先把可能早就自己开始的事件收掉**：
+	# 「夜间 + 下雨」这套条件在整份用例跑的过程中随时成立，
+	# 事件可能早就自动开始、把雾压到了 dense_end（55 m）。
+	# 那时量到的 before 就是 55，再等 60 帧也不会更浓——
+	# 断言「下降」量到的不是下降，是噪声。
+	# 所以先强制收事件、把雾放回基准，再从基准量 before。
+	var weather := get_tree().get_first_node_in_group(&"weather_controller") as WeatherController
+	manager.force_end(&"fog_creep")
+	if weather != null:
+		weather.set_event_target(-1.0)
+	await get_tree().process_frame
 
 	manager.force_start(&"fog_creep")
 	await get_tree().process_frame
