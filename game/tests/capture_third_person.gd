@@ -44,13 +44,40 @@ func _ready() -> void:
 	# 材质特写：把弹簧臂临时收到 2.4 m，并转到 3/4 侧后方——
 	# 正后方看不出粗糙度差异，得让阳光在皮革护腕和布斗篷上打出不同的高光。
 	var spring := _player.get_node_or_null("CameraPivot/SpringArm3D") as SpringArm3D
-	if spring != null:
+	# 第三人称的相机枢轴是角色的**子节点**：转角色只会让相机跟着绕，
+	# 永远拍不到正面。要拍正面得转枢轴（枢轴的 Y 没人管，转了不会被覆盖）。
+	var pivot := _player.get_node_or_null("CameraPivot") as Node3D
+	if spring != null and pivot != null:
+		# 过肩偏移会把相机推离角色轴线：正面与特写要正对角色才看得清细节，
+		# 所以这几张临时把偏移清零。
+		var shoulder_x := spring.position.x
+		spring.position.x = 0.0
 		spring.spring_length = 2.4
 		_player.rotation.y = deg_to_rad(38.0)
 		for i in 12:
 			await get_tree().process_frame
 		await _capture("tp_closeup.png")
+
+		# 正面：兜帽的开脸、鼻子、腰带扣这些细节只能从这边验收。
+		_player.rotation.y = 0.0
+		pivot.rotation.y = PI + deg_to_rad(30.0)
+		for i in 12:
+			await get_tree().process_frame
+		await _capture("tp_front.png")
+
+		# 头部特写：弹簧臂的碰撞形状会顶到角色身上，把相机挤到别处
+		# （拍出来是一片树林），所以这一张临时关掉碰撞。
+		var spring_mask := spring.collision_mask
+		spring.collision_mask = 0
+		spring.spring_length = 0.95
+		for i in 12:
+			await get_tree().process_frame
+		await _capture("tp_head.png")
+		spring.collision_mask = spring_mask
+
 		spring.spring_length = 3.0
+		spring.position.x = shoulder_x
+		pivot.rotation.y = 0.0
 		_player.rotation.y = 0.0
 		for i in 8:
 			await get_tree().process_frame

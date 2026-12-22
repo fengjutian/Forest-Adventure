@@ -3,7 +3,7 @@
 跑法：python -m pytest tools -q
 
 这里的重点不是「图好不好看」，而是：
-1. 三张图都能生成、尺寸正确；
+1. 四张图都能生成、尺寸正确；
 2. 同一个 seed 逐字节一致（否则每次跑管线，角色外观都会变）；
 3. 换 seed 会变（防止 seed 根本没接进随机源）。
 """
@@ -19,14 +19,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import gen_character_textures as gen  # noqa: E402
 
-TILES = ("cloth", "leather", "skin")
+TILES = ("cloth", "leather", "skin", "metal")
 
 
 def _run(out: Path, size: int = 128, seed: int = 41721) -> int:
     return gen.main(["--out", str(out), "--size", str(size), "--seed", str(seed)])
 
 
-def test_generates_three_tiles(tmp_path: Path) -> None:
+def test_generates_four_tiles(tmp_path: Path) -> None:
     assert _run(tmp_path) == 0
     for name in TILES:
         path = tmp_path / f"char_{name}.png"
