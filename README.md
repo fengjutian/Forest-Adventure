@@ -81,6 +81,15 @@
 - **区域门槛用世界旗标，不用任务状态**：装置修好了就是修好了，跟那条任务有没有被领走无关；
   旗标进存档，读档回来雾林还是开着的。门槛的反馈分三层——
   远处的倒木路障、可交互的《岭口告示》、撞上边界时 HUD 上的一行理由（不是一堵透明墙）
+- **雾林有第二条路：西坡的碎石沟**：设计稿 §2 要求「每个区至少两条连接相邻区域的路线」，
+  这一格从写下起就一直空着。现在西坡上多了一条**真的挖进山体**的乱石沟（x ≈ −211，深 2.6 m），
+  沟口横着一根风倒的巨木——绞盘还在、绳子早烂了，**要搓一根绳索（木材 ×2）**才拖得开。
+  拖开后旗标 `west_gully_open` 置上（进存档），倒木被挪到沟壁、重新贴地、关掉碰撞——
+  否则看起来通了，其实还是撞在木头前面。
+  路线写在 `game/resources/routes/routes.json`（唯一事实源）→ 生成器产出 `.tres` → 运行时读；
+  文件级 / 资源级 / 运行时三道闸门都盯着它，其中一道专门守着
+  「**每个区至少两条路线**」，另一道守着「路线的中线必须真的穿过区边界」。
+  见 [`docs/world-regions.md`](./docs/world-regions.md) §10.10
 - **雾林有专属声景**：设计稿 §5.1 写的「浓雾、**异常声响**」，声响这一半现在是真实的。
   区表里的 `audio_zone` 字段把「雾林」与一套音频分区绑在一起，
   玩家的区一变（`EventBus.region_changed`）就换声景：底噪压着全局层（雾把高频吃掉，只剩低频在动），
@@ -593,6 +602,13 @@ python tools\check_world_regions.py
 python tools\check_region_sites.py
 & $env:GODOT_EXE --headless --path game --script res://tools/validate_region_sites.gd
 
+# 路线：改了 routes.json 之后重跑生成器（.tres 是生成物，直接改会被覆盖）
+& $env:GODOT_EXE --headless --path game --script res://tools/build_routes.gd
+
+# 路线：两道校验（文件级 / 资源级）
+python tools\check_routes.py
+& $env:GODOT_EXE --headless --path game --script res://tools/validate_routes.gd
+
 # 任务链：主线与支线的形状、目标可解析性
 python tools\check_mainline_alignment.py
 ```
@@ -762,6 +778,16 @@ M3-2 把 `pine_0` 一个资产走通全链路，并把 [`docs/forest-pipeline-sp
 > 据点带 `item_id`、资源点带 `rest_prompt` 都是写错了。
 > **新增一种 kind 的规矩**：要有确实不同的行为、要有显式必填字段、
 > 要把互斥关系写进闸门——三样齐了才算数。
+>
+> **路线**（[`docs/world-regions.md`](./docs/world-regions.md) §10.10）也是这套范式，
+> 而且是**第三条事实源**：区表说「这一区是什么」，地点表说「这一区里有哪些地方」，
+> 路线表说「这一区有哪些入口」。`routes.json` → 生成器 → `.tres` → `RouteMap`，
+> 文件级 `tools/check_routes.py` 与资源级 `game/tools/validate_routes.gd` 读同一份表。
+> 这道闸门额外守着两条设计要求：**每个区至少两条连接相邻区域的路线**
+> （少一条就报错，而不是等人想起来），以及**路线的中线必须真的穿过区边界**
+> ——不穿过的路连着谁？它会静静待在错的地方。
+> **坐标只有这一份**：走廊中线写在表里，地形挖多深、清林多宽全由它推出来。
+> 别处再抄一份坐标，那份迟早跟表里对不上，而且对不上时没人会发现。
 >
 > **安全据点带出一条「世界事实」**：歇脚会记下**检查点**
 > （`GameState.last_camp`，存的是据点 id 而不是坐标），
