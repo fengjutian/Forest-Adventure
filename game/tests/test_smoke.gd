@@ -103,6 +103,10 @@ func _ready() -> void:
 	# 不等的话它会在 teardown 之后才恢复——那时节点已经被释放，
 	# 断言会变成「对已释放对象调用方法」的脚本报错，而不是一条检查。
 	await _test_world_event_table()
+	# **必须 await**：这条用例里有 await（存档/读档要等帧），
+	# 不等的话它会在 teardown 之后才恢复——那时节点已经被释放，
+	# 报错是「对已释放对象调用方法」而不是一条检查。
+	await _test_enemy_persistence()
 
 	_finish()
 
@@ -3710,6 +3714,144 @@ func _test_wolf_den() -> void:
 		_assert(reloaded.cache_enabled(), "读档回来补给箱是开着的")
 		reloaded.queue_free()
 		await get_tree().process_frame
+
+
+## 敌人状态入档：作者摆的敌人死了就是死了，读档不复活。
+##
+## 规格出处：docs/vertical-slice-completion.md §4「读档后不复活」、
+## docs/combat-and-progression.md §4「存档加载后已击败的关键敌人状态正确」。
+##
+## 这条用例盯的是**三条各走各的路**，少验一条就会出现「看起来正常、
+## 其实没验」的情况：
+##   1. **写**：死掉的敌人把稳定 ID 记进存档，存档文件里查得到；
+##   2. **读（全场覆盖）**：世界先建好、存档之后才读 → 存档里死了的敌人
+##      被盖成死的。这对应真实场景——**玩家从主菜单读档**：世界的敌人在建场时
+##      就已经在了，那时存档还没读，它们的 `_ready` 里读不到任何东西；
+##   3. **读（迟到的敌人）**：读档**之后**才出现在世界里的敌人
+##      （新建的据点节点、重新生成的区块），在自己的 `_ready` 里把状态捡回来。
+##
+## 外加三条反向的：
+##   - 刷怪器临时刷出来的狼**不入档**（它们的 ID 跨会话不可复现）；
+##   - 场上活着的敌人**不会**因为读档变成死的；
+##   - 已经捡走的掉落**不会**因为读档重新出现（否则物品凭空多出来）。
+func _test_enemy_persistence() -> void:
+	# --- 反向：稳定 ID 不能撞号 ---
+	# 两只狼共用一个存档键时，一只死了另一只也跟着「死」，
+	# 读档回来场上就没狼了——而且没有任何报错会响。
+	var seen := {}
+	for node in get_tree().get_nodes_in_group(&"enemy"):
+		var enemy := node as EnemyBase
+		if enemy == null or enemy.stable_id == &"":
+			continue
+		_assert(not seen.has(enemy.stable_id),
+			"敌人的稳定 ID 不重复（%s）" % enemy.stable_id)
+		seen[enemy.stable_id] = true
+
+	# --- 反向：刷怪器刷出来的狼不入档 ---
+	var spawner := get_tree().get_first_node_in_group(&"region_threat_spawner") as RegionThreatSpawner
+	_assert(spawner != null, "区域威胁刷怪器已加载")
+	var fog_forest := RegionMap.by_id(&"fog_forest")
+	if spawner != null and fog_forest != null:
+		spawner.call("_spawn", fog_forest, _player.global_position)
+		for node in get_tree().get_nodes_in_group(&"region_spawned_enemy"):
+			var spawned := node as EnemyBase
+			if spawned == null:
+				continue
+			_assert(not spawned.persistent,
+				"刷怪器刷出来的狼不入档（%s）" % spawned.stable_id)
+			_assert(spawned.stable_id != &"",
+				"刷出来的狼有自己的稳定 ID（%s）" % spawned.stable_id)
+			# 刷出来的狼死了也不进存档：它的 ID 跨会话不可复现，
+			# 记进去只会让读档回来时「碰巧同号」的那只替它挨刀。
+			var spawned_id := spawned.stable_id
+			spawned.apply_damage(99999.0)
+			await get_tree().process_frame
+			_assert(not GameState.changed_objects.has(spawned_id),
+				"刷出来的狼死了也不进存档（%s）" % spawned_id)
+			spawned.queue_free()
+			await get_tree().process_frame
+
+	var scene := load("res://scenes/enemies/wolf.tscn") as PackedScene
+	_assert(scene != null, "林狼场景可加载")
+	if scene == null:
+		return
+
+	# --- 写：死掉的敌人把稳定 ID 记进存档 ---
+	var wolf := scene.instantiate() as EnemyBase
+	wolf.stable_id = &"smoke_persist_wolf"
+	add_child(wolf)
+	await get_tree().process_frame
+	_assert(wolf.is_alive(), "自己的狼一开始是活的")
+
+	wolf.apply_damage(99999.0)
+	await get_tree().process_frame
+	_assert(not wolf.is_alive(), "狼被击杀")
+	_assert(GameState.changed_objects.has(&"smoke_persist_wolf"),
+		"死掉的敌人把稳定 ID 记进存档")
+
+	# 掉落也在世界里（它也有自己的稳定 ID）
+	var drop := _find_pickup(&"smoke_persist_wolf_drop_ration")
+	_assert(drop != null, "死掉的敌人留下掉落")
+	if drop != null:
+		drop.queue_free()
+		await get_tree().process_frame
+
+	_assert(SaveManager.save_game(0), "存档写入成功")
+
+	# 存档文件里真的查得到这一条（不是只在内存里有）
+	var text := FileAccess.get_file_as_string("user://saves/slot_0.json")
+	var parsed: Variant = JSON.parse_string(text)
+	if parsed is Dictionary:
+		var saved_changed: Dictionary = (parsed as Dictionary).get("changed_objects", {})
+		_assert(saved_changed.has("smoke_persist_wolf"),
+			"存档文件里记着死掉的敌人（用稳定 ID 当键）")
+
+	# --- 读（迟到的敌人）：读档之前才出现的敌人 ---
+	#
+	# 这里先把内存里的状态清空，模拟「刚启动、存档还没读」：
+	# 此时再出现的敌人读不到任何东西，只能是活的。
+	GameState.changed_objects.clear()
+	var late := scene.instantiate() as EnemyBase
+	late.stable_id = &"smoke_persist_wolf"
+	add_child(late)
+	await get_tree().process_frame
+	_assert(late.is_alive(),
+		"存档还没读时出现的敌人是活的（它读不到任何状态）")
+
+	# --- 读（全场覆盖）：读档那一刻，存档里的状态盖回全场 ---
+	_assert(SaveManager.load_game(0), "读档成功")
+	await get_tree().process_frame
+	_assert(not late.is_alive(),
+		"读档后死掉的敌人被盖成死的（不会复活）")
+	_assert(GameState.changed_objects.has(&"smoke_persist_wolf"),
+		"读档后存档里的敌人记录回来了")
+
+	# 没捡走的掉落重新出现（它还在世界里，只是换了个世界）
+	var restored_drop := _find_pickup(&"smoke_persist_wolf_drop_ration")
+	_assert(restored_drop != null, "读档后没捡走的掉落重新出现")
+
+	# --- 反向：捡走过的掉落不再出现（否则物品凭空多出来） ---
+	if restored_drop != null:
+		restored_drop.interact(_player)
+		await get_tree().process_frame
+		restored_drop.queue_free()
+		await get_tree().process_frame
+		_assert(SaveManager.save_game(0), "再次存档写入成功")
+		_assert(SaveManager.load_game(0), "再次读档成功")
+		await get_tree().process_frame
+		_assert(_find_pickup(&"smoke_persist_wolf_drop_ration") == null,
+			"读档后已经捡走的掉落不再出现（物品不会凭空多出来）")
+
+	# --- 反向：活着的敌人不会因为读档变成死的 ---
+	var alive_wolf := _find_enemy(&"wolf_02")
+	if alive_wolf != null:
+		_assert(alive_wolf.is_alive(),
+			"没被杀过的敌人读档后还是活的（存档里没有它的记录）")
+
+	late.queue_free()
+	wolf.queue_free()
+	await get_tree().process_frame
+	await get_tree().process_frame
 
 
 ## 把玩家挪到某处并等区域系统自己判出来。测试里「走真实路径」的那一步。

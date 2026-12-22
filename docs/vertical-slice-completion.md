@@ -441,7 +441,9 @@ signal weather_changed(new_weather: StringName)
 - 普通部位命中 3 次后出现弱点提示；此后背面结晶命中伤害为普通伤害的 2 倍。
 - 正面命中结晶**不算**弱点。
 - 守护者离开岗位 20 m 后返回涌泉，不会追到营地。
-- 击败后掉落 `anomaly_core` ×1 与 `first_aid` ×1，且**读档后不复活**。
+- 击败后掉落 `anomaly_core` ×1 与 `first_aid` ×1，且**读档后不复活**
+  （已实现，见 [`combat-and-progression.md`](./combat-and-progression.md)
+  §4「存档：敌人的死是世界事实」）。
 
 ### 世界事件
 

@@ -141,6 +141,11 @@ func _spawn(region: RegionDefinition, player_position: Vector3) -> void:
 
 	_serial += 1
 	enemy.stable_id = StringName("%s_enemy_%02d" % [region.id, _serial])
+	# **刷出来的狼不进存档**。它们的稳定 ID 是会话内计数派生的
+	# （`fog_forest_enemy_07`），跨会话根本不可复现：记进存档只会让读档回来时
+	# 「碰巧同号」的那只野狼替它挨刀，而真正死掉的那只照样复活。
+	# 作者摆的敌人才入档——那些的稳定 ID 是场景里写死的。
+	enemy.persistent = false
 
 	# 环上取一个点：角度随机，距离在 40～70 m 之间。
 	var angle := randf() * TAU

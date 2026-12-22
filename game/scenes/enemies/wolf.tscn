@@ -10,7 +10,11 @@ height = 1.15
 collision_layer = 8
 collision_mask = 1
 script = ExtResource("1_wolf")
-stable_id = &"wolf_01"
+; 稳定 ID **故意留空**：这是通用敌人场景，被营地、狼窝、威胁刷怪器共用。
+; 在这里写死一个 ID（原来写的是 wolf_01）等于给所有继承它的实例发同一个号——
+; 两只狼共用一个存档键，一只死了另一只跟着「死」，读档回来就没狼了。
+; 用它的地方各自写死自己的 ID；空 ID 的敌人不入档。
+stable_id = &""
 display_name = "林狼"
 max_health = 55.0
 sight_range = 24.0

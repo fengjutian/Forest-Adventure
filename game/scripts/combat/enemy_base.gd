@@ -36,6 +36,20 @@ const GRAVITY: float = 9.8
 @export_group("身份")
 ## 稳定 ID。存档键必须使用稳定 ID，不能使用运行时实例 ID。
 @export var stable_id: StringName = &""
+## 这只敌人**进不进存档**。
+##
+## 作者摆的敌人（场景里写死了稳定 ID）进存档：死了就是死了，读档不复活
+## （docs/vertical-slice-completion.md §4「读档后不复活」、
+## docs/combat-and-progression.md §4「存档加载后已击败的关键敌人状态正确」——
+## 这两条规格一直都在，代码里一直没做）。
+##
+## 威胁刷怪器临时刷出来的**不进**：它们的稳定 ID 是会话内计数派生的
+## （`fog_forest_enemy_07`），跨会话根本不可复现——记进存档只会让读档回来时
+## 「碰巧同号」的那只野狼替它挨刀，而真正死掉的那只照样复活。
+##
+## **稳定 ID 为空的敌人一律不入档**（没有键可写）。
+## 这两条是显式声明，不是从 ID 的形状猜出来的。
+@export var persistent: bool = true
 @export var display_name: String = "野兽"
 
 @export_group("属性")
@@ -119,6 +133,11 @@ var _hits_taken: int = 0
 var _weak_point_unlocked: bool = false
 ## 距离下一次感知采样还有多久（秒）。
 var _perception_timer: float = 0.0
+## 这一只正在被「早就死了」的方式弄死（读档恢复、据点被清）。
+##
+## 那种情况下它可能正在装配子节点（`_ready` 里就被恢复成死的），
+## 父节点正忙——掉落要延后一帧入树，见 `_spawn_drops()`。
+var _silent_death: bool = false
 
 
 func _ready() -> void:
@@ -135,6 +154,8 @@ func _ready() -> void:
 	if _terrain != null and _terrain.has_method("height_at"):
 		_home.y = float(_terrain.call("height_at", _home.x, _home.z))
 	_build_visual()
+	# 读档之后才出现在世界里的敌人，在这里把存档里的状态捡回来。
+	_restore_from_save()
 
 
 ## 子类覆盖：构建外观。
@@ -466,6 +487,7 @@ func _die() -> void:
 	set_physics_process(false)
 	_play_voice(death_sfx_id())
 	_on_death()
+	_save_state()
 	died.emit(self)
 
 
@@ -491,9 +513,16 @@ func _spawn_drops() -> void:
 		if item_id == &"" or amount <= 0:
 			continue
 
+		var pickup_id := StringName("%s_drop_%s" % [stable_id, item_id])
+		# **已经捡走的不再出现**。这一条在读档恢复时才会真的生效：
+		# 敌人死了 → 掉落生成 → 玩家捡走 → 存档 → 读档 →
+		# 敌人被恢复成死的 → 掉落重新生成一次；不跳过就会多出一份。
+		if _drop_already_taken(pickup_id):
+			continue
+
 		var pickup := PickupInteractable.new()
 		pickup.name = "Drop_%s" % item_id
-		pickup.stable_id = StringName("%s_drop_%s" % [stable_id, item_id])
+		pickup.stable_id = pickup_id
 		pickup.item_id = item_id
 		pickup.amount = amount
 		pickup.prompt_text = "拾取"
@@ -512,7 +541,25 @@ func _spawn_drops() -> void:
 
 		pickup.position = global_position + Vector3(
 			_rng.randf_range(-0.4, 0.4), 0.15, _rng.randf_range(-0.4, 0.4))
-		parent.add_child(pickup)
+		# **「早就死了」的那种死亡，掉落要延后一帧入树**：
+		# 读档之后才出现的敌人是在自己的 `_ready` 里被恢复成死的，
+		# 那时父节点正在装配子节点，直接 add 会失败——掉落就凭空丢了，
+		# 那个没入树的节点还会一直泄漏到退出。
+		# 正常死亡（敌人早就在树上）不受影响，仍然同步入树。
+		if _silent_death:
+			parent.add_child.call_deferred(pickup)
+		else:
+			parent.add_child(pickup)
+
+
+## 这个掉落是不是已经被捡走了。
+##
+## 读的是 `GameState.changed_objects`——拾取物只有一种改动：被拾取。
+func _drop_already_taken(pickup_id: StringName) -> bool:
+	var saved: Variant = GameState.changed_objects.get(pickup_id, null)
+	if typeof(saved) != TYPE_DICTIONARY:
+		return false
+	return bool((saved as Dictionary).get("collected", false))
 
 
 func _update_flash(delta: float) -> void:
@@ -615,6 +662,21 @@ func _perform_attack() -> void:
 
 
 # ------------------------------------------------------------------ 存档
+#
+# **规则**：作者摆的敌人死了就是死了，读档不复活。
+#
+# 存档键是稳定 ID（`GameState.changed_objects`），与交互物同一套机制。
+# 两条恢复路径：
+#   - 读档那一刻把存档里的状态盖回全场（`Main._apply_changed_objects`）；
+#   - 读档**之后**才出现在世界里的敌人，在自己的 `_ready` 里补上
+#     （新建的据点节点、重新生成的区块——它们错过了那一次全场覆盖）。
+#
+# **读档不是时光机**：它是「把存档里的状态盖在当前世界上」，
+# 不是「回到存档那一刻」。所以存档之后才发生的事不会被撤销——
+# 这与交互物的语义一致（捡走的东西不会因为读档回到背包里）。
+#
+# 规格出处：docs/vertical-slice-completion.md §4「读档后不复活」、
+# docs/combat-and-progression.md §4「存档加载后已击败的关键敌人状态正确」。
 
 ## 需要持久化的状态。已击败的敌人通过稳定 ID 记录。
 func get_persistent_state() -> Dictionary:
@@ -625,13 +687,53 @@ func get_persistent_state() -> Dictionary:
 	}
 
 
+## 把「这只敌人已经死了」记进存档。
+##
+## **只在死亡时写**：活着的敌人不需要入档（它自己会战斗），
+## 而半血的敌人入档会让玩家拿读档回血。
+func _save_state() -> void:
+	if not persistent or stable_id == &"":
+		return
+	GameState.mark_changed(stable_id, get_persistent_state())
+	GameLog.info("敌人状态已入档", {"enemy": stable_id})
+
+
+## 读档之后才出现在世界里的敌人：自己把存档里的状态捡回来。
+func _restore_from_save() -> void:
+	if not persistent or stable_id == &"":
+		return
+	var saved: Variant = GameState.changed_objects.get(stable_id, null)
+	if typeof(saved) != TYPE_DICTIONARY:
+		return
+	apply_persistent_state(saved as Dictionary)
+
+
 func apply_persistent_state(state_data: Dictionary) -> void:
 	if state_data.is_empty():
+		return
+	# **已经按存档处理过了就别再来一遍**：`_on_death()` 会生成掉落，
+	# 跑两次就会让世界里出现两份掉落（拾取物只发一次 → 物品凭空多出来）。
+	if state == State.DEAD:
 		return
 	_health = float(state_data.get("health", _health))
 	_weak_point_unlocked = bool(state_data.get("weak_point_unlocked", false))
 	health_changed.emit(_health, max_health)
 	if not bool(state_data.get("alive", true)):
-		_set_state(State.DEAD)
-		_on_death()
-		set_physics_process(false)
+		mark_dead()
+
+
+## 把这只敌人弄死：尸体留在原地，掉落按「有没有被捡走」重新出现。
+##
+## **不播死亡音效、也不发 `died`**：那是「刚刚死」的时刻，
+## 而这里记的是「早就死了」——读档恢复、据点被清都是这一种。
+## 据点那种「这一处被清」的反馈由据点自己的世界旗标负责
+## （docs/world-regions.md §10.9）。
+func mark_dead() -> void:
+	if state == State.DEAD:
+		return
+	_set_state(State.DEAD)
+	_silent_death = true
+	_on_death()
+	_silent_death = false
+	set_physics_process(false)
+	_save_state()

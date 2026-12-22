@@ -12,11 +12,13 @@ extends Node3D
 ##    （据点自己在 `enemy_outpost` 组里回答「清没清」「哪一区」）；
 ## 4. 旗标与补给箱的状态都进存档：读档回来狼窝还是清的。
 ##
-## **为什么不靠敌人自己的存档**：敌人的状态（`get_persistent_state`）
-## 目前没有人调用——作者摆的敌人读档后会复活（见
-## `docs/performance-and-stability.md` 的已知问题）。据点是**世界事实**，
-## 它自己记着「清过了」，读档时把自己窝里的狼收掉，
-## 而不是指望敌人各自记住自己死过。
+## **敌人的死由敌人自己入档**（`EnemyBase` 的稳定 ID，见
+## `docs/vertical-slice-completion.md` §4「读档后不复活」）：
+## 据点是**世界事实**，它自己记着「清过了」，读档时把窝收拾干净——
+## 补给箱打开、这一区不再多刷怪。
+## 旧存档里只有旗标、没有每只狼的记录（敌人状态是从这一版才入档的），
+## 所以这里也会顺手把还活着的狼按同一条路径弄死：
+## 不然会出现「据点说清了，窝里却站着三只狼」这种自相矛盾的局面。
 ##
 ## **发现文案是空的**（`LocationTrigger.discovery_text` 故意留空）：
 ## 这是战斗地点。阅读界面会在 13 m 处弹出来，而狼的视距是 24 m——
@@ -78,6 +80,11 @@ func _ready() -> void:
 		_apply_cleared()
 	else:
 		_set_cache_enabled(false)
+
+	# 存档是在**运行中**读的（死亡界面按 L、快捷读档）：读档那一刻窝里的狼
+	# 已经由敌人自己的存档恢复过了，但据点自己的状态（补给箱开没开、
+	# 这一处算不算被清）还得跟着回到存档那一刻。
+	EventBus.game_loaded.connect(_on_game_loaded)
 
 	GameLog.info("雾里的狼窝就绪", {
 		"position": global_position, "wolves": _pack.size(), "cleared": _cleared,
@@ -142,14 +149,25 @@ func _clear() -> void:
 
 ## 读档回来时把「已清理」落到世界里：狼收掉、补给箱打开。
 ##
-## **不调用 `_die()`**：那会重新跑一遍死亡表现与掉落。
+## **狼走敌人自己的那条路径**（`mark_dead`）：不播死亡音效、不发 `died`，
+## 但会把「这只狼死了」记进存档——旧存档里只有旗标、没有每只狼的记录，
+## 不顺手写上，下一次读档又得靠旗标猜。
 ## 读档不是「它们刚死」，是「它们早就没了」。
 func _apply_cleared() -> void:
 	_cleared = true
 	_set_cache_enabled(true)
 	for wolf in _pack:
 		if is_instance_valid(wolf) and wolf.is_alive():
-			wolf.queue_free()
+			wolf.mark_dead()
+
+
+## 读档后把据点自己的状态拉回存档那一刻。
+func _on_game_loaded(_slot: int) -> void:
+	if GameState.get_flag(CLEARED_FLAG):
+		_apply_cleared()
+	else:
+		_cleared = false
+		_set_cache_enabled(false)
 
 
 # ------------------------------------------------------------------ 补给与摆件

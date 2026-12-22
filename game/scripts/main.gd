@@ -281,6 +281,9 @@ func _load_world(data: Dictionary) -> void:
 
 
 ## 把存档中的对象状态还原到场景里对应的可交互对象。
+##
+## **敌人也在这里还原**：作者摆的敌人死了就是死了，读档不复活。
+## 读档之后才出现在世界里的敌人（新建的据点节点）由它们自己的 `_ready` 补上。
 func _apply_changed_objects(changed: Dictionary) -> void:
 	if changed.is_empty():
 		return
@@ -292,6 +295,14 @@ func _apply_changed_objects(changed: Dictionary) -> void:
 		if object_id != &"" and changed.has(object_id):
 			interactable.apply_persistent_state(changed[object_id])
 			GameLog.info("对象状态已恢复", {"object": object_id})
+
+	for node in get_tree().get_nodes_in_group(&"enemy"):
+		var enemy := node as EnemyBase
+		if enemy == null:
+			continue
+		if enemy.stable_id != &"" and changed.has(enemy.stable_id):
+			enemy.apply_persistent_state(changed[enemy.stable_id])
+			GameLog.info("敌人状态已恢复", {"enemy": enemy.stable_id})
 
 
 # ------------------------------------------------------------------ 物品
