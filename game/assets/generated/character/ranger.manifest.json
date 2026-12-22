@@ -1,10 +1,16 @@
 {
   "source": "tools/forest_generator/blender/character.py",
-  "bytes": 242076,
-  "vertices": 830,
-  "tris": 1508,
+  "bytes": 304176,
+  "vertices": 1098,
+  "tris": 2024,
   "bones": 18,
   "blended_vertices": 104,
+  "materials": [
+    "char_cloth",
+    "char_leather",
+    "char_skin",
+    "char_metal"
+  ],
   "animations": [
     "idle",
     "walk",

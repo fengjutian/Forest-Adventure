@@ -25,6 +25,11 @@ var _inventory: Inventory
 var _quest_manager: QuestManager
 
 func _ready() -> void:
+	# 看门狗靠这个标记判断「主脚本跑起来了」。
+	# **必须打在第一行**：脚本编译失败时 `_ready()` 根本不会执行，
+	# 看门狗等不到标记就会报错退出——把「挂死」变成「失败」。
+	set_meta("smoke_started", Time.get_ticks_msec())
+
 	await get_tree().process_frame
 
 	_clear_test_saves()
@@ -4239,7 +4244,7 @@ func _test_step_up() -> void:
 		await get_tree().physics_frame
 
 
-## 角色材质分层：布料 / 皮革 / 皮肤各自一套 roughness。
+## 角色材质分层：布料 / 皮革 / 皮肤 / 金属各自一套 roughness。
 ##
 ## 只有一张材质时高光同一个值，整条手臂从袖子到手套都像同一块塑料。
 ## 这里直接查每个 surface 的 override 材质，并把粗糙度集合与预期值对照。
@@ -4249,7 +4254,7 @@ func _test_character_materials() -> void:
 	if tp_body == null:
 		return
 
-	# 管线角色：骨骼 + 三段动画 + 三个材质面；程序化兜底：拆件网格
+	# 管线角色：骨骼 + 三段动画 + 四个材质面；程序化兜底：拆件网格
 	if tp_body.call("is_skeletal"):
 		_test_skeletal_character(tp_body)
 		return
@@ -4312,7 +4317,7 @@ func _test_character_materials() -> void:
 			"角色网格在轮廓光层上")
 
 
-## 管线角色的检查：骨骼、动画、三个材质面、手部挂弓。
+## 管线角色的检查：骨骼、动画、四个材质面、逐顶点烘焙的顶点色、手部挂弓。
 func _test_skeletal_character(tp_body: Node) -> void:
 	var anim := tp_body.call("get_animation_player") as AnimationPlayer
 	var skeleton := tp_body.call("get_skeleton") as Skeleton3D
@@ -4327,9 +4332,13 @@ func _test_skeletal_character(tp_body: Node) -> void:
 	for clip in ["idle", "walk", "run", "sprint", "crouch_walk", "crouch", "aim"]:
 		_assert(anim.has_animation(clip), "有动画 %s" % clip)
 
-	_assert(mesh_instance.mesh.get_surface_count() == 3, "三个材质面（布料/皮革/皮肤）")
+	_assert(mesh_instance.mesh.get_surface_count() == 4,
+		"四个材质面（布料/皮革/皮肤/金属，实际 %d）" % mesh_instance.mesh.get_surface_count())
 
-	# 低模预算：盒体时代 288 面，放样+倒角后 1412 面。
+	# 四个面必须各有各的材质：材质槽顺序错了，皮革和皮肤会互换，
+	# 而**截图看不出来**——顶点色决定颜色，材质只管高光。
+
+	# 低模预算：盒体时代 288 面，放样+倒角后 2024 面。
 	# 设区间而不是精确值：允许建模迭代，但挡住「退回方块人」和「误导入高模」。
 	var tri_count := mesh_instance.mesh.get_faces().size() / 3
 	_assert(tri_count >= 800 and tri_count <= 5000,
@@ -4351,16 +4360,32 @@ func _test_skeletal_character(tp_body: Node) -> void:
 	_assert(blend_count > 20,
 		"关节处有软权重混合顶点（%d）" % blend_count)
 	var roughness: Dictionary = {}
-	for index in 3:
+	for index in mesh_instance.mesh.get_surface_count():
 		var material := mesh_instance.get_surface_override_material(index) as StandardMaterial3D
 		_assert(material != null, "surface %d 有材质" % index)
 		if material == null:
 			continue
+		# 用整数百分比做键：0.95 这类浮点直接比会差一个 ulp
 		roughness[int(round(material.roughness * 100.0))] = true
 		_assert(material.albedo_texture != null and material.uv1_triplanar,
 			"surface %d 带 triplanar 细节贴图" % index)
-	_assert(roughness.has(95) and roughness.has(55) and roughness.has(72),
-		"三种粗糙度齐全（实际 %s）" % str(roughness.keys()))
+	_assert(roughness.size() == 4,
+		"四个材质面各有各的粗糙度（实际 %s）" % str(roughness.keys()))
+	_assert(roughness.has(95), "布料粗糙度 0.95")
+	_assert(roughness.has(55), "皮革粗糙度 0.55")
+	_assert(roughness.has(72), "皮肤粗糙度 0.72")
+	_assert(roughness.has(35), "金属粗糙度 0.35")
+
+	# 顶点色必须是**逐顶点烘焙**的：整块 surface 若只有一个颜色，
+	# 角色就退回一整块平涂——立体感全丢，而且画面照样出图，
+	# 肉眼看过去只会觉得「这个角色有点朴素」，不会知道出了什么事。
+	var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+	var distinct := {}
+	for index in range(0, colors.size(), 4):
+		distinct[colors[index]] = true
+	_assert(colors.size() > 0, "网格带顶点色")
+	_assert(distinct.size() >= 8,
+		"顶点色是逐顶点烘焙的（布料面上有 %d 种不同红通道值）" % distinct.size())
 
 	_assert((mesh_instance.layers & ThirdPersonBody.CHARACTER_LAYER) != 0,
 		"角色网格在轮廓光层上")
@@ -4935,6 +4960,10 @@ func _fail(message: String) -> void:
 
 
 func _finish() -> void:
+	# 看门狗靠这个标记判断「测试跑完了」。打在这一行的**前面**：
+	# 后面还有 `_teardown()` 要拆场景树，那段时间看门狗不该再盯着。
+	set_meta("smoke_finished", Time.get_ticks_msec())
+
 	print("")
 	print("── 冒烟测试结果 ──")
 	print("检查项：%d    失败：%d" % [_checks, _failures.size()])

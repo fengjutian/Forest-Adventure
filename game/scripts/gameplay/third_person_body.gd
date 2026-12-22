@@ -20,12 +20,14 @@ const HIP_SWING := 0.55
 ## 手臂摆幅相对髋部的比例：手臂比腿省力，摆得少。
 const ARM_RATIO := 0.7
 
-## 三种材质：粗糙度不同，高光才分得开。
+## 四种材质：粗糙度不同，高光才分得开。
 ##
 ## 只有一张材质时，布料 / 皮革 / 皮肤全靠颜色区分，高光同一个值，像整块塑料。
+## 金属是第四种：皮革和布料再怎么做都反不出硬高光，身上得有一处真正反光的东西。
 const CLOTH_ROUGHNESS := 0.95
 const LEATHER_ROUGHNESS := 0.55
 const SKIN_ROUGHNESS := 0.72
+const METAL_ROUGHNESS := 0.35
 
 ## 角色专用视觉层：轮廓光只照这一层，不会污染世界。
 const CHARACTER_LAYER := 2
@@ -75,6 +77,8 @@ const FALLBACK_ANIM_SPEEDS := {
 }
 
 var _anim_speeds: Dictionary = FALLBACK_ANIM_SPEEDS.duplicate()
+## manifest 缓存：动画标定与材质槽顺序都在里面。
+var _manifest: Dictionary = {}
 ## 当前脚骨被倾斜到的角度（度）：0 表示平地，测试用
 var _foot_tilt_degrees: float = 0.0
 
@@ -89,9 +93,12 @@ var _skeletal_ready: bool = false
 
 func _ready() -> void:
 	_surface_materials = {
-		&"cloth": _make_surface_material(CLOTH_ROUGHNESS, 0.12, "char_cloth.png", 1.4),
+		# 布料的投影比例压到 0.7：织纹一格约 3 cm，屏幕上好几个像素。
+		# 比例再高织纹就落到亚像素，mipmap 救不回来——斗篷会变成一层棋盘格。
+		&"cloth": _make_surface_material(CLOTH_ROUGHNESS, 0.12, "char_cloth.png", 0.7),
 		&"leather": _make_surface_material(LEATHER_ROUGHNESS, 0.45, "char_leather.png", 1.6),
 		&"skin": _make_surface_material(SKIN_ROUGHNESS, 0.3, "char_skin.png", 3.0),
+		&"metal": _make_surface_material(METAL_ROUGHNESS, 0.7, "char_metal.png", 2.4),
 	}
 	_bow_material = _make_surface_material(0.6, 0.4, "char_leather.png", 2.2)
 
@@ -157,10 +164,7 @@ func _build_skeletal() -> bool:
 	_char_mesh = _find_child_of_type(_skeletal, "MeshInstance3D") as MeshInstance3D
 
 	if _char_mesh != null and _char_mesh.mesh != null:
-		# Blender 侧的三个材质槽固定顺序：cloth / leather / skin
-		var kinds := [&"cloth", &"leather", &"skin"]
-		for index in mini(kinds.size(), _char_mesh.mesh.get_surface_count()):
-			_char_mesh.set_surface_override_material(index, _surface_materials[kinds[index]])
+		_apply_surface_materials(_char_mesh)
 		_char_mesh.layers = 1 | CHARACTER_LAYER
 
 	if _anim != null:
@@ -177,6 +181,58 @@ func _build_skeletal() -> bool:
 		"bones": _skeleton.get_bone_count() if _skeleton != null else 0,
 	})
 	return true
+
+
+## 给角色的每个 surface 换上对应的运行时材质。
+##
+## **按材质名换，不按下标换**。Blender 里 join 出来的材质槽顺序取决于
+## 「哪个部件先出现」，部件表一改顺序就变；按下标换，皮革和皮肤会互换
+## （脸上的材质变成皮革的粗糙度，身上的皮件变成皮肤的粗糙度）。
+## 名字取自 GLB 里的材质名（char_cloth / char_leather / …），
+## manifest 里另存了一份，作为导入器丢掉名字时的兜底。
+func _apply_surface_materials(mesh_instance: MeshInstance3D) -> void:
+	var mesh := mesh_instance.mesh
+	var fallback := _manifest_materials()
+	var unmatched: Array[String] = []
+	for index in mesh.get_surface_count():
+		var kind := _surface_kind(mesh, index, fallback)
+		if kind.is_empty():
+			unmatched.append(str(index))
+			continue
+		var material: Material = _surface_materials.get(kind, null)
+		if material != null:
+			mesh_instance.set_surface_override_material(index, material)
+	if not unmatched.is_empty():
+		GameLog.warn("角色有 surface 认不出材质", {
+			"surfaces": unmatched,
+			"known": _surface_materials.keys(),
+		})
+
+
+## 一个 surface 该用哪种材质：先看 GLB 里的材质名，再退回 manifest 记的槽位顺序。
+func _surface_kind(mesh: Mesh, index: int, fallback: Array) -> String:
+	var material := mesh.surface_get_material(index)
+	if material != null:
+		var kind := _material_kind(material.resource_name)
+		if not kind.is_empty():
+			return kind
+	if index < fallback.size():
+		return _material_kind(String(fallback[index]))
+	return ""
+
+
+## Blender 侧的材质名是 char_cloth 这种前缀名，运行时只认 cloth。
+func _material_kind(material_name: String) -> String:
+	if material_name.begins_with("char_"):
+		return material_name.substr(5)
+	return material_name
+
+
+## manifest 里记的材质槽顺序（生成管线写进来的唯一事实源）。
+func _manifest_materials() -> Array:
+	var manifest := _load_manifest()
+	var materials: Variant = manifest.get("materials", [])
+	return materials if materials is Array else []
 
 
 ## 弓挂到左手骨骼上。
@@ -208,14 +264,24 @@ func _attach_held_bow() -> void:
 	attachment.add_child(_held_bow)
 
 
+## 读 manifest：动画标定速度 + 材质槽顺序都在里面，只读一次。
+func _load_manifest() -> Dictionary:
+	if not _manifest.is_empty():
+		return _manifest
+	if not FileAccess.file_exists(ANIM_SPEEDS_PATH):
+		return _manifest
+	var data = JSON.parse_string(FileAccess.get_file_as_string(ANIM_SPEEDS_PATH))
+	if data is Dictionary:
+		_manifest = data
+	return _manifest
+
+
 ## 读 manifest 里的动画标定速度；缺失或损坏时用兜底值。
 func _load_animation_speeds() -> void:
-	if not FileAccess.file_exists(ANIM_SPEEDS_PATH):
+	var manifest := _load_manifest()
+	if not manifest.has("animation_speeds"):
 		return
-	var data = JSON.parse_string(FileAccess.get_file_as_string(ANIM_SPEEDS_PATH))
-	if not (data is Dictionary) or not data.has("animation_speeds"):
-		return
-	var speeds: Dictionary = data["animation_speeds"]
+	var speeds: Dictionary = manifest["animation_speeds"]
 	for key in speeds:
 		var value := float(speeds[key])
 		if value > 0.01:
@@ -468,8 +534,10 @@ func _build_rim_light() -> void:
 	var rim := OmniLight3D.new()
 	rim.name = "RimLight"
 	rim.light_color = Color(0.58, 0.72, 1.0)
-	rim.light_energy = 1.5
-	rim.omni_range = 2.8
+	# 能量压到 0.8：这盏灯是给「从背后看」补轮廓的，正面本来就该由主光负责。
+	# 之前给到 1.5，玩家把镜头绕到角色正面时，整人被这盏冷光冲成灰白。
+	rim.light_energy = 0.8
+	rim.omni_range = 2.4
 	rim.omni_attenuation = 1.6
 	rim.shadow_enabled = false
 	rim.light_cull_mask = CHARACTER_LAYER

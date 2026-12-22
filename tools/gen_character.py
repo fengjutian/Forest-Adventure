@@ -78,6 +78,9 @@ def main(argv: list[str] | None = None) -> int:
                 "tris": payload.get("tris"),
                 "bones": payload.get("bones"),
                 "blended_vertices": payload.get("blended_vertices"),
+                # 材质槽顺序。运行时按**材质名**换材质，manifest 是它唯一的
+                # 事实源——写死下标的话，Blender 里换一下部件顺序就会串材质。
+                "materials": payload.get("materials"),
                 "animations": payload.get("animations"),
                 "animation_speeds": payload.get("animation_speeds"),
             }
