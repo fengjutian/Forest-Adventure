@@ -111,6 +111,14 @@ craft={
 "deadzone": 0.5,
 "events": [Object(InputEventKey,"physical_keycode":71)]
 }
+binocular={
+"deadzone": 0.5,
+"events": [Object(InputEventKey,"physical_keycode":90)]
+}
+record={
+"deadzone": 0.5,
+"events": [Object(InputEventKey,"physical_keycode":88)]
+}
 
 [layer_names]
 

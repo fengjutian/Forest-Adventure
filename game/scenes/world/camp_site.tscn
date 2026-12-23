@@ -1,4 +1,4 @@
-[gd_scene load_steps=11 format=3]
+[gd_scene load_steps=12 format=3]
 
 [ext_resource type="PackedScene" path="res://scenes/interactables/supply_crate.tscn" id="1_crate"]
 [ext_resource type="PackedScene" path="res://scenes/interactables/camp_radio.tscn" id="2_radio"]
@@ -9,6 +9,7 @@
 [ext_resource type="PackedScene" path="res://scenes/enemies/wolf.tscn" id="7_wolf"]
 [ext_resource type="Script" path="res://scripts/world/fast_travel_point.gd" id="8_travel"]
 [ext_resource type="Script" path="res://scripts/world/spawn_point.gd" id="9_spawnpoint"]
+[ext_resource type="Script" path="res://scripts/world/field_recordable.gd" id="10_recordable"]
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_camp_area"]
 size = Vector3(40, 4, 40)
@@ -18,6 +19,12 @@ script = ExtResource("5_camp")
 
 [node name="AuthoredProps" type="Node3D" parent="."]
 script = ExtResource("6_builder")
+
+[node name="Recordable" type="Node3D" parent="."]
+script = ExtResource("10_recordable")
+record_id = &"camp"
+display_name = "营地"
+focus_height = 6.0
 
 [node name="SupplyCrate" parent="." instance=ExtResource("1_crate")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7.6, 0, 4.2)

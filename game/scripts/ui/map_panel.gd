@@ -94,6 +94,20 @@ func _draw() -> void:
 			color = Color(0.15, 0.42, 0.22)
 		elif kind == "discovery":
 			color = Color(0.55, 0.25, 0.15)
+		elif kind == "recorded":
+			# **望远镜记下的点**：方框 + 底下那道短横。
+			#
+			# 画法要和「走到的」分得开：走到的地标是圆点（发现）或绿点（落脚点），
+			# 记下的是「我在这儿看见过」——同一处地方可能两个记号都有
+			# （走过又远远看见），形状不同才分得清。
+			var mark := Color(0.16, 0.28, 0.52)
+			draw_rect(Rect2(point - Vector2(5.0, 5.0), Vector2(10.0, 10.0)), mark, false, 2.0)
+			draw_line(point + Vector2(-5.0, 9.0), point + Vector2(5.0, 9.0), mark, 1.5)
+			draw_string(
+				font, point + Vector2(8.0, 4.0), String(entry.get("name", "")),
+				HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, Color(0.14, 0.24, 0.44)
+			)
+			continue
 		draw_circle(point, 4.0, color)
 		draw_string(
 			font, point + Vector2(8.0, 4.0), String(entry.get("name", "")),
@@ -160,6 +174,12 @@ func _draw() -> void:
 	draw_string(
 		font, sheet.position + Vector2(18.0, 50.0),
 		"不显示实时位置　·　用营地、溪谷与山脊定位",
+		HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, Color(0.33, 0.27, 0.17)
+	)
+	# 图例：**记下的点与走到的点不是一回事**，图上得能分出来。
+	draw_string(
+		font, sheet.position + Vector2(18.0, 64.0),
+		"○ 走到过　·　□ 望远镜记下",
 		HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, Color(0.33, 0.27, 0.17)
 	)
 

@@ -409,6 +409,8 @@ func _controls_entries() -> Array:
 		["1–9", "使用物品 / 制作（面板打开时）"],
 		[_binding_text(&"map"), "纸地图"],
 		["按住 " + _binding_text(&"compass"), "指南针方位"],
+		["按住 " + _binding_text(&"binocular"), "望远镜（看得更远）"],
+		[_binding_text(&"record"), "记录地标（举着望远镜时）"],
 		[_binding_text(&"toggle_view"), "切换第一 / 第三人称"],
 		["%s / %s" % [_binding_text(&"quick_save"), _binding_text(&"quick_load")], "快速存档 / 读档"],
 		[_binding_text(&"pause"), "暂停菜单 / 归还鼠标"],
@@ -1247,7 +1249,30 @@ func _map_landmarks() -> Array:
 	# 生态区里的地点（雾林的地标）：位置**从地点节点读**，不抄一份坐标——
 	# 抄的那份迟早会跟表对不上，而地图上会出现一个不存在的地标。
 	landmarks.append_array(_region_site_landmarks())
+
+	# 望远镜记下的地标：位置同样从节点读。
+	landmarks.append_array(_recorded_landmarks())
 	return landmarks
+
+
+## 用望远镜记下的地标。
+##
+## **它与「发现」是两种东西**：发现是走到跟前才有的事
+## （进地点表、发奖励、解锁快速旅行）；记下只是「我在这儿看见过那个」。
+## 所以画法不一样、颜色不一样——图上分得出「到过的」与「看见过的」。
+func _recorded_landmarks() -> Array:
+	var result: Array = []
+	for node in get_tree().get_nodes_in_group(FieldRecordable.GROUP):
+		var recordable := node as FieldRecordable
+		if recordable == null or not recordable.is_recorded():
+			continue
+		result.append({
+			"id": recordable.record_id,
+			"name": recordable.landmark_name(),
+			"pos": Vector2(recordable.global_position.x, recordable.global_position.z),
+			"kind": "recorded",
+		})
+	return result
 
 
 ## 按 id 找场景里的地点触发器。地图要读它的位置与名字——

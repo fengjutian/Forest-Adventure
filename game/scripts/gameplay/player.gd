@@ -69,6 +69,13 @@ var _stamina_regen_blocked: bool = false
 var _stamina_regen_timer: float = 0.0
 ## 视角灵敏度倍率。瞄准时由弓调低。
 var look_sensitivity_scale: float = 1.0
+## 望远镜是不是举着。举着的时候切第一人称、弓不能瞄准。
+##
+## **它和弓的瞄准互斥**：两样东西都写同一个相机的视野，
+## 同时开着画面会在两个焦距之间来回跳。
+var observing: bool = false
+## 举着望远镜时的移速倍率（由望远镜写）。
+var observation_speed_scale: float = 1.0
 ## 噪声计时：受击、射箭等会短暂暴露位置。
 var _noise_timer: float = 0.0
 
@@ -223,16 +230,30 @@ func toggle_view_mode() -> void:
 ##
 ## 弓的视图模型、手部、瞄准 FOV 全部是为第一人称调的；第三人称下不切过去，
 ## 弓会浮在角色身前，蓄力时还会把角色的手臂放大到屏幕上。
+##
+## **举望远镜也切第一人称**：窄视野配第三人称，角色会占满屏幕
+## （视野越窄，画面里那一块越大）。两者互斥——都改同一个相机的视野。
 func _update_view_mode_for_aim() -> void:
 	if not _control_enabled or is_dead:
 		return
-	var aiming := Input.is_action_pressed("aim") and is_mouse_captured()
-	if aiming and is_third_person():
+	var aiming := Input.is_action_pressed("aim") and is_mouse_captured() and not observing
+	var want_first_person := aiming or observing
+	if want_first_person and is_third_person():
 		_auto_first_person = true
 		set_view_mode(ViewMode.FIRST_PERSON)
-	elif not aiming and _auto_first_person and not is_third_person():
+	elif not want_first_person and _auto_first_person and not is_third_person():
 		_auto_first_person = false
 		set_view_mode(ViewMode.THIRD_PERSON)
+
+
+## 望远镜举起 / 放下。由望远镜节点调用。
+func set_observing(value: bool) -> void:
+	observing = value
+
+
+## 望远镜是不是举着。弓与望远镜靠它互斥。
+func is_observing() -> bool:
+	return observing
 
 
 ## 捕获鼠标，进入第一人称视角控制。
@@ -584,11 +605,13 @@ func _wants_sprint() -> bool:
 
 
 func _target_speed() -> float:
+	var base := tuning.walk_speed
 	if _crouching:
-		return tuning.crouch_speed
-	if _wants_sprint():
-		return tuning.sprint_speed
-	return tuning.walk_speed
+		base = tuning.crouch_speed
+	elif _wants_sprint():
+		base = tuning.sprint_speed
+	# 举着望远镜要慢下来：放慢脚步才看得清远处有什么。
+	return base * observation_speed_scale
 
 
 func _update_crouch() -> void:

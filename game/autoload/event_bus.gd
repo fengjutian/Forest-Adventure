@@ -103,6 +103,14 @@ signal world_event_ended(event_id: StringName, reason: StringName)
 signal location_discovered(location_id: StringName, display_name: String, discovery_text: String)
 signal location_reward_claimed(location_id: StringName, item_id: StringName)
 
+# ---------------------------------------------------------------- 记录
+## 望远镜/相机记下了一个远处的地标。
+##
+## **它不是「发现」**：发现是走到跟前才有的事（进地点表、发奖励、解锁快速旅行）；
+## 记录只是把「我在这儿看见过那个」写进地图与存档。
+## 两件事各有各的信号，免得有人把「记下来」当成「到过了」。
+signal landmark_recorded(record_id: StringName, display_name: String)
+
 # ---------------------------------------------------------------- 存档
 signal game_saved(slot: int)
 signal game_loaded(slot: int)

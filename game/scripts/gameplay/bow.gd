@@ -1086,6 +1086,13 @@ func _update_view(has_bow: bool, delta: float) -> void:
 
 	# 瞄准时收窄视野。脱手期间不算瞄准：弓已经放下了，
 	# 视野应该回到正常，不然玩家会觉得「弓举着但就是不让射」。
+	#
+	# **举着望远镜的时候让位**：弓与望远镜都写这同一个相机的视野，
+	# 两个写者同时写，画面会一帧一个焦距地抖。
+	# 互斥由玩家那边保证（举弓时望远镜不响应）。
+	if _player != null and _player.is_observing():
+		return
+
 	var aiming_now := _aiming and not dropped
 	var target_fov := _base_fov
 	if aiming_now:

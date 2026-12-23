@@ -1,15 +1,22 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=7 format=3]
 
 [ext_resource type="Script" path="res://scripts/world/west_gully.gd" id="1_gully"]
 [ext_resource type="Script" path="res://scripts/world/west_gully_builder.gd" id="2_builder"]
 [ext_resource type="Script" path="res://scripts/interaction/device_interactable.gd" id="3_device"]
 [ext_resource type="Script" path="res://scripts/interaction/clue_interactable.gd" id="4_clue"]
+[ext_resource type="Script" path="res://scripts/world/field_recordable.gd" id="5_recordable"]
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_winch"]
 size = Vector3(1.4, 1.2, 0.9)
 
 [node name="WestGully" type="Node3D"]
 script = ExtResource("1_gully")
+
+[node name="Recordable" type="Node3D" parent="."]
+script = ExtResource("5_recordable")
+record_id = &"west_gully"
+display_name = "西坡的碎石沟"
+focus_height = 5.0
 
 [node name="AuthoredProps" type="Node3D" parent="."]
 script = ExtResource("2_builder")

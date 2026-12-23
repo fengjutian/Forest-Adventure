@@ -101,6 +101,7 @@ func _ready() -> void:
 	await _test_fog_lamp_niche()
 	await _test_wolf_den()
 	await _test_west_gully()
+	await _test_exploration_tools()
 	_test_clue_documents()
 	_test_death_loop()
 	await _test_side_quests()
@@ -3806,7 +3807,7 @@ func _test_west_gully() -> void:
 	var region_system := get_tree().get_first_node_in_group(&"region_system") as RegionSystem
 
 	# 站在关口南侧（松木林那一边），离关口几米。
-	_player.global_position = Vector3(gate.x, world.height_at(gate.x, gate.y + 3.0), gate.y + 3.0)
+	await _place_player(gate.x, gate.y + 3.0)
 	for _i in range(4):
 		await get_tree().process_frame
 	if hud != null:
@@ -3820,7 +3821,7 @@ func _test_west_gully() -> void:
 	# 测试要量「这次说的是哪一条理由」，先把节流清掉。
 	if region_system != null:
 		region_system.reset_notice_throttle()
-	_player.global_position = Vector3(gate.x, world.height_at(gate.x, gate.y - 3.0), gate.y - 3.0)
+	await _place_player(gate.x, gate.y - 3.0)
 	for _i in range(6):
 		await get_tree().process_frame
 	if hud != null:
@@ -3836,7 +3837,7 @@ func _test_west_gully() -> void:
 	# 「路还关着」这个前提没了，`RouteGate.is_open` 直接返回 true，
 	# 后面的断言就再也量不到路的理由了。
 	GameState.set_flag(&"fog_forest_open", true)
-	_player.global_position = Vector3(gate.x, world.height_at(gate.x, gate.y + 3.0), gate.y + 3.0)
+	await _place_player(gate.x, gate.y + 3.0)
 	if region_system != null:
 		region_system.reset_notice_throttle()
 	for _i in range(6):
@@ -3877,6 +3878,227 @@ func _test_west_gully() -> void:
 	GameState.set_flag(&"west_gully_open", route_was_open)
 	if cord_before > 0:
 		_inventory.add_item(&"cord", cord_before)
+
+
+## 探索工具：望远镜与相机（docs/game-design.md §4.2）。
+##
+## **要验的不是「按了键有反应」，而是三条性质**：
+## 1. **看得见才谈得上记**：距离、角度、遮挡三条判据缺一不可；
+## 2. **记录 ≠ 发现**：记下只是地图上多一个点，
+##    不开门槛、不发奖励、不把任何地点变成「已发现」；
+## 3. **记录进存档**：读档回来那个点还在图上。
+func _test_exploration_tools() -> void:
+	var binoculars := get_tree().get_first_node_in_group(&"binoculars") as Binoculars
+	var recorder := get_tree().get_first_node_in_group(&"field_recorder") as FieldRecorder
+	_assert(binoculars != null, "望远镜已装上")
+	_assert(recorder != null, "相机已装上")
+	if binoculars == null or recorder == null:
+		return
+
+	var saved_position := _player.global_position
+	var saved_rotation := _player.rotation
+	var saved_pitch := _player.head.rotation.x
+
+	# --- ① 举起望远镜：视野收窄、慢下来、切第一人称 ---
+	var base_fov := _player.camera.fov
+	_player.capture_mouse()
+	Input.action_press("binocular")
+	for _i in range(30):
+		await get_tree().process_frame
+	_assert(binoculars.is_raised(),
+		"按住 Z，望远镜举起来了（%s）" % binoculars.blocking_reason())
+	_assert(_player.camera.fov < base_fov - 10.0,
+		"举望远镜视野收窄（%.1f → %.1f）" % [base_fov, _player.camera.fov])
+	_assert(not _player.is_third_person(),
+		"举望远镜切第一人称（窄视野下第三人称的角色会占满屏幕）")
+	_assert(_player.look_sensitivity_scale < 0.9,
+		"举望远镜鼠标变慢（实际 %.2f）" % _player.look_sensitivity_scale)
+	_assert(_player.observation_speed_scale < 0.9,
+		"举望远镜脚步变慢（实际 %.2f）" % _player.observation_speed_scale)
+
+	# --- ② 放下望远镜：视野要还回去 ---
+	Input.action_release("binocular")
+	for _i in range(30):
+		await get_tree().process_frame
+	_assert(not binoculars.is_raised(), "松开 Z，望远镜放下了")
+	_assert(absf(_player.camera.fov - base_fov) < 1.0,
+		"放下望远镜视野回到基准（%.1f，基准 %.1f）" % [_player.camera.fov, base_fov])
+
+	# --- ③ 记一个远处看得见的地标 ---
+	var target := _find_recordable(&"west_gully")
+	_assert(target != null, "西坡的碎石沟是可记录地标")
+	if target == null:
+		return
+
+	var viewpoint := _viewpoint_for(target, recorder)
+	_assert(viewpoint != Vector2.ZERO, "找得到能看见碎石沟的机位")
+	if viewpoint == Vector2.ZERO:
+		return
+
+	# 记录之前的状态：记录既不该改「发现」，也不该开门槛。
+	var discovered_before := GameState.is_location_discovered(&"fog_den")
+	var gate_before := GameState.get_flag(&"west_gully_open", false)
+
+	await _stand_and_look(viewpoint, target.focus_point())
+	Input.action_press("binocular")
+	for _i in range(30):
+		await get_tree().process_frame
+	_assert(binoculars.is_raised(), "在机位上望远镜举得起来")
+
+	var picked := recorder.pick_target()
+	_assert(picked != null and picked.record_id == &"west_gully",
+		"准星对着碎石沟时取景框里是它（实际 %s）" % [
+			String(picked.record_id) if picked != null else "无"])
+
+	Input.action_press("record")
+	for _i in range(4):
+		await get_tree().process_frame
+	Input.action_release("record")
+
+	_assert(target.is_recorded(), "按快门把碎石沟记下来了")
+	_assert(GameState.get_flag(&"recorded_west_gully", false),
+		"记录的旗标写进了世界旗标")
+	_assert(GameState.is_location_discovered(&"fog_den") == discovered_before,
+		"记录不等于发现：没有把任何地点变成「已发现」")
+	_assert(GameState.get_flag(&"west_gully_open", false) == gate_before,
+		"记录不等于开门：那条路还是关着的")
+
+	# --- ④ 记录要进存档 ---
+	var flags: Variant = GameState.to_dict().get("world_flags", {})
+	_assert(flags is Dictionary and (flags as Dictionary).has(&"recorded_west_gully"),
+		"记录进存档（世界旗标里有它）")
+
+	# --- ⑤ 地图上多一个「记下的」点 ---
+	var hud := _main.get_node_or_null("UI") as HUD
+	if hud != null:
+		hud.toggle_map()
+		await get_tree().process_frame
+		var recorded := 0
+		for entry in hud.get_map_landmark_entries():
+			if String(entry.get("kind", "")) == "recorded":
+				recorded += 1
+		_assert(recorded >= 1, "地图上多了一个「记下的」点（实际 %d 个）" % recorded)
+		hud.toggle_map()
+		await get_tree().process_frame
+
+	# --- ⑥ 太近的不给记 ---
+	Input.action_press("binocular")
+	for _i in range(20):
+		await get_tree().process_frame
+	var close_spot := Vector2(target.global_position.x, target.global_position.z)
+	await _stand_and_look(close_spot + Vector2(0.0, 12.0), target.focus_point())
+	for _i in range(4):
+		await get_tree().process_frame
+	_assert(recorder.pick_target() == null,
+		"站得太近不给记（走过去就发现了，记它没意义）")
+	Input.action_release("binocular")
+
+	# --- ⑦ 不在准星里不给记 ---
+	Input.action_press("binocular")
+	for _i in range(20):
+		await get_tree().process_frame
+	await _stand_and_look(viewpoint, target.focus_point())
+	# 转过身去：背对着地标。
+	_player.rotation.y += PI
+	for _i in range(4):
+		await get_tree().process_frame
+	_assert(recorder.pick_target() == null,
+		"背对着地标时取景框里没有它")
+	Input.action_release("binocular")
+	for _i in range(10):
+		await get_tree().process_frame
+
+	# --- ⑧ 视线被地形挡住的不给记 ---
+	# **用合成的两点来量**：拿真实地形去构造「被挡住」的局面很脆，
+	# 而这里要验的是判定本身——山挡住了就是挡住了。
+	var world := _find_world()
+	if world != null and world.field != null:
+		var buried := Vector3(0.0, world.field.height_at(0.0, 0.0) - 5.0, 0.0)
+		var above := Vector3(0.0, world.field.height_at(0.0, 0.0) + 40.0, 0.0)
+		_assert(recorder.terrain_blocks(buried, above),
+			"视线被山挡住时判为挡住")
+		_assert(not recorder.terrain_blocks(above, above + Vector3(0.0, -1.0, 0.0)),
+			"空中的两点之间没有遮挡")
+
+	# --- 复原现场 ---
+	Input.action_release("binocular")
+	Input.action_release("record")
+	_player.global_position = saved_position
+	_player.rotation = saved_rotation
+	_player.head.rotation.x = saved_pitch
+	_player.release_mouse()
+
+
+## 按稳定 ID 找可记录地标。
+func _find_recordable(record_id: StringName) -> FieldRecordable:
+	for node in get_tree().get_nodes_in_group(FieldRecordable.GROUP):
+		var recordable := node as FieldRecordable
+		if recordable != null and recordable.record_id == record_id:
+			return recordable
+	return null
+
+
+## 找一个能看见某个地标的机位（世界 XZ）。
+##
+## **为什么要找而不是写死一个坐标**：地形是程序化生成的，
+## 写死的机位换个种子就会被山挡住——
+## 那样断言会随机变红，而红的原因不是功能坏了。
+## 这里沿八个方向、三个距离挨个试，取第一个视线通的。
+func _viewpoint_for(target: FieldRecordable, recorder: FieldRecorder) -> Vector2:
+	var focus := target.focus_point()
+	var base := Vector2(target.global_position.x, target.global_position.z)
+	var distances: Array[float] = [45.0, 70.0, 100.0]
+	for distance in distances:
+		for step in 8:
+			var angle := TAU * float(step) / 8.0
+			var spot := base + Vector2(cos(angle), sin(angle)) * distance
+			var origin := Vector3(spot.x, _ground_height(spot.x, spot.y) + 1.62, spot.y)
+			if not recorder.terrain_blocks(origin, focus):
+				return spot
+	return Vector2.ZERO
+
+
+## 把玩家挪到某处，并等脚下的地建好。
+##
+## **为什么必须等**：区块的碰撞是流式建起来的。
+## 传送过去的那一刻，脚底下可能还没有地面——玩家会先掉下去，
+## 摔出一身跌落伤害。雾林那一带落差大，摔十几米就够死一次：
+## 那条用例会因为「摔死了」而变红，而红的原因跟它要验的东西毫无关系。
+##
+## **摔出来的伤要还原**：这些用例不验战斗，
+## 让上一次传送的余波把它们变成红的不划算。
+func _place_player(x: float, z: float) -> void:
+	var world := _find_world()
+	var ground := 0.0
+	if world != null:
+		ground = world.height_at(x, z)
+	_player.global_position = Vector3(x, ground + 0.8, z)
+	_player.velocity = Vector3.ZERO
+	for _i in range(180):
+		await get_tree().physics_frame
+		if _player.is_on_floor() and absf(_player.global_position.y - ground) < 3.0:
+			break
+	_player.velocity = Vector3.ZERO
+	if _player.is_dead:
+		_player.revive()
+	if _player.tuning != null:
+		_player.health = _player.tuning.max_health
+		_player.stamina = _player.tuning.max_stamina
+
+
+## 把玩家挪到某处并转向某个世界坐标。
+##
+## **落地由 `_place_player` 负责**：直接写 `global_position` 会让玩家悬空，
+## 掉下去摔出跌落伤害（见 `_place_player` 的说明）。
+func _stand_and_look(spot: Vector2, look_at: Vector3) -> void:
+	await _place_player(spot.x, spot.y)
+	var to_target := look_at - _player.global_position
+	var flat := Vector2(to_target.x, to_target.z)
+	_player.rotation.y = atan2(-flat.x, -flat.y)
+	if flat.length() > 0.01:
+		_player.head.rotation.x = atan2(to_target.y, flat.length())
+	for _i in range(4):
+		await get_tree().process_frame
 
 
 ## 这个节点（或它的后代）里有没有还开着的碰撞体。
