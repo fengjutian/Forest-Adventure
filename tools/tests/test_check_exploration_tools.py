@@ -125,7 +125,8 @@ def test_missing_implementation_file_is_reported(tmp_path: Path) -> None:
     implementations = _full_implementations()
     del implementations["game/scripts/gameplay/binoculars.gd"]
     root = _root(tmp_path, _doc(*ALL_TOOLS), _project(*ALL_ACTIONS), implementations)
-    errors = checker.check_tools((root / "docs" / "game-design.md").read_text(encoding="utf-8"))
+    design = (root / "docs" / "game-design.md").read_text(encoding="utf-8")
+    errors = checker.check_tools(design, root)
     assert any("binoculars.gd" in error for error in errors), errors
 
 
@@ -136,9 +137,13 @@ def test_emptied_implementation_is_reported(tmp_path: Path) -> None:
     而游戏里那件工具已经没了。
     """
     implementations = _full_implementations()
-    implementations["game/scripts/gameplay/binoculars.gd"] = "# 望远镜\n# 这里原来有 class_name Binoculars\n"
+    # **夹具里不能出现那个字符串**：注释里写「这里原来有 class_name Binoculars」
+    # 就等于把要找的东西又塞回去了，闸门当然查不出来——
+    # 负例自己坏掉的样子，和闸门坏掉的样子一模一样。
+    implementations["game/scripts/gameplay/binoculars.gd"] = "# 望远镜\n# 这里原来有类名与实现，现在被清空了\n"
     root = _root(tmp_path, _doc(*ALL_TOOLS), _project(*ALL_ACTIONS), implementations)
-    errors = checker.check_tools((root / "docs" / "game-design.md").read_text(encoding="utf-8"))
+    design = (root / "docs" / "game-design.md").read_text(encoding="utf-8")
+    errors = checker.check_tools(design, root)
     assert any("Binoculars" in error for error in errors), errors
 
 

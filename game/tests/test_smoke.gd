@@ -3923,6 +3923,10 @@ func _test_exploration_tools() -> void:
 	_assert(not binoculars.is_raised(), "松开 Z，望远镜放下了")
 	_assert(absf(_player.camera.fov - base_fov) < 1.0,
 		"放下望远镜视野回到基准（%.1f，基准 %.1f）" % [_player.camera.fov, base_fov])
+	# **灵敏度也得还回去**：视野恢复了、手却还是 0.30 倍，
+	# 玩家会以为游戏卡了——而这个症状和「望远镜没放下」长得一模一样。
+	_assert(is_equal_approx(_player.look_sensitivity_scale, 1.0),
+		"放下望远镜鼠标灵敏度回到基准（实际 %.2f）" % _player.look_sensitivity_scale)
 
 	# --- ③ 记一个远处看得见的地标 ---
 	var target := _find_recordable(&"west_gully")
@@ -3971,13 +3975,34 @@ func _test_exploration_tools() -> void:
 	# --- ⑤ 地图上多一个「记下的」点 ---
 	var hud := _main.get_node_or_null("UI") as HUD
 	if hud != null:
+		# **先确保地图是关着的**：`toggle_map()` 是开关，不是「打开」。
+		# 若前一个用例把地图留开着，这里就变成「关地图」，
+		# 拿到的还是上一次的旧条目——症状是「点少了」，
+		# 而真正的原因是开关状态，隔了好几层。
+		if hud.is_map_open():
+			hud.toggle_map()
 		hud.toggle_map()
 		await get_tree().process_frame
+		_assert(hud.is_map_open(), "地图打开了（打不开的话下面那条只会说「0 个」，看不出原因）")
 		var recorded := 0
+		var recorded_pos := Vector2.ZERO
+		var recorded_matched := false
 		for entry in hud.get_map_landmark_entries():
-			if String(entry.get("kind", "")) == "recorded":
-				recorded += 1
+			if String(entry.get("kind", "")) != "recorded":
+				continue
+			recorded += 1
+			# **按 id 认领那一个**：存档里可能还记着别处（上一轮跑出来的），
+			# 拿「最后一个记下的点」来对位置，对上的可能是另一个地标。
+			if StringName(entry.get("id", "")) == target.record_id:
+				recorded_pos = entry.get("pos", Vector2.ZERO)
+				recorded_matched = true
 		_assert(recorded >= 1, "地图上多了一个「记下的」点（实际 %d 个）" % recorded)
+		# **位置得是从节点读的**（坐标只有这一份）：
+		# 抄一份坐标的话，地图上迟早会出现一个不存在的地标，
+		# 而那时没有任何报错会响——地标还在，只是跑到别处去了。
+		var node_xz := Vector2(target.global_position.x, target.global_position.z)
+		_assert(recorded_matched and recorded_pos.distance_to(node_xz) < 1.0,
+			"地图上的记号位置是从节点读的（差 %.1f m）" % recorded_pos.distance_to(node_xz))
 		hud.toggle_map()
 		await get_tree().process_frame
 
@@ -4081,6 +4106,13 @@ func _place_player(x: float, z: float) -> void:
 	_player.velocity = Vector3.ZERO
 	if _player.is_dead:
 		_player.revive()
+		# **复活要连界面一起复原**：死亡界面挂在 HUD 上，
+		# 而 HUD 的 `toggle_map()` 在死亡界面开着的时候会直接早退。
+		# 只把玩家复活、界面留着，地图就再也开不了——
+		# 症状会落在很远的地方（地图上少一个地标），跟真正的原因隔了好几层。
+		var hud := _main.get_node_or_null("UI") as HUD
+		if hud != null and hud.is_death_screen_open():
+			hud.hide_death_screen()
 	if _player.tuning != null:
 		_player.health = _player.tuning.max_health
 		_player.stamina = _player.tuning.max_stamina
