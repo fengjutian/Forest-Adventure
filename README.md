@@ -609,6 +609,9 @@ python tools\check_region_sites.py
 python tools\check_routes.py
 & $env:GODOT_EXE --headless --path game --script res://tools/validate_routes.gd
 
+# 探索工具：文档 §4.2 里的每一件工具，代码里都得有实现（需要按键的还得有输入动作）
+python tools\check_exploration_tools.py
+
 # 任务链：主线与支线的形状、目标可解析性
 python tools\check_mainline_alignment.py
 ```
@@ -630,6 +633,7 @@ python tools\check_mainline_alignment.py
 | 瞄准 | 鼠标右键 | 制作配方 | 数字键 1–9（制作面板打开时） |
 | 射击 | 鼠标左键 | 纸地图 | M（Esc 也可关） |
 | 指南针 | 按住 C | 暂停菜单 | Esc |
+| **望远镜** | **按住 Z** | **相机** | **X**（举着望远镜时） |
 | 切换视角 | V | | |
 | 快速保存 / 读取 | F5 / F9 | 按键提示 | H |
 | 死亡界面 | R 重生 · L 读档 · Q 退出 | | |
@@ -788,6 +792,17 @@ M3-2 把 `pine_0` 一个资产走通全链路，并把 [`docs/forest-pipeline-sp
 > ——不穿过的路连着谁？它会静静待在错的地方。
 > **坐标只有这一份**：走廊中线写在表里，地形挖多深、清林多宽全由它推出来。
 > 别处再抄一份坐标，那份迟早跟表里对不上，而且对不上时没人会发现。
+>
+> **探索工具是另一份「文档 ↔ 代码」的契约**：
+> [`docs/game-design.md`](./docs/game-design.md) §4.2 列了六件探索工具，
+> 而望远镜与相机曾经只存在于文档里——玩家按不出来，
+> 地图上也没有「远处看见」这条途径。
+> `tools/check_exploration_tools.py` 守着这份契约：文档里写着的每一件工具，
+> 代码里都得有对应实现；需要按键的还得在输入映射里有动作；
+> 反过来，代码里有、文档里没写的也要报错。
+> **相机与「发现」刻意分开**：它只写一个世界旗标（`recorded_<id>`），
+> 不触发地点发现、不发奖励、不解锁快速旅行——**远看见过 ≠ 到过**，
+> 地图上两种画法（走到过的圆点、望远镜记下的菱形）分得清。
 >
 > **安全据点带出一条「世界事实」**：歇脚会记下**检查点**
 > （`GameState.last_camp`，存的是据点 id 而不是坐标），
