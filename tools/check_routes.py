@@ -40,6 +40,10 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from world_flags import collect_flag_reads  # noqa: E402
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 ROUTE_DIR = REPO_ROOT / "game" / "resources" / "routes"
@@ -392,12 +396,16 @@ def check_gates_closed(
     table: dict,
     scene_dir: Path | None = None,
     region_table: dict | None = None,
+    script_dirs: tuple[Path, ...] | None = None,
 ) -> list[str]:
-    """路线门槛旗标必须有装置能置上；装置置的旗标必须真被某条路线用着。
+    """路线门槛旗标必须有装置能置上；装置置的旗标必须真被用着。
 
     **区的旗标不在这里管**（那是 ``tools/check_world_regions.py`` 的事），
     但「装置置了旗标却没人用」这一条两边都要管：
     多出来一个没人用的旗标，多半是有人写了个装置却忘了接上。
+
+    **「用着」有两种**：当区/路线的门槛，或者**有代码读它**
+    （世界事实，例如守林人的灯油倒进灯桩之后灯链常亮）。
     """
     errors: list[str] = []
     route_flags = {
@@ -421,11 +429,15 @@ def check_gates_closed(
                 region_flags.add(str(region["gate_flag"]))
 
     for flag in sorted(device_flags):
-        if flag not in route_flags and flag not in region_flags:
-            errors.append(
-                f"装置会置上旗标 `{flag}`，但没有区或路线把它当门槛用"
-                "（要么在路线表里给它派上用场，要么把它删掉）"
-            )
+        if flag in route_flags or flag in region_flags:
+            continue
+        if flag in collect_flag_reads(script_dirs):
+            continue
+        errors.append(
+            f"装置会置上旗标 `{flag}`，但没有区或路线把它当门槛用，"
+            "也没有任何代码读它"
+            "（要么在路线表里给它派上用场，要么在代码里读它，要么把它删掉）"
+        )
 
     return errors
 

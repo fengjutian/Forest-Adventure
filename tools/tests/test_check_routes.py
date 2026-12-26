@@ -258,6 +258,69 @@ def test_device_flag_used_by_region_is_accepted(tmp_path: Path) -> None:
     assert errors == [], errors
 
 
+# --- 世界事实旗标：有代码读它也是正当用途 ----------------------------------
+
+
+def _device_scene(tmp_path: Path, flag: str, device_id: str) -> Path:
+    scene_dir = tmp_path / "scenes"
+    scene_dir.mkdir(exist_ok=True)
+    (scene_dir / "device.tscn").write_text(
+        '[node name="D" type="Node3D"]\n'
+        f'sets_world_flag = &"{flag}"\n'
+        f'device_id = &"{device_id}"\n',
+        encoding="utf-8",
+    )
+    return scene_dir
+
+
+def _script_dir(tmp_path: Path, flag: str) -> Path:
+    """一个只读某个旗标的脚本目录。"""
+    scripts = tmp_path / "scripts"
+    scripts.mkdir(exist_ok=True)
+    (scripts / "reader.gd").write_text(
+        'const LAMP_FLAG := &"%s"\n'
+        "\n"
+        "func is_filled() -> bool:\n"
+        "\treturn GameState.get_flag(LAMP_FLAG, false)\n" % flag,
+        encoding="utf-8",
+    )
+    return scripts
+
+
+def test_device_flag_read_by_code_is_accepted(tmp_path: Path) -> None:
+    """装置置的旗标有代码读它 → 不报。
+
+    **世界事实旗标也是正当用途**：守林人的灯油倒进灯桩之后，
+    雾林那串灯从此常亮——那个旗标不挡任何路，但有代码读它。
+
+    **常量也要顺着解一遍**：代码里写的是 ``get_flag(LAMP_FLAG, false)``，
+    字面量在同文件的 ``const`` 里。只认字面量的话，
+    这处读取会被漏掉，旗标会被误判成没人用。
+    """
+    scene_dir = _device_scene(tmp_path, "fog_lamps_lit", "fog_lantern_stake")
+    scripts = _script_dir(tmp_path, "fog_lamps_lit")
+
+    errors = checker.check_gates_closed(
+        _table(_route()), scene_dir, None, script_dirs=(scripts,)
+    )
+    assert not any("fog_lamps_lit" in error for error in errors), errors
+
+
+def test_device_flag_read_by_other_flag_is_still_flagged(tmp_path: Path) -> None:
+    """脚本读的是**别的**旗标 → 这个旗标仍然没人用 → 必须报错。
+
+    **不能因为「脚本目录里有代码读了某个旗标」就放过所有旗标**：
+    那等于把这条检查废掉。
+    """
+    scene_dir = _device_scene(tmp_path, "orphan_flag", "orphan_device")
+    scripts = _script_dir(tmp_path, "some_other_flag")
+
+    errors = checker.check_gates_closed(
+        _table(_route()), scene_dir, None, script_dirs=(scripts,)
+    )
+    assert any("orphan_flag" in error for error in errors), errors
+
+
 # --- 生成的资源 -------------------------------------------------------------
 
 

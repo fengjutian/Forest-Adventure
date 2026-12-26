@@ -49,6 +49,10 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from world_flags import collect_flag_reads  # noqa: E402
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 REGION_DIR = REPO_ROOT / "game" / "resources" / "regions"
@@ -596,8 +600,15 @@ def check_gates_closed(
     table: dict,
     scene_dir: Path = SCENE_DIR,
     route_table_path: Path = ROUTE_TABLE_PATH,
+    script_dirs: tuple[Path, ...] | None = None,
 ) -> list[str]:
-    """门槛旗标必须有装置能置上；装置置的旗标必须真被某个区或路线用着。"""
+    """门槛旗标必须有装置能置上；装置置的旗标必须真被用着。
+
+    **「用着」有两种**：当区/路线的门槛，或者**有代码读它**
+    （世界事实，例如守林人的灯油倒进灯桩之后灯链常亮）。
+    两种都不是的话，这个旗标是死的：写进去了，没人读，
+    而那段代码看上去全对。
+    """
     errors: list[str] = []
     gate_flags = {
         str(r.get("gate_flag", ""))
@@ -605,6 +616,7 @@ def check_gates_closed(
         if isinstance(r, dict) and r.get("gate_flag")
     }
     known_flags = gate_flags | collect_route_flags(route_table_path)
+    known_flags |= collect_flag_reads(script_dirs)
     device_flags = collect_device_flags(scene_dir)
 
     for flag in sorted(gate_flags):
@@ -617,8 +629,9 @@ def check_gates_closed(
     for flag in sorted(device_flags):
         if flag not in known_flags:
             errors.append(
-                f"装置会置上旗标 `{flag}`，但没有区或路线把它当门槛用"
-                "（要么在区表里给它派上用场，要么把它删掉）"
+                f"装置会置上旗标 `{flag}`，但没有区或路线把它当门槛用，"
+                "也没有任何代码读它"
+                "（要么在区表里给它派上用场，要么在代码里读它，要么把它删掉）"
             )
 
     return errors
@@ -751,6 +764,7 @@ def run_all(
     terrain_path: Path = TERRAIN_PATH,
     preset_path: Path = PRESET_PATH,
     zone_table_path: Path = ZONE_TABLE_PATH,
+    script_dirs: tuple[Path, ...] | None = None,
 ) -> list[str]:
     """跑完所有检查，返回问题列表（空 = 全过）。"""
     table, errors = load_table(table_path)
@@ -762,7 +776,7 @@ def run_all(
     errors.extend(check_generated(table, region_dir, definition_path))
     errors.extend(check_code_defaults(table, definition_path, terrain_path))
     errors.extend(check_preset_alignment(table, preset_path))
-    errors.extend(check_gates_closed(table, scene_dir))
+    errors.extend(check_gates_closed(table, scene_dir, script_dirs=script_dirs))
     errors.extend(check_audio_zones(table, zone_table_path, scene_dir))
     return errors
 
