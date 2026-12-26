@@ -94,11 +94,13 @@ func _ready() -> void:
 	_test_pause_and_settings()
 	_test_ranger_station()
 	await _test_world_regions()
+	await _test_fog_never_out_trigger()
 	await _test_fog_forest_soundscape()
 	await _test_fog_forest_sites()
 	await _test_fog_forest_camp()
 	await _test_fog_lanterns()
 	await _test_fog_lamp_niche()
+	await _test_fog_never_out_chain()
 	await _test_wolf_den()
 	await _test_west_gully()
 	await _test_exploration_tools()
@@ -3184,6 +3186,44 @@ func _test_region_gate_blocks(flag: StringName) -> void:
 	GameState.set_flag(flag, true)
 
 
+## 雾林那一章「别把灯关掉」的**触发**：走进雾林这一区，章节就起头。
+##
+## **为什么单独一条用例盯触发**：这一章的起点是「一片林子」而不是「一个地点」。
+## 接线错在信号上（听的是 `location_entered` 而不是 `region_changed`）时，
+## 章节要么永远不开始，要么在玩家已经走远之后才开始——
+## 两种都很难从画面上看出来，所以这里从**还没进过雾林**的状态走一遍真实路径。
+##
+## **必须排在别的雾林用例前面**：那些用例早把玩家搬进雾林了，
+## 那样「章节还没启动」这句就没法验了。
+func _test_fog_never_out_trigger() -> void:
+	_assert(_quest_manager.get_definition(&"fog_never_out") != null,
+		"雾林那一章「别把灯关掉」已注册")
+	_assert(_quest_manager.get_state(&"fog_never_out") == null,
+		"还没走进雾林，章节没有启动（它不自动开始）")
+
+	var saved_position := _player.global_position
+	var saved_velocity := _player.velocity
+
+	# 走真实路径：把玩家挪进雾林，让区域系统自己判出进区、自己发信号。
+	# **不伪造 region_changed**——那样测的是「我发个信号，监听者会不会动」。
+	await _move_to_region(Vector3(-30.0, 0.0, -420.0), &"fog_forest")
+
+	var state := _quest_manager.get_state(&"fog_never_out")
+	_assert(state != null, "走进雾林 → 章节起头")
+	if state != null:
+		_assert(state.current_stage == 0,
+			"章节从「去取灯油」开始（实际第 %d 阶段）" % state.current_stage)
+		_assert(not state.is_objective_completed(&"take_lamp_oil"),
+			"刚进雾林时还没拿到灯油")
+
+	# 复原现场：后面的用例对「玩家现在在哪一区」有前提
+	# （比如声景用例一上来就断言「当前区不带专属分区」）。
+	_player.global_position = saved_position
+	_player.velocity = saved_velocity
+	for _i in range(30):
+		await get_tree().process_frame
+
+
 
 ## 雾林的专属声景：区 → 音频分区 → 声景开关。
 ##
@@ -4410,6 +4450,128 @@ func _test_fog_lamp_niche() -> void:
 
 	_player.global_position = saved_position
 	_player.velocity = saved_velocity
+
+
+## 雾林那一章「别把灯关掉」的**全程**：灯油 → 续灯桩 → 回柴棚歇脚。
+##
+## 走的是真实路径：灯油由灯龛的发现奖励给（前面的用例已经取到了），
+## 灯桩是场景里的一台设备，柴棚的火塘是真正的营火。
+##
+## **顺带验一件容易忘掉的事**：油倒进去之后，灯链**从此常亮**——
+## 不是「今晚亮一晚」。那是世界旗标 `fog_lamps_lit` 干的，
+## 与那条任务有没有被领走无关（docs/world-regions.md §10.11）。
+func _test_fog_never_out_chain() -> void:
+	var state := _quest_manager.get_state(&"fog_never_out")
+	_assert(state != null, "雾林那一章已经起头")
+	if state == null:
+		return
+
+	# --- 第一步：灯油（灯龛的发现奖励，前面的用例已经取到）---
+	_assert(_inventory.count_item(&"lamp_ember") == 1, "拿到了守林人的灯油")
+	_assert(state.is_objective_completed(&"take_lamp_oil"), "「取回灯油」完成")
+
+	# --- 油桩在世界里 ---
+	var device: DeviceInteractable = null
+	for node in get_tree().get_nodes_in_group(&"interactable"):
+		var interactable := node as DeviceInteractable
+		if interactable != null and interactable.device_id == &"fog_lantern_stake":
+			device = interactable
+			break
+	_assert(device != null, "雾林里有那根油桩")
+	if device == null:
+		return
+
+	var fog_forest := RegionMap.by_id(&"fog_forest")
+	_assert(RegionMap.region_at_z(device.global_position.z) == fog_forest,
+		"油桩在雾林那条带子里（z=%.1f）" % device.global_position.z)
+	var world := _find_world()
+	if world != null:
+		var ground := world.height_at(device.global_position.x, device.global_position.z)
+		_assert(absf(device.global_position.y - ground) < 0.5,
+			"油桩贴在地形上（y=%.2f，地形 %.2f）" % [device.global_position.y, ground])
+		_assert(world.in_clearance(Vector2(device.global_position.x, device.global_position.z)),
+			"油桩周围登记了清林区（树不该从桩子上长出来）")
+
+	# --- 灯链：白天是暗的（旗标还没置上）---
+	#
+	# **锁在白天**：夜里那条事件会把灯点亮，那时候就分不清
+	# 「灯亮着」是旗标干的还是事件干的。
+	var lanterns := _find_fog_lanterns()
+	_assert(lanterns != null, "场景里有「雾里的灯」表现节点")
+	var time_node := get_tree().get_first_node_in_group(&"time_of_day") as TimeOfDay
+	_assert(time_node != null, "昼夜系统已加载")
+	if time_node == null:
+		return
+	var was_locked := time_node.time_locked
+	var was_minutes := time_node.locked_minutes
+	time_node.time_locked = true
+	time_node.locked_minutes = 12.0 * 60.0
+	time_node.set_minutes(12.0 * 60.0)
+	if lanterns != null:
+		_assert(not lanterns.is_filled(), "还没续油，灯链没有续上")
+		_assert(is_zero_approx(lanterns.target_glow()), "白天没续油时灯链是暗的")
+
+	# --- 没有油就续不上：不能靠「先点桩子」跳过取油这一步 ---
+	var saved_capacity := _inventory.capacity
+	_inventory.capacity = maxi(saved_capacity, 24)
+	_inventory.remove_item(&"lamp_ember", 1)
+	device.interact(_player)
+	_assert(not device.is_repaired(), "没有灯油时油桩续不上")
+	_assert(not GameState.get_flag(&"fog_lamps_lit"), "没有灯油时旗标没有置上")
+	_assert(device.get_prompt(_player).contains("还缺"), "缺油时提示还缺灯油")
+	# 把油放回去。**这一放不发 item.collected**：那是「捡到」的信号，
+	# 这里只是把背包恢复原状，不是让玩家又捡了一次。
+	_inventory.add_item(&"lamp_ember", 1)
+	_assert(_inventory.count_item(&"lamp_ember") == 1, "灯油放回背包")
+
+	# --- 倒油 ---
+	device.interact(_player)
+	_assert(device.is_repaired(), "有灯油时油桩续上了")
+	_assert(_inventory.count_item(&"lamp_ember") == 0, "灯油倒进桩里（被消耗了）")
+	_assert(GameState.get_flag(&"fog_lamps_lit"), "续上油后旗标置上")
+	_assert(state.current_stage == 2,
+		"续上油后进入回柴棚歇脚的阶段（实际第 %d 阶段）" % state.current_stage)
+
+	# --- 灯链从此常亮 ---
+	if lanterns != null:
+		_assert(lanterns.is_filled(), "灯链认得自己已经续过油了")
+		for _i in range(5):
+			await get_tree().process_frame
+		_assert(lanterns.target_glow() > 0.0,
+			"白天也亮：灯链常亮，不再只亮在夜里")
+		# 亮起来要淡入（强度 3.6、速度 1.2/秒 → 约三秒）。
+		for _i in range(240):
+			await get_tree().process_frame
+			if lanterns.is_lit():
+				break
+		_assert(lanterns.is_lit(), "灯链真的亮起来了")
+
+	# --- 末一步：回柴棚歇脚 ---
+	var saved_camp := GameState.get_last_camp()
+	var ration_before := _inventory.count_item(&"ration")
+	var fire := _find_campfire(&"fog_wood_shed")
+	_assert(fire != null, "柴棚的营火在世界里")
+	if fire != null:
+		fire.interact(_player)
+	_assert(state.is_completed, "雾林那一章「别把灯关掉」完成")
+	_assert(_inventory.count_item(&"ration") == ration_before + 1,
+		"章节奖励已发放（口粮 ×1）")
+
+	# --- 复原现场 ---
+	#
+	# 这一章把世界旗标 `fog_lamps_lit` 置上了、也把灯桩修好了。
+	# 后面的用例不该继承这些：灯链「事件之外是暗的」那条断言
+	# 会在旗标还亮着的时候变红，而症状落在毫不相干的地方。
+	GameState.set_flag(&"fog_lamps_lit", false)
+	device.apply_persistent_state({"repaired": false})
+	GameState.mark_changed(device.stable_id, {"repaired": false})
+	_inventory.capacity = saved_capacity
+	if saved_camp == &"":
+		GameState.clear_last_camp()
+	else:
+		GameState.set_last_camp(saved_camp)
+	time_node.time_locked = was_locked
+	time_node.locked_minutes = was_minutes
 
 
 ## 找某个据点的营火。世界里还有主营地的营火，按 stable_id 认才准。

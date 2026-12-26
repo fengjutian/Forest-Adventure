@@ -1,0 +1,56 @@
+[gd_resource type="Resource" script_class="QuestDefinition" load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/quest_definition.gd" id="1_def"]
+[ext_resource type="Script" path="res://scripts/gameplay/quest_stage.gd" id="2_stage"]
+[ext_resource type="Script" path="res://scripts/gameplay/quest_objective.gd" id="3_obj"]
+
+[sub_resource type="Resource" id="QuestObjective_oil"]
+script = ExtResource("3_obj")
+id = &"take_lamp_oil"
+event_type = &"item.collected"
+target = &"lamp_ember"
+amount = 1
+description = "到北界的灯龛取回守林人留下的灯油"
+
+[sub_resource type="Resource" id="QuestObjective_fill"]
+script = ExtResource("3_obj")
+id = &"fill_lantern_stake"
+event_type = &"device.repaired"
+target = &"fog_lantern_stake"
+amount = 1
+description = "把灯油倒进岭隘口的灯桩，给整条灯链续上"
+
+[sub_resource type="Resource" id="QuestObjective_rest"]
+script = ExtResource("3_obj")
+id = &"rest_at_shed"
+event_type = &"camp.returned"
+target = &"fog_wood_shed"
+amount = 1
+description = "回雾林深处的柴棚歇脚"
+
+[sub_resource type="Resource" id="QuestStage_oil"]
+script = ExtResource("2_stage")
+id = &"find_lamp_oil"
+description = "灯链从岭隘口往北排到北界。沿着它走，去看看那盏一直亮着的灯——守林人留了一罐油在那里。"
+objectives = [SubResource("QuestObjective_oil")]
+
+[sub_resource type="Resource" id="QuestStage_fill"]
+script = ExtResource("2_stage")
+id = &"fill_the_stake"
+description = "把灯油带回岭隘口那根灯桩，倒进去。二十二盏灯从此不用等人来点。"
+objectives = [SubResource("QuestObjective_fill")]
+
+[sub_resource type="Resource" id="QuestStage_rest"]
+script = ExtResource("2_stage")
+id = &"rest_at_shed"
+description = "灯链亮着，从岭隘口一直排到北界灯龛。回雾林深处的柴棚歇一脚——那儿有守林人留下的东西。"
+objectives = [SubResource("QuestObjective_rest")]
+
+[resource]
+script = ExtResource("1_def")
+id = &"fog_never_out"
+title = "别把灯关掉"
+description = "岭上的装置响了，北面的路通了。雾林北界有座石龛，龛里一盏长明灯——守林人留了一罐灯油和一块木牌。木牌上只写着一句话：别把灯关掉。"
+auto_start = false
+reward_items = Array[Dictionary]([{"id": &"ration", "amount": 1}])
+stages = [SubResource("QuestStage_oil"), SubResource("QuestStage_fill"), SubResource("QuestStage_rest")]

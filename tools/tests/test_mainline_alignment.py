@@ -172,6 +172,46 @@ def test_extra_quest_is_reported() -> None:
     assert any("fog_forest_radio" in e for e in errors), errors
 
 
+# --- 任务有没有真的被注册 ---------------------------------------------------
+
+
+def test_repo_registers_every_quest() -> None:
+    """仓库里每一条任务都必须在 main.gd 注册过。"""
+    registered = check.load_registered_quest_ids()
+    assert "fog_never_out" in registered, registered
+    assert registered == set(check.EXPECTED_QUESTS) | set(check.SIDE_QUESTS), registered
+
+
+def test_unregistered_quest_is_reported() -> None:
+    """资源在、形状对，却忘了在 main.gd 注册 → 必须报错。
+
+    **任务资源存在 ≠ 任务被加载**：这一章永远不会出现在任务栏里，
+    而形状检查、可解析性检查全是绿的——从画面上看不出来。
+    """
+    registered = check.load_registered_quest_ids()
+    registered.discard("fog_never_out")
+
+    errors = check.check_quests_registered(registered)
+    assert any("fog_never_out" in e for e in errors), errors
+
+
+def test_orphan_registration_is_reported() -> None:
+    """main.gd 注册了没登记过的任务 → 必须报错。"""
+    registered = check.load_registered_quest_ids()
+    registered.add("mystery_quest")
+
+    errors = check.check_quests_registered(registered)
+    assert any("mystery_quest" in e for e in errors), errors
+
+
+def test_registered_ids_are_read_from_main_script() -> None:
+    """注册表是从 main.gd 真读出来的，不是写死的一份。"""
+    assert check.load_registered_quest_ids(check.MAIN_SCRIPT_PATH) == (
+        set(check.EXPECTED_QUESTS) | set(check.SIDE_QUESTS)
+    )
+    assert check.load_registered_quest_ids(check.DOC_DIR / "没有这个文件.gd") == set()
+
+
 # --- 支线任务 ---------------------------------------------------------------
 
 

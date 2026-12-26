@@ -29,9 +29,12 @@
    或**地点表里的地点 id**上（雾林那批地点是运行时造出来的，
    不在任何 .tscn 里，只扫场景会误判「找不到」）。
    目标**数量**也要与清单一致——「采 20 份草药」的任务永远做不完。
-4. 文档**不许回退**：垂直切片的两段正文里不得再出现完整版专属的道具，
+4. 任务**真的被注册**：每一条任务都必须在 ``main.gd`` 的
+   ``QUEST_DEFINITIONS`` 里注册过。**资源存在 ≠ 任务被加载**——
+   忘了注册的话那一章永远不会出现，而别的检查全是绿的。
+5. 文档**不许回退**：垂直切片的两段正文里不得再出现完整版专属的道具，
    并且必须提到垂直切片实际发生的事。
-5. 裁决记录**不许被删**：``docs/game-design.md`` 必须留着 §11 决策记录。
+6. 裁决记录**不许被删**：``docs/game-design.md`` 必须留着 §11 决策记录。
 
 跑法
 ----
@@ -59,6 +62,9 @@ DOC_DIR = REPO_ROOT / "docs"
 # 它们的 id 不出现在任何 .tscn 里。
 SITE_TABLE_PATH = REPO_ROOT / "game" / "resources" / "sites" / "sites.json"
 
+# 主场景控制器：任务资源必须在这里注册过才会被加载。
+MAIN_SCRIPT_PATH = REPO_ROOT / "game" / "scripts" / "main.gd"
+
 # --- 裁决 D2 的机器可读形态 -------------------------------------------------
 #
 # **已实现的主线任务链**。改了这里等于改主线，必须同步改文档。
@@ -66,6 +72,9 @@ SITE_TABLE_PATH = REPO_ROOT / "game" / "resources" / "sites" / "sites.json"
 # 前两条是垂直切片（裁决 D2）：营地无线电 → 守林站无线电。
 # 第三条是 M5 第一章：山脊信号装置——**切片之后**另起的一章，
 # 不是切片的一部分（切片的验收场景仍然收在守林站）。
+# 第四条是雾林那一章「别把灯关掉」：灯链续油。
+# 它是**雾林自己的主线**，与山脊那一章同级，不是支线——
+# 支线清单（SIDE_QUESTS）管的是「玩家去了某个地方才有的小事」。
 #
 # **耦合提醒**：改动主线任务链（加阶段、改目标、改任务资源）时，
 # 本文件的 ``EXPECTED_QUESTS`` 必须一起改，否则这个检查会失败——
@@ -106,6 +115,22 @@ EXPECTED_QUESTS: dict[str, dict] = {
             ("take_reflector_plate", "item.collected", "reflector_plate", 1),
             ("install_reflector_plate", "device.repaired", "ridge_signal_device", 1),
             ("report_to_camp", "camp.returned", "camp", 1),
+        ],
+    },
+    # 雾林那一章：取灯油 → 续灯桩 → 回柴棚歇脚。
+    #
+    # **第一步的材料由灯龛的发现奖励给**（`lamp_ember`），
+    # 中间那一步是**要消耗**它的（倒进灯桩），末了交回柴棚。
+    # 交回用的是 camp.returned——只有营火会发这个事件，
+    # 而柴棚是雾林里唯一能歇脚的地方。
+    "fog_never_out": {
+        "title": "别把灯关掉",
+        "auto_start": False,
+        "stages": ["find_lamp_oil", "fill_the_stake", "rest_at_shed"],
+        "objectives": [
+            ("take_lamp_oil", "item.collected", "lamp_ember", 1),
+            ("fill_lantern_stake", "device.repaired", "fog_lantern_stake", 1),
+            ("rest_at_shed", "camp.returned", "fog_wood_shed", 1),
         ],
     },
 }
@@ -347,6 +372,56 @@ def load_scene_ids() -> set[str]:
     return ids
 
 
+# ``main.gd`` 里 ``QUEST_DEFINITIONS`` 数组中的任务资源路径。
+_REGISTERED_QUEST_RE = re.compile(r'"res://resources/quests/([^"]+)\.tres"')
+
+
+def load_registered_quest_ids(main_path: Path | None = None) -> set[str]:
+    """``main.gd`` 的 ``QUEST_DEFINITIONS`` 里注册了哪些任务。
+
+    **为什么要单独读一份**：任务资源存在 ≠ 任务被加载。
+    资源文件摆在那里、形状也对，但 ``main.gd`` 忘了注册它时，
+    那一章永远不会出现在任务栏里——而别的检查全都照样是绿的。
+
+    文件名就是任务 id（``camp_comm_radio.tres`` → ``camp_comm_radio``），
+    这一份约定由本检查自己兜住：注册了没登记过的任务会报错。
+    """
+    if main_path is None:
+        main_path = MAIN_SCRIPT_PATH
+    if not main_path.exists():
+        return set()
+    text = main_path.read_text(encoding="utf-8")
+    start = text.find("QUEST_DEFINITIONS")
+    if start < 0:
+        return set()
+    end = text.find("]", start)
+    block = text[start:end] if end > 0 else text[start:]
+    return set(_REGISTERED_QUEST_RE.findall(block))
+
+
+def check_quests_registered(registered: set[str] | None = None) -> list[str]:
+    """每一条任务都必须真的被 ``main.gd`` 注册，而且只注册登记过的那些。
+
+    资源在、形状对，却忘了注册——这类问题**从画面上看不出来**：
+    任务栏里就是没有那一章，而所有别的检查都是绿的。
+    """
+    errors: list[str] = []
+    if registered is None:
+        registered = load_registered_quest_ids()
+    known = set(EXPECTED_QUESTS) | set(SIDE_QUESTS)
+    for quest_id in sorted(known - registered):
+        errors.append(
+            f"任务没有在 main.gd 的 QUEST_DEFINITIONS 里注册：{quest_id}"
+            "（资源在也不会被加载，这一章永远不会出现）"
+        )
+    for quest_id in sorted(registered - known):
+        errors.append(
+            f"main.gd 注册了没登记过的任务：{quest_id}"
+            "——它既不在主线清单里，也没登记为支线"
+        )
+    return errors
+
+
 # --- 检查项 -----------------------------------------------------------------
 
 
@@ -517,6 +592,7 @@ def run_all() -> list[str]:
     errors: list[str] = []
     errors.extend(check_quest_shape(quests))
     errors.extend(check_targets_resolvable(quests))
+    errors.extend(check_quests_registered())
     errors.extend(check_docs())
     return errors
 
@@ -531,6 +607,7 @@ def main() -> int:
     print("主线对齐自检：通过")
     print("  · 主线任务链形状与裁决 D2 一致")
     print("  · 主线目标全部可解析")
+    print("  · 每一条任务都在 main.gd 里注册过")
     print("  · 垂直切片文档未回退，裁决记录在位")
     return 0
 
