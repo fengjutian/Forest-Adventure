@@ -20,6 +20,13 @@ extends Node3D
 ## 事件 ID。这个节点只响应这个事件。
 @export var event_id: StringName = &"fog_lanterns"
 
+## 世界旗标：守林人的灯油倒进灯桩之后，灯链常亮。
+##
+## **它不是「事件」**：事件是夜里那一阵，事件过去了灯就灭；
+## 这一杆是**世界事实**——油倒进去了，灯就亮着，
+## 跟那条任务有没有被领走无关（docs/world-regions.md §10.11）。
+const LAMP_FLAG := &"fog_lamps_lit"
+
 ## 灯链的折线（世界 XZ）。从岭隘口往北，最后一段收在北界的灯龛前。
 ##
 ## **不是直线**：路要贴着地形走。折线由作者给几个拐点，
@@ -64,6 +71,8 @@ var _glow_instance: MultiMeshInstance3D
 var _positions: Array[Vector3] = []
 var _energy: float = 0.0
 var _target_energy: float = 0.0
+## 夜里那条事件是不是正开着。
+var _event_active: bool = false
 
 
 func _ready() -> void:
@@ -75,6 +84,9 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	# **旗标每帧看一眼**：油是玩家在游戏里按下去的，
+	# 旗标随时会变，而事件管理器不会因为它变了再来通知一次。
+	_refresh_target()
 	if is_equal_approx(_energy, _target_energy):
 		return
 	_energy = move_toward(_energy, _target_energy, fade_speed * delta)
@@ -85,8 +97,26 @@ func _process(delta: float) -> void:
 
 ## 世界事件接口。
 func apply_world_event(_event_id: StringName, active: bool) -> void:
-	_target_energy = glow_energy if active else 0.0
-	GameLog.info("雾里的灯切换", {"active": active})
+	_event_active = active
+	_refresh_target()
+	GameLog.info("雾里的灯切换", {"active": active, "filled": is_filled()})
+
+
+## 灯该亮到什么程度。
+##
+## **两个条件取或**：夜里那条事件把它点亮，或者守林人留下的油倒进去了。
+## 后者不是「事件」——它是**世界事实**（旗标 `fog_lamps_lit`）：
+## 油倒进去了，灯就亮着，跟那条任务有没有被领走无关。
+func _refresh_target() -> void:
+	var wanted := 0.0
+	if _event_active or GameState.get_flag(LAMP_FLAG, false):
+		wanted = glow_energy
+	_target_energy = wanted
+
+
+## 灯链是不是已经续过油了。测试用它验「倒进油之后灯就常亮」。
+func is_filled() -> bool:
+	return GameState.get_flag(LAMP_FLAG, false)
 
 
 # ------------------------------------------------------------------ 测试接口

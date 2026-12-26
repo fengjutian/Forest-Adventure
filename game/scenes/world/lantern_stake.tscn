@@ -1,0 +1,31 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/lantern_stake.gd" id="1_stake"]
+[ext_resource type="Script" path="res://scripts/interaction/device_interactable.gd" id="2_device"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_stake"]
+size = Vector3(0.5, 2.2, 0.5)
+
+[node name="LanternStake" type="Node3D"]
+script = ExtResource("1_stake")
+
+[node name="Interactables" type="Node3D" parent="."]
+
+[node name="OilStake" type="Node3D" parent="Interactables"]
+script = ExtResource("2_device")
+stable_id = &"fog_lantern_stake"
+device_id = &"fog_lantern_stake"
+required_item_id = &"lamp_ember"
+required_amount = 1
+prompt_text = "把守林人的灯油倒进灯桩"
+prop_visual = &"lantern_post"
+sets_world_flag = &"fog_lamps_lit"
+
+[node name="Body" type="StaticBody3D" parent="Interactables/OilStake"]
+metadata/arrow_surface = &"wood"
+collision_layer = 1
+collision_mask = 0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Interactables/OilStake/Body"]
+position = Vector3(0, 1.1, 0)
+shape = SubResource("BoxShape3D_stake")

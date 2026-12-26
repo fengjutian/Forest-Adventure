@@ -8,6 +8,7 @@ const QUEST_DEFINITIONS := [
 	"res://resources/quests/camp_comm_radio.tres",
 	"res://resources/quests/ranger_station_signal.tres",
 	"res://resources/quests/ridge_signal_device.tres",
+	"res://resources/quests/fog_never_out.tres",
 	"res://resources/quests/camp_herbalist.tres",
 	"res://resources/quests/hunter_legacy.tres",
 	"res://resources/quests/guardian_crystal.tres",
@@ -97,6 +98,9 @@ func _ready() -> void:
 	_wire_death_loop()
 	# 守林站的任务在玩家第一次进入站点时才启动（auto_start = false）
 	EventBus.location_entered.connect(_on_location_entered)
+	# 雾林那一章也一样：不自动开始，等玩家真的走进雾林。
+	# **触发的是「区」不是「点」**——雾林是一片林子，不是一个地标。
+	EventBus.region_changed.connect(_on_region_changed)
 	# 画质档位的场景级旋钮（阴影）要等场景建好才能落——
 	# 自动加载比场景先就绪，那一刻太阳还不存在。
 	QualityManager.apply_scene()
@@ -387,3 +391,17 @@ func _start_quest_once(quest_id: StringName) -> void:
 	if quest_manager.get_state(quest_id) != null:
 		return
 	quest_manager.start_quest(quest_id)
+
+
+## 走进雾林这一区 → 起「别把灯关掉」这一章。
+##
+## **为什么触发的是区而不是某个地点**：雾林是一片林子，不是一个点。
+## 玩家从岭隘口走进来，这一章就该出现在任务栏里——
+## 等他走到某个具体地方再开始，就晚了（那时候他可能已经走远了）。
+##
+## 顺序不用在这里判：雾林要进得去，先得修好岭上那个装置
+## （世界旗标 `fog_forest_open`），所以这一章天然排在岭上那一章之后。
+func _on_region_changed(region_id: StringName, _display_name: String) -> void:
+	if region_id != &"fog_forest":
+		return
+	_start_quest_once(&"fog_never_out")
