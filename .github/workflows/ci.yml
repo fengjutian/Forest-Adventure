@@ -91,6 +91,13 @@ jobs:
       - name: 路线表自检
         run: python tools/check_routes.py
 
+      # 探索工具契约自检：docs/game-design.md §4.2 列的工具，
+      # 代码里得件件有实现，需要按键的还得在输入映射里有动作。
+      # 抓的是「文档里写着一件工具、游戏里按不出来」——
+      # 望远镜与相机曾经就是这种状态：文档写了，代码里一件都没有。
+      - name: 探索工具契约自检
+        run: python tools/check_exploration_tools.py
+
       # 场景 parent 路径扫描：Godot 的 .tscn 里 parent="X" 只解析根的直接子节点，
       # 写成孙节点的话碰撞体会变成孤儿、触发器静默失效，而且没有测试会变红。
       - name: 场景 parent 路径扫描

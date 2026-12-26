@@ -95,17 +95,16 @@ func _draw() -> void:
 		elif kind == "discovery":
 			color = Color(0.55, 0.25, 0.15)
 		elif kind == "recorded":
-			# **望远镜记下的点**：方框 + 底下那道短横。
+			# **望远镜记下的点**：空心菱形。
 			#
-			# 画法要和「走到的」分得开：走到的地标是圆点（发现）或绿点（落脚点），
-			# 记下的是「我在这儿看见过」——同一处地方可能两个记号都有
-			# （走过又远远看见），形状不同才分得清。
-			var mark := Color(0.16, 0.28, 0.52)
-			draw_rect(Rect2(point - Vector2(5.0, 5.0), Vector2(10.0, 10.0)), mark, false, 2.0)
-			draw_line(point + Vector2(-5.0, 9.0), point + Vector2(5.0, 9.0), mark, 1.5)
+			# **不用方框**：方框是快速旅行落脚点的画法（方框 + 编号）。
+			# 两种东西画成同一个形状，玩家会把「我在那儿看见过」
+			# 读成「那儿可以传送过去」——而记下来的点根本没有这个意思。
+			var mark := Color(0.22, 0.30, 0.45)
+			draw_polyline(_diamond_points(point, 6.0), mark, 1.5)
 			draw_string(
-				font, point + Vector2(8.0, 4.0), String(entry.get("name", "")),
-				HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, Color(0.14, 0.24, 0.44)
+				font, point + Vector2(9.0, 4.0), String(entry.get("name", "")),
+				HORIZONTAL_ALIGNMENT_LEFT, -1.0, 12, Color(0.16, 0.22, 0.36)
 			)
 			continue
 		draw_circle(point, 4.0, color)
@@ -177,11 +176,43 @@ func _draw() -> void:
 		HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, Color(0.33, 0.27, 0.17)
 	)
 	# 图例：**记下的点与走到的点不是一回事**，图上得能分出来。
-	draw_string(
-		font, sheet.position + Vector2(18.0, 64.0),
-		"○ 走到过　·　□ 望远镜记下",
-		HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, Color(0.33, 0.27, 0.17)
-	)
+	_draw_legend(font, sheet)
+
+
+## 画图例：走到的（圆点）与记下的（菱形）。
+##
+## **图例里的符号是画出来的，不是打字打出来的**：
+## 字体里未必有「◇」这个字形，而图例画错了比没有图例更糟——
+## 玩家照着图例在图上找菱形，找到的却是另一种形状。
+## 顺带保证图例和实际画法一致：图例圆点就是地标的实心圆点。
+func _draw_legend(font: Font, sheet: Rect2) -> void:
+	var origin := sheet.position + Vector2(18.0, 64.0)
+	var text_color := Color(0.33, 0.27, 0.17)
+	var mark_color := Color(0.22, 0.30, 0.45)
+
+	# 走到的：实心圆点，和地标的画法一样。
+	draw_circle(origin + Vector2(4.0, -4.0), 3.5, Color(0.27, 0.2, 0.12))
+	draw_string(font, origin + Vector2(13.0, 0.0), "走到过",
+		HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, text_color)
+	var walked_width := font.get_string_size(
+		"走到过", HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11).x
+
+	# 记下的：空心菱形。
+	var diamond_center := origin + Vector2(13.0 + walked_width + 13.0, -4.0)
+	draw_polyline(_diamond_points(diamond_center, 6.0), mark_color, 1.5)
+	draw_string(font, origin + Vector2(13.0 + walked_width + 24.0, 0.0), "望远镜记下",
+		HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, text_color)
+
+
+## 菱形的顶点（首尾相接，闭合成一个圈）。
+func _diamond_points(center: Vector2, radius: float) -> PackedVector2Array:
+	return PackedVector2Array([
+		center + Vector2(0.0, -radius),
+		center + Vector2(radius, 0.0),
+		center + Vector2(0.0, radius),
+		center + Vector2(-radius, 0.0),
+		center + Vector2(0.0, -radius),
+	])
 
 
 func _sheet_rect() -> Rect2:

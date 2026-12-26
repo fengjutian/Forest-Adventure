@@ -82,8 +82,14 @@ func _process(delta: float) -> void:
 	# 但还回去之后就该闭嘴——弓要瞄准的时候，视野归弓写。
 	if _raise_t > 0.0:
 		_apply_fov()
-	elif _camera != null and not is_equal_approx(_camera.fov, _base_fov):
-		_camera.fov = _base_fov
+	else:
+		if _camera != null and not is_equal_approx(_camera.fov, _base_fov):
+			_camera.fov = _base_fov
+		# **灵敏度也一起还回去**：视野还回去了、鼠标却还是 0.30 倍，
+		# 玩家会以为游戏卡了。
+		# **不能指望弓来复位**：玩家没带弓时弓那套会提前返回、根本不写这个值，
+		# 灵敏度就会永远停在 0.30 上——而症状和「望远镜没放下」一模一样。
+		_player.look_sensitivity_scale = 1.0
 
 
 ## 现在该不该举起来。
@@ -117,12 +123,14 @@ func blocking_reason() -> String:
 ##
 ## **灵敏度也一起压**：视野窄了，同样的鼠标位移会甩得更远，
 ## 不压灵敏度的话，望远镜根本没法用。
+##
+## **灵敏度跟着视野一起走**（不是举到一半才生效）：放下时它跟着回到 1.0，
+## 不留在 0.30 上——那种「画面恢复了、手却还是慢的」很难让人看出原因。
 func _apply_fov() -> void:
 	if _camera == null:
 		return
 	_camera.fov = lerpf(_base_fov, binocular_fov, _raise_t)
-	if _raised:
-		_player.look_sensitivity_scale = lerpf(1.0, sensitivity_scale, _raise_t)
+	_player.look_sensitivity_scale = lerpf(1.0, sensitivity_scale, _raise_t)
 
 
 ## 望远镜是不是举着。
