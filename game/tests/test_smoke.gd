@@ -99,6 +99,7 @@ func _ready() -> void:
 	await _test_fog_forest_sites()
 	await _test_fog_forest_camp()
 	await _test_fog_lanterns()
+	await _test_overhunting()
 	await _test_fog_lamp_niche()
 	await _test_fog_never_out_chain()
 	await _test_wolf_den()
@@ -3662,7 +3663,11 @@ func _test_fog_lanterns() -> void:
 	time_node.set_minutes(12.0 * 60.0)
 	manager.force_end(&"fog_lanterns")
 	_assert(is_zero_approx(lanterns.target_glow()), "事件结束后灯链开始暗下去")
-	for _i in range(180):
+	# **等的是时间，不是帧数**：淡出是按秒走的（1.2 强度/秒，
+	# 从 3.6 淡到 0 要三秒），而 headless 下一帧可能只有几毫秒——
+	# 按 180 帧来等，在跑得快的机器上根本不够，灯还没淡完就断言「熄灭了」。
+	var deadline := Time.get_ticks_msec() + 8000
+	while Time.get_ticks_msec() < deadline:
 		await get_tree().process_frame
 		if not lanterns.is_lit():
 			break
@@ -3673,6 +3678,172 @@ func _test_fog_lanterns() -> void:
 	_player.velocity = saved_velocity
 	time_node.time_locked = was_locked
 	time_node.locked_minutes = was_minutes
+
+
+## 过度狩猎：这一区杀得越多，常驻的狼越多。
+##
+## **走真实路径**：把玩家挪进雾林，等刷怪器自己刷出狼，
+## 再一只只打死——账是刷怪器记的，不是测试替它写的。
+## 狼刚刷出来时离玩家 40～70 m，还没发现玩家，所以这一轮不会打起来。
+##
+## **为什么单独一条用例**：过度狩猎改写的正是「这一区该多刷几只」，
+## 而「清掉狼窝之后这一区不再多刷怪」那条断言看的是同一个数。
+## 所以这条必须自己把现场复原干净——否则症状会落在好几层之外。
+func _test_overhunting() -> void:
+	var spawner := get_tree().get_first_node_in_group(&"region_threat_spawner") as RegionThreatSpawner
+	_assert(spawner != null, "区域威胁刷怪器已挂载")
+	if spawner == null:
+		return
+	var fog_forest := RegionMap.by_id(&"fog_forest")
+	_assert(fog_forest != null, "区表里有雾林")
+	if fog_forest == null:
+		return
+
+	# **从干净的账开始**：前面的用例可能已经杀过狼。
+	var saved_kills := GameState.hunt_kills.duplicate(true)
+	GameState.hunt_kills.clear()
+	var saved_position := _player.global_position
+	var saved_velocity := _player.velocity
+	var saved_health := _player.health
+
+	await _move_to_region(Vector3(-140.0, 0.0, -480.0), &"fog_forest")
+
+	# --- 把刷出来的狼冻住 ---
+	#
+	# 狼会追着玩家跑，也会咬（一下 10 点）。这条用例要跑好几秒
+	# （等刷怪器补狼得等完一整个检查周期），玩家站在雾林里一动不动，
+	# 狼迟早扑上来——**咬死了也一样要命**：死亡界面留在场上，
+	# 后面的用例里 `toggle_map()` 直接早退，地图断言全红，
+	# 而那条用例跟这里一点关系都没有。
+	# 冻住它们的物理：照样打得死（`apply_damage` 是方法调用），只是不会扑上来。
+	_freeze_spawned_wolves()
+
+	# 等刷怪器刷出狼。
+	for _i in range(240):
+		await get_tree().process_frame
+		_freeze_spawned_wolves()
+		if spawner.spawned_count() >= 2:
+			break
+	_assert(spawner.spawned_count() >= 2,
+		"雾林里刷出了狼（实际 %d 只）" % spawner.spawned_count())
+
+	_assert(RegionThreatSpawner.hunt_extra(&"fog_forest") == 0,
+		"还没杀够，额外狼为 0")
+	_assert(spawner.effective_extra(fog_forest) == 2,
+		"常态下雾林多刷 2 只（威胁倍率 1.8）")
+
+	# 一只只打死，直到越过门槛。
+	var killed := 0
+	for _round in range(12):
+		var wolves := _spawned_wolves()
+		if wolves.is_empty():
+			# 刷怪器每 2 秒补一次，等它补上再打下一轮。
+			for _i in range(150):
+				await get_tree().process_frame
+				_freeze_spawned_wolves()
+				if not _spawned_wolves().is_empty():
+					break
+			wolves = _spawned_wolves()
+		for wolf in wolves:
+			wolf.apply_damage(99999.0)
+			killed += 1
+		for _i in range(3):
+			await get_tree().process_frame
+		if killed >= RegionThreatSpawner.HUNT_THRESHOLD:
+			break
+
+	_assert(killed >= RegionThreatSpawner.HUNT_THRESHOLD,
+		"打死了够数的狼（实际 %d 只）" % killed)
+	_assert(int(GameState.hunt_kills.get(&"fog_forest", 0)) == killed,
+		"这一区的账记在世界里")
+	_assert(RegionThreatSpawner.hunt_extra(&"fog_forest") >= 1,
+		"杀够了 → 这一区多出来的狼")
+	_assert(spawner.effective_extra(fog_forest) >= 3,
+		"这一区因此多刷狼（实际 %d 只）" % spawner.effective_extra(fog_forest))
+
+	# 反馈：森林有反应，而且说得出话。
+	var hud := _main.get_node_or_null("UI") as HUD
+	if hud != null:
+		_assert(hud.get_notice_text().contains("狼比往常多"),
+			"过度狩猎时给玩家一句提示（实际「%s」）" % hud.get_notice_text())
+
+	# --- 这笔账要能存回来 ---
+	#
+	# **走真正的存档路径**（JSON 往返）：存档是 `JSON.stringify` 出来的，
+	# 键会变成字符串——不回转成 StringName 的话，查询就落空了
+	# （`hunt_kills` 是**有类型**的字典，键不是 StringName 直接报错）。
+	var json := JSON.stringify(GameState.to_dict())
+	var restored: Dictionary = JSON.parse_string(json)
+	GameState.hunt_kills.clear()
+	GameState.from_dict(restored)
+	_assert(int(GameState.hunt_kills.get(&"fog_forest", 0)) == killed,
+		"这笔账进存档：JSON 存回去再读回来还在")
+	# 旧存档里没有这一段：按「没杀过」处理，不能让读档失败。
+	var legacy: Dictionary = GameState.to_dict()
+	legacy.erase("hunt_kills")
+	GameState.from_dict(legacy)
+	_assert(GameState.hunt_kills.is_empty(),
+		"旧存档缺这一段时按「没杀过」处理")
+
+	# --- 复原现场 ---
+	#
+	# **必须复原**：账不清掉的话，后面的用例会看到「多刷几只」，
+	# 而「清掉狼窝之后这一区不再多刷怪」那条断言就红了——
+	# 症状落在离原因好几层的地方。
+	#
+	# **狼也要解冻**：它们是刷怪器刷出来的，下一条用例还要跟它们打交道。
+	_unfreeze_spawned_wolves()
+	GameState.hunt_kills.clear()
+	for key in saved_kills:
+		GameState.hunt_kills[StringName(key)] = int(saved_kills[key])
+	_player.health = saved_health
+	_player.global_position = saved_position
+	_player.velocity = saved_velocity
+	# **玩家必须还活着**：死了会留下死亡界面，而死亡界面一开，
+	# 后面用例里的 `toggle_map()` 直接早退——那条断言红得毫无道理。
+	var alive_at_end := not _player.is_dead
+	if not alive_at_end:
+		# 复原要**连界面一起收**：死亡界面挂在 HUD 上，
+		# 只把玩家复活、界面留着，地图就再也开不了（见 `_place_player`）。
+		_player.revive()
+		if hud != null and hud.is_death_screen_open():
+			hud.hide_death_screen()
+	_assert(alive_at_end,
+		"这条用例结束时玩家还活着（死了的话死亡界面会挡住后面的用例）")
+
+
+## 由刷怪器刷出来的、还活着的狼。
+func _spawned_wolves() -> Array[EnemyBase]:
+	var wolves: Array[EnemyBase] = []
+	for node in get_tree().get_nodes_in_group(RegionThreatSpawner.SPAWNED_GROUP):
+		var enemy := node as EnemyBase
+		if enemy != null and enemy.is_alive():
+			wolves.append(enemy)
+	return wolves
+
+
+## 把刷怪器刷出来的狼冻住：不会追、不会咬，但照样能打死。
+##
+## **为什么要冻**：狼会追着玩家跑、也会咬。这条用例要跑好几秒
+## （等刷怪器补狼得等完一整个检查周期），玩家站在雾林里一动不动，
+## 狼迟早扑上来——**咬死了也一样要命**：死亡界面留在场上，
+## 后面的用例里 `toggle_map()` 直接早退，地图断言全红。
+##
+## 冻的是物理，不是「死亡」：`apply_damage` 是方法调用，照样能打死、
+## 照样发 `died`，账照样记得上。
+func _freeze_spawned_wolves() -> void:
+	for wolf in _spawned_wolves():
+		if wolf.is_physics_processing():
+			wolf.set_physics_process(false)
+
+
+## 把冻住的狼放回去。
+func _unfreeze_spawned_wolves() -> void:
+	for node in get_tree().get_nodes_in_group(RegionThreatSpawner.SPAWNED_GROUP):
+		var enemy := node as EnemyBase
+		if enemy == null or not enemy.is_alive():
+			continue
+		enemy.set_physics_process(true)
 
 
 ## 雾林的敌人据点：雾里的狼窝。
@@ -4323,10 +4494,44 @@ func _test_enemy_persistence() -> void:
 
 
 ## 把玩家挪到某处并等区域系统自己判出来。测试里「走真实路径」的那一步。
+##
+## **瞬移时必须把物理关掉**：远处区块的碰撞是**流式建**的，
+## 目标那块地还没建好时，玩家会一路掉进虚空（实测 ——53 m/s），
+## 等区块终于建好、玩家砸回地面时，落差十几米 → **摔死**。
+##
+## 症状落在离原因好几层的地方：死亡界面一开，后面的用例里
+## `toggle_map()` 直接早退（地图打不开），地图相关的断言全红——
+## 而那条用例跟「瞬移」一点关系都没有。
+## 所以这里的顺序是：关物理 → 瞬移 → 等区块 → 贴回地面 → 开物理 → 等站住。
 func _move_to_region(spot: Vector3, region_id: StringName) -> void:
 	var region_system := get_tree().get_first_node_in_group(&"region_system") as RegionSystem
-	_player.global_position = Vector3(spot.x, _ground_height(spot.x, spot.z), spot.z)
-	_player.velocity = Vector3.ZERO
+	var world := _find_world()
+
+	_player.set_physics_process(false)
+	# **走 teleport_to**：挪位置也是传送，坠落记录得一起清掉——
+	# 不然从高处挪到低处，一落地就被算成摔了三十米（当场摔死）。
+	_player.teleport_to(Vector3(spot.x, _ground_height(spot.x, spot.z), spot.z))
+
+	if world != null:
+		var coord := world.world_to_chunk(_player.global_position)
+		# **要等的是「碰撞」，不是「区块」**：区块建起来只要几帧，
+		# 而碰撞走的是另一条队列（每帧只建一块），还得等下一次刷新才排得上队。
+		# 早到一步，脚下就没有地面，玩家会一路掉进虚空（实测 ——53 m/s）。
+		for _i in range(600):
+			var chunk := world.get_chunk(coord)
+			if chunk != null and chunk.has_collision():
+				break
+			await get_tree().process_frame
+		for _i in range(4):
+			await get_tree().physics_frame
+		_player.teleport_to(Vector3(spot.x, world.height_at(spot.x, spot.z) + 0.05, spot.z))
+
+	_player.set_physics_process(true)
+	for _i in range(120):
+		await get_tree().physics_frame
+		if _player.is_on_floor():
+			break
+
 	for _i in range(30):
 		await get_tree().process_frame
 		var current := region_system.current_region() if region_system != null else null
