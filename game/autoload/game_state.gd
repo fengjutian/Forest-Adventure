@@ -18,6 +18,16 @@ var discovered_locations: Dictionary = {}
 ## 见 docs/vertical-slice-completion.md §4。
 var world_events: Dictionary = {}
 
+## 各区累计被玩家杀掉的「林子里的狼」。区 id → 次数。
+##
+## **它是世界事实**：玩家在雾林里杀得越多，那片林子常驻的狼就越多
+## （docs/archery-and-realism.md §4 P2-1「过度狩猎的代价」）。
+## 守林员的日志里写着同一件事——他打死了六只，后来又数到十五只。
+##
+## **它不是旗标**：旗标是「是/不是」，这里是「有多少」。
+## 与任务状态无关：任务有没有被领走，跟这片林子记不记你的账没关系。
+var hunt_kills: Dictionary[StringName, int] = {}
+
 var current_scene_id: StringName = &""
 var current_region_id: StringName = &""
 
@@ -179,6 +189,7 @@ func to_dict() -> Dictionary:
 		"changed_objects": changed_objects.duplicate(true),
 		"discovered_locations": discovered_locations.duplicate(true),
 		"world_events": world_events.duplicate(true),
+		"hunt_kills": hunt_kills.duplicate(true),
 		"chunked_world": {
 			"seed": world_seed,
 			"modifications": chunk_modifications.duplicate(true),
@@ -199,6 +210,13 @@ func from_dict(data: Dictionary) -> void:
 	# 这两段是后加的，旧存档里没有：缺字段按空处理，不能让读档失败
 	discovered_locations = (data.get("discovered_locations", {}) as Dictionary).duplicate(true)
 	world_events = (data.get("world_events", {}) as Dictionary).duplicate(true)
+	# 猎杀计数也是后加的：旧存档里没有这一段，按「没杀过」处理。
+	# **键要转回 StringName**：JSON 把键存成字符串，
+	# 直接塞回字典的话查询会落空（与 world_flags 同理）。
+	var hunt_raw: Dictionary = data.get("hunt_kills", {})
+	hunt_kills.clear()
+	for key in hunt_raw:
+		hunt_kills[StringName(key)] = int(hunt_raw[key])
 	# 检查点也是后加的：旧存档里没有这一段，按「没歇过」处理。
 	last_camp = StringName(data.get("last_camp", ""))
 

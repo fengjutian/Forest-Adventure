@@ -95,8 +95,9 @@ func respawn_player(player: Player, spawn_id: StringName = &"") -> bool:
 		# 出生点标记通常放在地形上，贴地后再留一点余量避免初始穿插
 		target.y = float(terrain.call("height_at", target.x, target.z)) + 0.05
 
-	player.global_position = target
-	player.velocity = Vector3.ZERO
+	# **走 teleport_to**：重生是一次传送，坠落记录得一起清掉——
+	# 在山崖上摔死的人，重生后落地会被再算一次摔（当场再死一次）。
+	player.teleport_to(target)
 	player.set_control_enabled(true)
 	player_respawned.emit(spawn_id)
 	GameLog.info("玩家已重生", {"spawn": spawn_id, "position": target})

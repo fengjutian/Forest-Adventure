@@ -28,6 +28,13 @@ const THIRD_PERSON_HEIGHT_CROUCH := 1.05
 ## 过肩偏移：相机挂在右肩后方，角色略偏左，不是正对后脑勺。
 const SHOULDER_OFFSET := 0.45
 
+## 位置突变超过这个距离（米），就当是被传送了（见 `_check_teleport`）。
+##
+## **为什么是 3 m**：物理是固定 60 Hz 跑的，一帧最多移动半个身位
+## （冲刺 ~7 m/s、下落 ~30 m/s，落一帧也就半米），
+## 三米远不到；而传送（重生、快速旅行、读档）动辄几十米。
+const TELEPORT_DISTANCE := 3.0
+
 ## 视角模式。默认第三人称——玩家看得见自己的角色（docs/game-design.md §4.1）。
 enum ViewMode { FIRST_PERSON, THIRD_PERSON }
 
@@ -63,6 +70,8 @@ var _control_enabled: bool = true
 var _mouse_captured: bool = false
 var _fall_apex_y: float = 0.0
 var _airborne: bool = false
+## 上一帧结束时的位置。用来认「这一帧的位置不是走过来的」（见 `_check_teleport`）。
+var _last_position: Vector3 = Vector3.ZERO
 var _last_stamina_broadcast: float = -1.0
 var _last_health_broadcast: float = -1.0
 var _stamina_regen_blocked: bool = false
@@ -284,6 +293,7 @@ func _notification(what: int) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	_check_teleport(delta)
 	_check_void_fall(delta)
 	_prev_velocity_y = velocity.y
 	if not _control_enabled:
@@ -291,6 +301,7 @@ func _physics_process(delta: float) -> void:
 		velocity.z = move_toward(velocity.z, 0.0, tuning.acceleration * delta)
 		move_and_slide()
 		_update_landing()
+		_last_position = global_position
 		return
 
 	_update_crouch()
@@ -307,6 +318,25 @@ func _physics_process(delta: float) -> void:
 	_update_landing()
 	_update_footsteps()
 	_update_state()
+	_last_position = global_position
+
+
+## 位置突变 = 被传送了。传送不是坠落，之前那次「起跳最高点」要作废。
+##
+## **为什么**：坠落伤害算的是「起跳到落地的高度差」，而最高点是在
+## **起跳那一刻**记下的。玩家被传送之后（重生、快速旅行、读档、
+## 测试里挪位置），那个最高点还留在原地——于是一落地就被算成
+## 「从三十米高处摔下来」，白挨一顿摔死伤害；
+## 在高处摔死的人重生后落地会被再摔一次，当场再死一遍。
+##
+## **判据是「与预期位置的差」**：用上一帧的速度推算玩家「应该」到哪，
+## 真摔下来时位置与预期是对得上的，不会被误判成传送。
+func _check_teleport(delta: float) -> void:
+	var expected := _last_position + velocity * delta
+	if global_position.distance_to(expected) <= TELEPORT_DISTANCE:
+		return
+	_airborne = false
+	_fall_apex_y = global_position.y
 
 
 ## 高速下坡吸附。
@@ -760,6 +790,38 @@ func revive() -> void:
 func clear_death_state() -> void:
 	is_dead = false
 	set_control_enabled(true)
+	# **坠落记录也要清**：玩家是在空中咽的气时，最高点还记在山崖上，
+	# 复活后一落地就被算成「从那儿摔下来」——当场再死一次。
+	reset_fall_state()
+
+
+## 把玩家放到某个位置（瞬移）。
+##
+## **为什么要有这个函数，而不是直接写 `global_position`**：
+## 坠落伤害算的是「起跳到落地的高度差」，而最高点是在**起跳那一刻**
+## 记下的。玩家被瞬移之后，那个最高点还留在原地——于是他一落地
+## 就被算成「从三十米高处摔下来」，白挨一顿摔死伤害：
+## 在高处摔死的人重生后会被再摔一次（`revive` → `respawn_player`
+## 正好是这个顺序），测试里挪个位置也能摔死人。
+##
+## **传送不是坠落**：之前那次记录不算数。
+##
+## 所有传送点都走这里（重生、快速旅行、读档、测试挪位置），
+## 免得哪天多一个传送点就漏了复位。
+func teleport_to(position: Vector3) -> void:
+	global_position = position
+	velocity = Vector3.ZERO
+	_last_position = position
+	reset_fall_state()
+
+
+## 清掉「正在下落」的记录。
+##
+## 见 `teleport_to` 的说明：传送与复活之后都要调，
+## 否则上一次坠落留下的最高点会被算进这一次。
+func reset_fall_state() -> void:
+	_airborne = false
+	_fall_apex_y = global_position.y
 
 
 ## 消耗体力。蓄力、重击等动作用。
@@ -858,7 +920,9 @@ func from_dict(data: Dictionary) -> void:
 	var transform_data: Dictionary = data.get("player_transform", {})
 	var position: Array = transform_data.get("position", [0.0, 0.0, 0.0])
 	if position.size() == 3:
-		global_position = Vector3(float(position[0]), float(position[1]), float(position[2]))
+		# **走 teleport_to**：读档也是一次传送，坠落记录得一起清掉
+		# （存档里没有速度，传送把速度归零正合适）。
+		teleport_to(Vector3(float(position[0]), float(position[1]), float(position[2])))
 	rotation.y = float(transform_data.get("rotation_y", 0.0))
 
 	var state: Dictionary = data.get("player_state", {})
