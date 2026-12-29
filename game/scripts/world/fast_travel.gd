@@ -49,8 +49,9 @@ func travel_to(point: FastTravelPoint) -> bool:
 	if terrain != null and terrain.has_method("height_at"):
 		target.y = float(terrain.call("height_at", target.x, target.z)) + 0.05
 
-	player.global_position = target
-	player.velocity = Vector3.ZERO
+	# **走 teleport_to**：传送要把「坠落记录」一起清掉——
+	# 玩家正落在山崖上时传过来，落地就会被算成摔了一跤。
+	player.teleport_to(target)
 	travelled.emit(point.fast_travel_id, point.display_name)
 	GameLog.info("快速旅行", {"point": point.fast_travel_id, "position": target})
 	return true
