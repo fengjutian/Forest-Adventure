@@ -3,28 +3,28 @@
   "recorded_at": "2027-01-01",
   "mode": "windowed",
   "summary": {
-    "samples": 18,
+    "samples": 17,
     "duration_seconds": 180.0,
     "mode": "windowed",
     "quality": "medium",
     "vsync_enabled": false,
-    "avg_frame_ms": 2.332,
-    "worst_frame_ms": 44.956,
-    "p95_frame_ms": 2.822,
-    "p99_worst_frame_ms": 44.956,
-    "median_worst_frame_ms": 23.038,
-    "growth_mb_per_min": -3.366,
-    "growth_steady_mb_per_min": -1.4871,
-    "growth_steady_se_mb_per_min": 1.6213,
+    "avg_frame_ms": 2.563,
+    "worst_frame_ms": 43.863,
+    "p95_frame_ms": 3.087,
+    "p99_worst_frame_ms": 43.863,
+    "median_worst_frame_ms": 21.845,
+    "growth_mb_per_min": -5.3048,
+    "growth_steady_mb_per_min": -4.039,
+    "growth_steady_se_mb_per_min": 0.8896,
     "cycle_drift_mb_per_min": 0.0,
     "cycle_seconds": 0.0,
     "cycle_count": 0,
-    "static_mem_start_mb": 168.47,
-    "static_mem_end_mb": 165.36,
-    "static_mem_peak_mb": 168.47,
+    "static_mem_start_mb": 170.92,
+    "static_mem_end_mb": 152.7,
+    "static_mem_peak_mb": 170.92,
     "orphan_node_max": 0,
     "orphan_node_end": 0,
-    "loaded_chunks_max": 169,
+    "loaded_chunks_max": 143,
     "teleports": 48,
     "events_forced": 36,
     "forced_event_starts": 36,
@@ -37,11 +37,11 @@
       "player_deaths": 0,
       "regions": {
         "fog_forest": {
-          "seconds": 145.04,
+          "seconds": 145.03,
           "visits": 4
         },
         "pine_valley": {
-          "seconds": 154.96,
+          "seconds": 154.94,
           "visits": 5
         }
       },
@@ -152,9 +152,9 @@
   "vsync_enabled": false,
   "machine": {
     "utilization_pct": 6,
-    "memory_used_mb": 2398,
+    "memory_used_mb": 2578,
     "memory_total_mb": 8188,
-    "memory_ratio": 0.293,
+    "memory_ratio": 0.315,
     "contended": false
   }
 }
