@@ -607,3 +607,143 @@ def test_load_baseline_rejects_vsync_mismatch(tmp_path: Path) -> None:
     )
     assert perf.load_baseline(path, "windowed", "", True) is not None
     assert perf.load_baseline(path, "windowed", "", False) is None
+
+
+# --- 覆盖闸门：这一轮到底测到了什么 ------------------------------------------
+
+
+def _coverage(regions: dict[str, float], waypoints: list[dict] | None = None) -> dict:
+    """造一段覆盖证据（形状与长跑脚本写出来的 `coverage` 一致）。"""
+    return {
+        "regions": {
+            region_id: {"seconds": seconds, "visits": 1}
+            for region_id, seconds in regions.items()
+        },
+        "waypoints": waypoints if waypoints is not None else [],
+        "unvisited_regions": [],
+    }
+
+
+def test_required_regions_comes_from_the_region_table() -> None:
+    """要求覆盖的区必须来自**区表本身**，不能是手抄的清单。
+
+    手抄的清单会漏：新增一个区而忘了加进去，
+    覆盖闸门就会对那个区睁一只眼闭一只眼。
+    """
+    required = perf.required_regions()
+    assert required is not None
+    assert "pine_valley" in required
+    assert "fog_forest" in required
+
+
+def test_coverage_gate_passes_when_every_region_was_visited() -> None:
+    required = perf.required_regions()
+    assert required is not None and required
+    payload = _payload(_flat_samples(10), mode="headless")
+    payload["coverage"] = _coverage({region_id: 100.0 for region_id in required})
+    issues = perf.coverage_issues(payload)
+    assert [i for i in issues if i.level == "FAIL"] == []
+
+
+def test_coverage_gate_fails_when_a_region_was_never_visited() -> None:
+    """**负例**：漏掉任意一个区都必须判 FAIL。"""
+    required = perf.required_regions()
+    assert required is not None and required
+    missing = sorted(required)[0]
+    payload = _payload(_flat_samples(10), mode="headless")
+    payload["coverage"] = _coverage(
+        {region_id: 100.0 for region_id in required if region_id != missing}
+    )
+    issues = perf.coverage_issues(payload)
+    assert any(i.level == "FAIL" and missing in i.message for i in issues)
+
+
+def test_coverage_gate_catches_the_fog_forest_gap() -> None:
+    """§7.5 那个坑：路线没到过雾林，报告却像覆盖了全世界。
+
+    原来的长跑路线六个路点 z 全部 ≥ −300，雾林在 z ≤ −400——
+    于是那份「60 分钟内存几乎不涨」的结论从来没覆盖过雾林内容，
+    而报告里没有任何地方能看出这一点。
+    """
+    required = perf.required_regions()
+    assert required is not None
+    assert "fog_forest" in required, "区表里没有雾林了——这个用例针对的就是它"
+    payload = _payload(_flat_samples(10), mode="headless")
+    payload["coverage"] = _coverage(
+        {region_id: 100.0 for region_id in required if region_id != "fog_forest"}
+    )
+    issues = perf.coverage_issues(payload)
+    assert any(i.level == "FAIL" and "fog_forest" in i.message for i in issues)
+
+
+def test_coverage_gate_fails_when_a_waypoint_was_never_visited() -> None:
+    """**负例**：区覆盖了，但这一区里某个路点没走到 → 也要判 FAIL。
+
+    雾林有 5 个路点（灯链起点、灯链中段、灯龛、狼窝、旧柴棚），
+    只走到 1 个也算「覆盖了雾林」，但那显然不是「压过雾林」。
+    """
+    required = perf.required_regions()
+    assert required is not None
+    payload = _payload(_flat_samples(10), mode="headless")
+    payload["coverage"] = _coverage(
+        {region_id: 100.0 for region_id in required},
+        [
+            {"index": 0, "label": "营地", "visits": 3},
+            {"index": 1, "label": "灯龛", "visits": 0},
+        ],
+    )
+    issues = perf.coverage_issues(payload)
+    assert any(i.level == "FAIL" and "灯龛" in i.message for i in issues)
+
+
+def test_coverage_gate_reports_legacy_results_as_info_not_failure() -> None:
+    """老结果没有覆盖段 → 只报 INFO，不能当成失败。
+
+    老结果是过去拍的，拿今天的标准去否定它没有意义；
+    但也不能当成通过——所以要把「这一轮没法验覆盖」说出来。
+    """
+    payload = _payload(_flat_samples(10), mode="headless")
+    issues = perf.coverage_issues(payload)
+    assert [i for i in issues if i.level == "FAIL"] == []
+    assert any(i.level == "INFO" and "覆盖" in i.message for i in issues)
+
+
+def test_coverage_gate_fails_when_the_region_table_is_unreadable(monkeypatch) -> None:
+    """**查不到就不能当成通过**：闸门静默失效比没有闸门更糟。"""
+    monkeypatch.setattr(perf, "REGIONS_TABLE", Path("不存在的/regions.json"))
+    required = {"pine_valley", "fog_forest"}
+    payload = _payload(_flat_samples(10), mode="headless")
+    payload["coverage"] = _coverage({region_id: 100.0 for region_id in required})
+    issues = perf.coverage_issues(payload)
+    assert any(i.level == "FAIL" and "区表" in i.message for i in issues)
+
+
+def test_main_fails_when_a_region_was_never_visited(tmp_path: Path, monkeypatch) -> None:
+    """端到端：退出码必须是 1（这条是真正的闸门，不只是报告里的一句话）。"""
+    monkeypatch.setattr(perf, "gpu_state", lambda: None)
+    required = perf.required_regions()
+    assert required is not None and required
+    missing = sorted(required)[0]
+    payload = _payload(_flat_samples(10), mode="headless")
+    payload["coverage"] = _coverage(
+        {region_id: 100.0 for region_id in required if region_id != missing}
+    )
+    current = tmp_path / "soak.json"
+    current.write_text(json.dumps(payload), encoding="utf-8")
+    assert perf.main(["--current", str(current)]) == 1
+
+
+def test_baseline_records_which_regions_it_covered() -> None:
+    """基线要记下它覆盖了哪些区。
+
+    后来的人看到一份「内存几乎不涨」的基线，
+    得知道这个结论是在什么范围里测出来的。
+    """
+    required = perf.required_regions()
+    assert required is not None
+    payload = _payload(_flat_samples(10), mode="headless")
+    payload["coverage"] = _coverage({region_id: 80.0 for region_id in required})
+    baseline = perf.build_baseline(perf.summarize(payload))
+    covered = baseline["summary"]["coverage"]["regions"]
+    assert set(covered) == set(required)
+    assert covered["fog_forest"]["seconds"] == 80.0

@@ -14,10 +14,25 @@ extends Node
 ##    这一段**不采样**——不预热的话，量到的「增长」是植被在渐进构建，
 ##    不是泄漏，两回事混在一起就分不出真假了。
 ## 2. **测量阶段**：玩家沿路点漫游并周期性瞬移，持续触发区块的加载与卸载；
-## 3. **轮换天气与昼夜**，并反复 `force_start` / `force_end` 两个世界事件
-##    （`night_bloom` 生成 48 丛发光植物，`creek_surge` 改水位与碰撞）——
+## 3. **轮换天气与昼夜**，并反复 `force_start` / `force_end` 四个世界事件
+##    （`night_bloom` 生成 48 丛发光植物，`creek_surge` 改水位与碰撞，
+##    `fog_creep` 压能见度，`fog_lanterns` 点亮雾林那串灯）——
 ##    「事件开始时造对象、结束时必须释放」是泄漏的头号嫌疑；
-## 4. 每 `--sample-seconds` 采样一次内存、对象数、帧时间。
+## 4. 每 `--sample-seconds` 采样一次内存、对象数、帧时间；
+## 5. **记下这一轮到底走到了哪儿**：每个生态区待了多久、每个路点去了几次、
+##    刷怪器在雾林刷出过多少只狼。写进 JSON 的 `coverage` 段。
+##
+## ## 为什么第 5 条这么要紧
+##
+## 「60 分钟没问题」这句话，只对它**走过的地方**成立。
+## 原来的六个路点全在松木林里（z ≥ −300），而雾林在 z ≤ −400——
+## **它从来没被走到过**。雾林的内容是 2026-12 之后才有的，
+## 于是那份「内存几乎不涨」的结论从来没覆盖过雾林：
+## 见 docs/performance-and-stability.md §7.5。
+##
+## 现在路线覆盖了每一个生态区，而且**脚本启动时会自检**：
+## 路线漏了哪个区，它直接退出（退出码 4），
+## 而不是给出一份「只覆盖半张图」却看着很好的报告。
 ##
 ## `--event-seconds 0` 表示**不强制开关事件**，让事件只按条件自然发生。
 ## 这一档必须留着：强制开关会把「条件成立 → 事件自动开始」这条路径
@@ -28,7 +43,7 @@ extends Node
 ## 那边才有阈值和单测，这边只负责测量并写 JSON。
 ##
 ## 退出码：0 = 跑完并写出了 JSON；1 = 区域触发器接线有问题（功能静默失效）；
-## 2 = 用法错误；3 = 看门狗超时。
+## 2 = 用法错误；3 = 看门狗超时；4 = 路线没覆盖到全部生态区。
 ##
 ## 注意：**无头模式测不出渲染帧率**。`--headless` 用的是空渲染器，
 ## 帧时间只反映游戏逻辑与流式加载的开销。30 FPS 那条退出条件要用带窗口的跑法验。
@@ -48,8 +63,17 @@ const WATCHDOG_MARGIN_SECONDS := 90.0
 ## 预热阶段的瞬移间隔：比测量阶段快，好尽快把整张地图走一遍。
 const WARMUP_HOP_SECONDS := 3.0
 
-## 漫游路点（X, Z）。覆盖营地、涌泉、猎人营地、守林站与两个远端，
-## 让区块加载/卸载的覆盖面尽量大。
+## 漫游路点（X, Z）。
+##
+## 覆盖松木林的东西（营地、涌泉、猎人营地、守林站）、两个远端，
+## 以及**越岭往北的雾林**：岭上装置、灯链起点、灯链中段、灯龛、狼窝、林中旧柴棚。
+##
+## **雾林这一段是后加的**：原来的六个路点 z 全部 ≥ −300，
+## 而雾林在 z ≤ −400——那份「60 分钟内存几乎不涨」的结论
+## **从来没覆盖过雾林内容**（docs/performance-and-stability.md §7.5）。
+##
+## 顺带把雾林里几处内容都压到了：灯链（22 盏灯 + 石头 + 矮桩）、
+## 狼窝（据点里三只狼）、柴棚（安全据点）、灯龛（北界那盏灯）。
 const ROUTE: Array[Vector2] = [
 	Vector2(0.0, 0.0),
 	Vector2(18.0, -130.0),
@@ -57,6 +81,41 @@ const ROUTE: Array[Vector2] = [
 	Vector2(40.0, -240.0),
 	Vector2(-320.0, 240.0),
 	Vector2(330.0, -300.0),
+	Vector2(-30.0, -380.0),
+	Vector2(-6.0, -404.0),
+	Vector2(-60.0, -468.0),
+	Vector2(-140.0, -492.0),
+	Vector2(-230.0, -470.0),
+	Vector2(185.0, -498.0),
+]
+
+## 路点的人话名字。与 `ROUTE` 一一对应（启动时自检长度）。
+## 只写给人看：报告里说「灯龛」比说「(−140, −492)」有用得多。
+const ROUTE_LABELS: Array[String] = [
+	"营地",
+	"涌泉",
+	"猎人营地",
+	"守林站",
+	"西南远端",
+	"东南远端",
+	"岭上装置",
+	"灯链起点",
+	"灯链中段",
+	"灯龛",
+	"狼窝",
+	"林中旧柴棚",
+]
+
+## 强制开合的世界事件。**事件表里有的每一个都得压到**：
+## 「事件开始时造对象、结束时必须释放」是泄漏的头号嫌疑，
+## 而漏掉的事件谁也不会发现——原来的长跑只压了 4 个里的 2 个
+## （`night_bloom` 与 `creek_surge`），
+## `fog_creep`（压能见度）与 `fog_lanterns`（点亮雾林那串灯）从来没被压过。
+const FORCED_EVENTS: Array[StringName] = [
+	&"night_bloom",
+	&"creek_surge",
+	&"fog_creep",
+	&"fog_lanterns",
 ]
 
 ## 天气轮换表。`creek_surge` 需要连续下雨 3 分钟才会触发，
@@ -87,6 +146,33 @@ var _samples: Array[Dictionary] = []
 var _route_index := 0
 var _weather_index := 0
 var _event_phase := 0
+
+## 每个生态区待了多久（秒）、进去过几次。
+##
+## **这是长跑的自证**：报告说「60 分钟没问题」的时候，
+## 这段数据说明它到底覆盖了哪里。
+## 没有它，「没问题」就只是一句没人能核对的话——
+## 原来的长跑正是这样：路线从没到过雾林，报告却长得像覆盖了全世界。
+var _region_stats: Dictionary = {}
+## 上一次所在的区。区变了才算「进去过一次」。
+var _last_region_id: StringName = &""
+## 每个路点被瞬移到过几次。
+var _waypoint_visits: Dictionary = {}
+## 长跑开始时替玩家打开的门槛旗标。
+var _opened_flags: Array[String] = []
+## 刷怪器同时在场上的狼的峰值。
+##
+## **覆盖到雾林不等于刷怪器在雾林刷过狼**：刷怪器只在「玩家当前所在、
+## 且已经开放」的区刷（`RegionThreatSpawner._tick`）。这个峰值是
+## 「雾林那套刷怪→回收」这条路径真的被跑到过的唯一证据。
+var _spawned_wolves_max := 0
+## 上一次数场上有多少只狼是什么时候（秒）。每秒数一次就够。
+var _last_spawn_check_at := 0.0
+## 玩家死过几次。
+##
+## 玩家死了狼就不再追，整轮测的就是另一件事了；
+## 而且死亡界面会留在屏幕上。所以这里让玩家不死，并记下发生过几次。
+var _player_deaths := 0
 
 ## 区域触发器的接线自检结果。整轮只查一次。
 var _wiring: Array[Dictionary] = []
@@ -155,6 +241,35 @@ func _ready() -> void:
 		get_tree().quit(2)
 		return
 
+	# 路点与路点名字必须一一对应。名字只写给人看，但它也进了报告——
+	# 对不上会让报告里的人话和坐标各说各的。
+	if ROUTE_LABELS.size() != ROUTE.size():
+		push_error("长跑路点与路点名字对不上：%d 个路点，%d 个名字" % [
+			ROUTE.size(), ROUTE_LABELS.size(),
+		])
+		get_tree().quit(4)
+		return
+
+	# 路线自检：**开跑之前**先查路线覆盖了哪些区。
+	#
+	# 路线漏了一个区，长跑就会给出一份「只覆盖部分内容」的报告，
+	# 而报告本身看不出这一点（这就是 §7.5 那个坑）。
+	# 所以这里直接退出（退出码 4）：与其给一份好看的报告，
+	# 不如让「加了区却忘了改路线」这件事当场暴露。
+	#
+	# **区表读空时也要拦**：读不到区 → 上面那个循环一次都不跑 →
+	# 路线自检会**静默通过**，等于闸门不存在。
+	var regions := RegionMap.all()
+	if regions.is_empty():
+		push_error("生态区表读不到（%s）：路线自检没法做，直接退出" % RegionMap.REGION_DIR)
+		get_tree().quit(4)
+		return
+	var missing := _missing_regions()
+	if not missing.is_empty():
+		push_error("长跑路线没覆盖这些生态区：%s" % ", ".join(missing))
+		get_tree().quit(4)
+		return
+
 	# 看门狗先挂上：后面任何一步出错中断了 _ready，它也能把进程带出来。
 	var watchdog := get_tree().create_timer(_minutes * 60.0 + WATCHDOG_MARGIN_SECONDS)
 	watchdog.timeout.connect(_on_watchdog)
@@ -170,6 +285,25 @@ func _ready() -> void:
 		get_tree().quit(1)
 		return
 
+	# 把所有**有门槛的区**都打开。
+	#
+	# 雾林是有一道门槛的（世界旗标 `fog_forest_open`）：
+	# 旗标没置上时，区域系统会把玩家挡在岭上（`RegionSystem._block`），
+	# 长跑根本进不去雾林——那份「60 分钟没问题」就只覆盖了半张图。
+	#
+	# 这里直接置旗标，而不是去修岭上的装置：
+	# 长跑是**测量工具**，它要的是「每个区的内容被反复加载与卸载」；
+	# 「修装置这条路径」有冒烟测试守着，不必在这里重跑一遍。
+	# 门槛清单来自区表（单一事实源），所以以后新增一个有门槛的区，
+	# 这里自动会把它打开，不用改代码。
+	for region in RegionMap.all():
+		if not region.is_gated():
+			continue
+		if GameState.get_flag(region.gate_flag, false):
+			continue
+		GameState.set_flag(region.gate_flag, true)
+		_opened_flags.append(String(region.gate_flag))
+
 	# 长跑不测操作手感，关掉玩家物理，改由脚本驱动位置。
 	_player.set_physics_process(false)
 
@@ -177,11 +311,17 @@ func _ready() -> void:
 	# 根本分不出自然触发到底有没有发生过。
 	EventBus.world_event_started.connect(_on_world_event_started)
 
+	# 起点就是第一个路点，算它去过一次。
+	_waypoint_visits[0] = 1
+
 	print("=== 长跑稳定性测试 ===")
 	print("时长 %.1f 分钟｜预热 %.1f 秒｜采样 %.1f 秒｜瞬移 %.1f 秒｜事件 %.1f 秒｜天气 %.1f 秒" % [
 		_minutes, _warmup_seconds, _sample_seconds, _hop_seconds, _event_seconds, _weather_seconds,
 	])
 	print("渲染模式：%s" % DisplayServer.get_name())
+	print("路线覆盖：%s" % ", ".join(_route_coverage_text()))
+	if not _opened_flags.is_empty():
+		print("替玩家打开的门槛：%s" % ", ".join(_opened_flags))
 
 	await _run()
 
@@ -229,6 +369,7 @@ func _run() -> void:
 	# 接线自检放在**最后**：预热把整张地图走完了，
 	# 这时候世界的区域触发器一定已经加载出来。
 	_check_wiring()
+	_print_coverage()
 	_write_json(measure_elapsed)
 	if _wiring.is_empty():
 		get_tree().quit(0)
@@ -236,6 +377,60 @@ func _run() -> void:
 		# 区域触发器没接好 = 那个区域从来不会触发 = 功能静默失效。
 		# 这条必须让退出码反映出来，不能只打一行警告就放过。
 		get_tree().quit(1)
+
+
+## 路线漏掉的生态区。空 = 全覆盖。
+##
+## **这道自检是长跑的自证**：没有它，「60 分钟没问题」这句话
+## 只对它走过的地方成立，而报告里根本看不出它走过哪里。
+## 清单来自区表（单一事实源）：以后加一个区却忘了改路线，
+## 这道自检会让长跑直接退出，而不是给出一份看着很好的报告。
+func _missing_regions() -> Array[String]:
+	var missing: Array[String] = []
+	for region in RegionMap.all():
+		var covered := false
+		for point in ROUTE:
+			if region.contains(point.y):
+				covered = true
+				break
+		if not covered:
+			missing.append(String(region.id))
+	return missing
+
+
+## 路线覆盖的一句话描述，给人看的。
+func _route_coverage_text() -> Array[String]:
+	var parts: Array[String] = []
+	for region in RegionMap.all():
+		var count := 0
+		for point in ROUTE:
+			if region.contains(point.y):
+				count += 1
+		parts.append("%s %d 个路点" % [region.display_name, count])
+	return parts
+
+
+## 把这一轮走过哪儿打印出来。
+##
+## **报告里必须有这一段**：否则「60 分钟没问题」这句话
+## 没人能核对它覆盖了哪些内容。
+func _print_coverage() -> void:
+	print("--- 覆盖 ---")
+	for region in RegionMap.all():
+		var stat: Dictionary = _region_stats.get(region.id, {"seconds": 0.0, "visits": 0})
+		print("  %s：%.0f 秒，进入 %d 次" % [
+			region.display_name,
+			float(stat.get("seconds", 0.0)),
+			int(stat.get("visits", 0)),
+		])
+	for index in range(ROUTE.size()):
+		var label := ROUTE_LABELS[index] if index < ROUTE_LABELS.size() else "?"
+		print("  路点 %2d %s：%d 次" % [
+			index,
+			label,
+			int(_waypoint_visits.get(index, 0)),
+		])
+	print("  刷出来的狼（峰值）：%d 只｜玩家死亡：%d 次" % [_spawned_wolves_max, _player_deaths])
 
 
 ## 每帧推进：朝当前路点走、按节奏瞬移、轮换天气与事件。
@@ -256,11 +451,15 @@ func _drive(elapsed: float, warmup: bool) -> void:
 		_teleports += 1
 		_place_player(target)
 		to_target = Vector2.ZERO
+		_waypoint_visits[_route_index] = int(_waypoint_visits.get(_route_index, 0)) + 1
 
 	# 漫游：朝路点走一段，让区块自然地加载与卸载。
 	if to_target.length() > ARRIVE_RADIUS:
 		var step := to_target.normalized() * WALK_SPEED * get_process_delta_time()
 		_place_player(current + step)
+
+	_keep_player_alive()
+	_track_coverage(elapsed)
 
 	# 天气轮换。
 	if elapsed - _last_weather_at >= _weather_seconds:
@@ -280,7 +479,8 @@ func _drive(elapsed: float, warmup: bool) -> void:
 		if _events.conditions_met_for(&"creek_surge"):
 			_condition_met_frames += 1
 
-	# 事件开合：交替开关两个事件，逼出「开始时造对象、结束时释放」这条路径。
+	# 事件开合：交替开关**事件表里的每一个**事件，
+	# 逼出「开始时造对象、结束时释放」这条路径。
 	#
 	# 频率必须受控——早期版本把它写在了每帧里，一分钟触发了 1652 次，
 	# 那不是「压测」，那是「自己制造事件风暴」。
@@ -293,13 +493,57 @@ func _drive(elapsed: float, warmup: bool) -> void:
 		_event_phase += 1
 		if _event_phase % 2 == 0:
 			_forcing = true
-			_events.force_start(&"night_bloom")
-			_events.force_start(&"creek_surge")
+			for event_id in FORCED_EVENTS:
+				_events.force_start(event_id)
 			_forcing = false
-			_events_forced += 2
+			_events_forced += FORCED_EVENTS.size()
 		else:
-			_events.force_end(&"night_bloom", &"soak")
-			_events.force_end(&"creek_surge", &"soak")
+			for event_id in FORCED_EVENTS:
+				_events.force_end(event_id, &"soak")
+
+
+## 让玩家活着。
+##
+## 雾林里刷怪器会放狼出来，狼会追着人咬。玩家一死，
+## 狼就不再追了（整轮测的就是另一件事），死亡界面还会留在屏幕上。
+## 所以这里每帧把血补满——`heal` 自己按上限截断，补不满也不会溢出——
+## 并记下发生过几次死亡。
+func _keep_player_alive() -> void:
+	if _player.is_dead:
+		_player_deaths += 1
+		_player.revive()
+		# 死亡界面归 HUD 管：`revive()` 只清玩家状态，界面得自己关。
+		# 不关的话它会一直挂在屏幕上（还有别的接口会被它挡在早退里）。
+		var hud := get_tree().get_first_node_in_group(&"hud") as HUD
+		if hud != null:
+			hud.hide_death_screen()
+		return
+	_player.heal(1000.0)
+
+
+## 记下这一帧玩家在哪个区、场上有多少只刷出来的狼。
+##
+## **覆盖统计从第一帧就开始记（含预热）**：预热走的就是整张图，
+## 它走过的区同样是这一轮覆盖到的区。
+func _track_coverage(elapsed: float) -> void:
+	var region := RegionMap.region_at_z(_player.global_position.z)
+	if region != null:
+		var stat: Dictionary = _region_stats.get(region.id, {"seconds": 0.0, "visits": 0})
+		if region.id != _last_region_id:
+			_last_region_id = region.id
+			stat["visits"] = int(stat.get("visits", 0)) + 1
+		stat["seconds"] = float(stat.get("seconds", 0.0)) + get_process_delta_time()
+		_region_stats[region.id] = stat
+
+	# 场上有多少只刷怪器刷出来的狼。每秒数一次就够。
+	#
+	# **这是「雾林那套刷怪→回收」真的被跑过的唯一证据**：
+	# 刷怪器只在「玩家当前所在、且已经开放」的区刷，
+	# 所以场上出现过狼，就说明这一轮确实在雾林里待过。
+	if elapsed - _last_spawn_check_at >= 1.0:
+		_last_spawn_check_at = elapsed
+		var alive := get_tree().get_nodes_in_group(RegionThreatSpawner.SPAWNED_GROUP).size()
+		_spawned_wolves_max = maxi(_spawned_wolves_max, alive)
 
 
 ## 事件开始的回调：区分是脚本强制开的，还是条件自然成立的。
@@ -365,6 +609,10 @@ func _write_json(elapsed: float) -> void:
 			"condition_met_frames": _condition_met_frames,
 			"sample_count": _samples.size(),
 		},
+		# **覆盖证据**。判定工具拿它对照区表：
+		# 这一轮没跑到哪个区，直接判失败——
+		# 「60 分钟没问题」只对它走过的地方成立。
+		"coverage": _coverage_payload(),
 		"world_wiring": _wiring,
 	}
 
@@ -454,6 +702,51 @@ func _on_watchdog() -> void:
 		return
 	print("[error] 长跑超过计划时长仍未结束，强制退出")
 	get_tree().quit(3)
+
+
+## 覆盖证据。这一段是长跑的**自证**：
+## 判定工具拿它对照区表，缺哪个区就直接判失败。
+func _coverage_payload() -> Dictionary:
+	var regions: Dictionary = {}
+	var unvisited: Array[String] = []
+	for region in RegionMap.all():
+		var stat: Dictionary = _region_stats.get(region.id, {"seconds": 0.0, "visits": 0})
+		var seconds := float(stat.get("seconds", 0.0))
+		regions[String(region.id)] = {
+			"seconds": snappedf(seconds, 0.01),
+			"visits": int(stat.get("visits", 0)),
+		}
+		if seconds <= 0.0:
+			unvisited.append(String(region.id))
+
+	var waypoints: Array[Dictionary] = []
+	for index in range(ROUTE.size()):
+		var point := ROUTE[index]
+		var region := RegionMap.region_at_z(point.y)
+		waypoints.append({
+			"index": index,
+			"label": ROUTE_LABELS[index] if index < ROUTE_LABELS.size() else "",
+			"x": point.x,
+			"z": point.y,
+			"region": String(region.id) if region != null else "",
+			"visits": int(_waypoint_visits.get(index, 0)),
+		})
+
+	return {
+		"regions": regions,
+		"waypoints": waypoints,
+		# 这一轮**没走到**的区。判定工具主要看 `regions` 里的秒数，
+		# 这一列是给人看的直白说法。
+		"unvisited_regions": unvisited,
+		# 路线本身漏掉的区（静态）。正常情况下是空的——
+		# 启动时的自检会挡住这种情况（退出码 4）。
+		"route_misses_regions": _missing_regions(),
+		# 长跑替玩家打开的门槛旗标。
+		"opened_flags": _opened_flags,
+		"player_deaths": _player_deaths,
+		# 刷怪器同时在场上的狼的峰值。> 0 = 雾林那套刷怪→回收真的跑过。
+		"spawned_wolves_max": _spawned_wolves_max,
+	}
 
 
 ## 实际跑的档位 id。没指定就是存档里那一档。

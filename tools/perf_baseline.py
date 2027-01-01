@@ -37,6 +37,10 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CURRENT = ROOT / "build" / "perf" / "soak.json"
 DEFAULT_BASELINE = ROOT / "tools" / "baselines" / "perf" / "baseline.json"
 
+#: 区表（单一事实源）。长跑要覆盖到表里的每一个区——
+#: 「60 分钟没问题」这句话只对它**走过的地方**成立。
+REGIONS_TABLE = ROOT / "game" / "resources" / "regions" / "regions.json"
+
 SOAK_SCHEMA = "perf-soak/1"
 BASELINE_SCHEMA = "perf-baseline/1"
 
@@ -126,6 +130,9 @@ class Summary:
     forced_event_starts: int = 0
     natural_event_starts: int = 0
     condition_met_frames: int = 0
+    #: 覆盖证据（区 → 待了多久）。原样存进基线，
+    #: 这样看基线的人知道它覆盖了哪些区。
+    coverage: dict = field(default_factory=dict)
     extra: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
@@ -157,6 +164,7 @@ class Summary:
             "forced_event_starts": self.forced_event_starts,
             "natural_event_starts": self.natural_event_starts,
             "condition_met_frames": self.condition_met_frames,
+            "coverage": self.coverage,
         }
         data.update(self.extra)
         return data
@@ -361,6 +369,9 @@ def summarize(payload: dict) -> Summary:
         quality=str(payload.get("quality", "") or ""),
         vsync_enabled=_read_vsync(payload),
     )
+    coverage = payload.get("coverage")
+    if isinstance(coverage, dict):
+        summary.coverage = coverage
     if not samples:
         return summary
 
@@ -421,6 +432,132 @@ def summarize(payload: dict) -> Summary:
         summary.natural_event_starts = int(raw_summary.get("natural_event_starts", 0))
         summary.condition_met_frames = int(raw_summary.get("condition_met_frames", 0))
     return summary
+
+
+# --- 覆盖闸门 ----------------------------------------------------------------
+
+
+def required_regions() -> set[str] | None:
+    """区表里声明的每一个生态区 id。
+
+    **读的是区表本身，不是某份手抄的清单**：手抄的清单会漏——
+    新增一个区而忘了把它加进去，覆盖闸门就会对那个区睁一只眼闭一只眼。
+
+    **读不到就返回 None**（而不是空集）：空集会让这道闸门**静默失效**，
+    看上去像「全都覆盖到了」——那恰恰是它要防的事。
+    """
+    try:
+        data = json.loads(REGIONS_TABLE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    regions = data.get("regions")
+    if not isinstance(regions, list):
+        return None
+    return {str(item.get("id")) for item in regions if isinstance(item, dict) and item.get("id")}
+
+
+def _coverage_seconds(entry: object) -> float:
+    """从覆盖证据里取「待了多少秒」。取不到就是 0。
+
+    **报告与闸门用同一个取值口径**：一边判失败、一边打印，
+    两边读法不一样的话，报告里会出现「没跑到」却没被判失败的怪事。
+    """
+    if not isinstance(entry, dict):
+        return 0.0
+    try:
+        return float(entry.get("seconds", 0.0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def coverage_issues(payload: dict) -> list[Issue]:
+    """这一轮长跑到底覆盖到了哪些内容。缺了就判失败。
+
+    **为什么这道闸门必须存在**：长跑报告说「60 分钟没有内存增长」，
+    而这句话**只对它走过的地方成立**。
+    原来的长跑路线六个路点 z 全部 ≥ −300，而雾林在 z ≤ −400——
+    雾林的内容是 2026-12 之后才有的，于是那份「没问题」
+    **从来没覆盖过雾林**，而报告里没有任何地方能看出这一点
+    （docs/performance-and-stability.md §7.5）。
+
+    判两件事：
+
+    1. **区**：区表里的每一个区，这一轮都得待过（秒数 > 0）；
+    2. **路点**：路线上的每一个路点，这一轮都得被走到过。
+
+    第 2 条更细：区被覆盖不等于这一区的内容都被压到了——
+    雾林有 5 个路点（灯链起点、灯链中段、灯龛、狼窝、旧柴棚），只走到 1 个
+    也算「覆盖了雾林」，但那显然不是「压过雾林」。
+    """
+    issues: list[Issue] = []
+    coverage = payload.get("coverage")
+    if not isinstance(coverage, dict):
+        # 老结果没有这一段。**不能当成失败**：老结果是过去拍的，
+        # 拿今天的标准去否定它没有意义。但也不能当成通过——
+        # 所以报 INFO，把「这一轮没法验覆盖」这件事说出来。
+        issues.append(
+            Issue(
+                "INFO",
+                "这次结果没有覆盖信息（老版本长跑脚本）——"
+                "没法验它有没有跑到每一个生态区",
+            )
+        )
+        return issues
+
+    required = required_regions()
+    if required is None:
+        issues.append(
+            Issue(
+                "FAIL",
+                f"读不到区表（{REGIONS_TABLE}），覆盖闸门没法用——"
+                "不能因为查不到就当全都覆盖到了",
+            )
+        )
+        return issues
+
+    regions = coverage.get("regions")
+    if not isinstance(regions, dict):
+        regions = {}
+
+    missing: list[str] = []
+    for region_id in sorted(required):
+        if _coverage_seconds(regions.get(region_id)) <= 0.0:
+            missing.append(region_id)
+    if missing:
+        issues.append(
+            Issue(
+                "FAIL",
+                f"这一轮长跑没跑到这些生态区：{'、'.join(missing)}"
+                "——「60 分钟没问题」只覆盖了它走过的地方",
+            )
+        )
+
+    # 路点：区覆盖了不代表这一区的内容都被压到了。
+    waypoints = coverage.get("waypoints")
+    if isinstance(waypoints, list):
+        unvisited: list[str] = []
+        for point in waypoints:
+            if not isinstance(point, dict):
+                continue
+            label = str(point.get("label") or point.get("index") or "?")
+            try:
+                visits = int(point.get("visits", 0))
+            except (TypeError, ValueError):
+                visits = 0
+            if visits <= 0:
+                unvisited.append(label)
+        if unvisited:
+            issues.append(
+                Issue(
+                    "FAIL",
+                    f"这一轮长跑没走到这些路点：{'、'.join(unvisited)}"
+                    "——路线没走完，那块内容一次都没被加载过",
+                )
+            )
+
+    return issues
 
 
 # --- 判定 --------------------------------------------------------------------
@@ -852,6 +989,9 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     issues = judge(summary, thresholds, baseline)
+    # 覆盖闸门单独算：它是「这一轮到底测到了什么」的问题，
+    # 与「测出来的数字达不达标」是两回事。
+    issues.extend(coverage_issues(payload))
     failures = [i for i in issues if i.level == "FAIL"]
 
     if args.json:
@@ -917,6 +1057,25 @@ def main(argv: list[str] | None = None) -> int:
                 summary.orphan_node_max,
             )
         )
+        # 覆盖：**「没问题」只对它走过的地方成立**，所以这一段必须打在报告上。
+        coverage_regions = summary.coverage.get("regions")
+        if isinstance(coverage_regions, dict) and coverage_regions:
+            print("  覆盖")
+            for region_id, entry in sorted(coverage_regions.items()):
+                seconds = _coverage_seconds(entry)
+                visits = 0
+                if isinstance(entry, dict):
+                    try:
+                        visits = int(entry.get("visits", 0))
+                    except (TypeError, ValueError):
+                        visits = 0
+                print("    %s：%.0f 秒，进入 %d 次" % (region_id, seconds, visits))
+            wolves = summary.coverage.get("spawned_wolves_max")
+            if wolves is not None:
+                print(
+                    "    刷出来的狼（峰值）%s 只｜玩家死亡 %s 次"
+                    % (wolves, summary.coverage.get("player_deaths", 0))
+                )
         for issue in issues:
             print(f"  {issue}")
 
