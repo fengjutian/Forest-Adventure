@@ -32,6 +32,10 @@ BASE: dict[str, object] = {
     "vegetation_radius_chunks": 1.0,
     "sparse_vegetation_radius_chunks": 2.0,
     "build_budget_ms": 2.0,
+    # 开关型旋钮也要在夹具里写全：**夹具缺一条，正例就会变成
+    # 「缺旋钮」的假失败**，真正的失败反而被淹没（闸门自己失灵了）。
+    "glow_enabled": False,
+    "volumetric_fog_enabled": False,
     "impact_particle_scale": 1.0,
 }
 
@@ -82,6 +86,8 @@ def _write_tiers(directory: Path, overrides: dict[str, dict] | None = None) -> N
             "vegetation_radius_chunks": 2.0,
             "sparse_vegetation_radius_chunks": 4.0,
             "build_budget_ms": 2.5,
+            "glow_enabled": True,
+            "volumetric_fog_enabled": False,
             "impact_particle_scale": 0.7,
         },
         "high": {
@@ -98,6 +104,8 @@ def _write_tiers(directory: Path, overrides: dict[str, dict] | None = None) -> N
             "vegetation_radius_chunks": 2.0,
             "sparse_vegetation_radius_chunks": 5.0,
             "build_budget_ms": 3.0,
+            "glow_enabled": True,
+            "volumetric_fog_enabled": True,
             "impact_particle_scale": 1.0,
         },
     }
@@ -174,6 +182,31 @@ def test_shadow_flag_reversed_is_reported(preset_dir: Path) -> None:
     _write_tiers(preset_dir, {"low": {"shadows_enabled": True}, "high": {"shadows_enabled": False}})
     problems = checker.check(checker.load_presets(preset_dir))
     assert any("shadows_enabled" in problem for problem in problems), problems
+
+
+def test_glow_flag_reversed_is_reported(preset_dir: Path) -> None:
+    """低档开着辉光、高档关掉 → 必须报出来。
+
+    辉光是 2027-01-01 才定的美术决策，定了之后它就是**真旋钮**：
+    低档必须能关掉它，否则「低档省资源」在这条上只是半句真话。
+    """
+    _write_tiers(preset_dir, {"low": {"glow_enabled": True}, "high": {"glow_enabled": False}})
+    problems = checker.check(checker.load_presets(preset_dir))
+    assert any("glow_enabled" in problem for problem in problems), problems
+
+
+def test_volumetric_fog_flag_reversed_is_reported(preset_dir: Path) -> None:
+    """低档开着体积雾、高档关掉 → 必须报出来。
+
+    体积雾是最贵的那一档效果（多一遍 froxel 与一遍合成），
+    它反了的话低档反而比高档贵。
+    """
+    _write_tiers(
+        preset_dir,
+        {"low": {"volumetric_fog_enabled": True}, "high": {"volumetric_fog_enabled": False}},
+    )
+    problems = checker.check(checker.load_presets(preset_dir))
+    assert any("volumetric_fog_enabled" in problem for problem in problems), problems
 
 
 def test_duplicate_sort_order_is_reported(preset_dir: Path) -> None:

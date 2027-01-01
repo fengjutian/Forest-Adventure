@@ -57,6 +57,7 @@ func _ready() -> void:
 	await _test_view_model_world_isolation()
 	_test_third_person_camera()
 	_test_character_materials()
+	_test_visual_layers()
 	await _test_skeletal_animations()
 	await _test_stride_calibration()
 	await _test_foot_planting()
@@ -5049,6 +5050,74 @@ func _test_step_up() -> void:
 	_player.velocity = Vector3.ZERO
 	for i in 4:
 		await get_tree().physics_frame
+
+
+## 画面分层：远景山脊、树的受光方向、地被种类、角色材质分色。
+##
+## **这四条都是「接线」，不是「算法」**：任何一处没接上，画面照样出得来，
+## 只是少一层层次——运行时不会有任何别的东西变红。
+## 所以这里逐条钉住接线本身（和脚部倾斜那条回归断言一个道理：
+## 「看起来不对」不能当证据）。
+func _test_visual_layers() -> void:
+	var world := _find_world()
+	if world == null:
+		_fail("缺少分块世界，无法检查画面分层")
+		return
+
+	# 1) 地被种类：落叶与碎石各自有网格（管线没产出时走程序化兜底）
+	_assert(world.mesh_for("leaf_litter") != null, "落叶网格存在")
+	_assert(world.mesh_for("pebble") != null, "碎石网格存在")
+
+	# 2) 远景山脊：存在，且色调跟着环境雾走
+	var ridge := get_tree().get_first_node_in_group(&"sky_ridge") as SkyRidge
+	_assert(ridge != null, "远景山脊存在")
+	var world_environment := _main.get_node_or_null("WorldEnvironment") as WorldEnvironment
+	if ridge != null and world_environment != null and world_environment.environment != null:
+		var fog_color := world_environment.environment.fog_light_color
+		# 留 0.15 的容差：天气控制器在天气/能见度变化时也会写一次雾色，
+		# 那一帧里山脊还拿着上一帧的值（下一帧就追上了）。
+		# 这个容差仍然能抓住「山脊不跟雾、拿一个写死的颜色」那种错。
+		var drift := maxf(
+			absf(ridge.haze_color.r - fog_color.r),
+			maxf(absf(ridge.haze_color.g - fog_color.g), absf(ridge.haze_color.b - fog_color.b))
+		)
+		_assert(drift <= 0.15,
+			"山脊的雾色跟着环境雾走（山 %s / 雾 %s，偏差 %.3f）" % [
+				ridge.haze_color, fog_color, drift])
+		# 剪影必须比身后的雾暗，否则它就是一块雾，看不出是山
+		_assert(ridge.ridge_color.get_luminance() < fog_color.get_luminance(),
+			"山脊比雾墙深（山 %.3f / 雾 %.3f）" % [
+				ridge.ridge_color.get_luminance(), fog_color.get_luminance()])
+
+	# 3) 树的受光/背光冷暖分离：方向取自场景里那盏真实的太阳
+	var sun := get_tree().get_first_node_in_group(&"sun") as DirectionalLight3D
+	var sway := world.swaying_material()
+	if sun != null and sway != null:
+		var pushed: Variant = sway.get_shader_parameter("sun_dir")
+		if pushed is Vector3:
+			# 太阳每帧都在走，推给着色器的方向可能比这一帧的太阳晚一帧，
+			# 所以按角度比（1° 之内算一致），不按向量逐分量比。
+			var angle := rad_to_deg(sun.global_transform.basis.z.angle_to(pushed as Vector3))
+			_assert(angle < 2.0, "树的受光方向取自场景里那盏太阳（偏差 %.2f°）" % angle)
+		else:
+			_assert(false, "树的受光方向已推给着色器")
+
+	# 4) 角色材质分色：布料偏冷、皮革偏暖
+	var tp_body := _player.get_node_or_null("ThirdPersonBody")
+	if tp_body != null:
+		var surfaces: Dictionary = tp_body.get("_surface_materials")
+		var cloth := surfaces.get(&"cloth") as StandardMaterial3D
+		var leather := surfaces.get(&"leather") as StandardMaterial3D
+		if cloth != null and leather != null:
+			_assert(cloth.albedo_color.b > cloth.albedo_color.r,
+				"角色布料偏冷（%.2f, %.2f, %.2f）" % [
+					cloth.albedo_color.r, cloth.albedo_color.g, cloth.albedo_color.b])
+			_assert(leather.albedo_color.r > leather.albedo_color.b,
+				"角色皮革偏暖（%.2f, %.2f, %.2f）" % [
+					leather.albedo_color.r, leather.albedo_color.g, leather.albedo_color.b])
+		var rim := tp_body.get_node_or_null("RimLight") as OmniLight3D
+		_assert(rim != null and rim.light_energy > 0.0,
+			"角色轮廓光在位（能量 %.2f）" % (rim.light_energy if rim != null else 0.0))
 
 
 ## 角色材质分层：布料 / 皮革 / 皮肤 / 金属各自一套 roughness。
