@@ -4377,14 +4377,24 @@ func _test_enemy_persistence() -> void:
 	# --- 反向：稳定 ID 不能撞号 ---
 	# 两只狼共用一个存档键时，一只死了另一只也跟着「死」，
 	# 读档回来场上就没狼了——而且没有任何报错会响。
+	#
+	# **必须钉住「确实检查到了敌人」**：分组是空的时这个循环一次都不跑，
+	# 断言会少几项而失败数仍然是 0——
+	# 「没测到」与「测过了」在汇总里长得一模一样
+	# （实测：场上多一只狼，冒烟的检查项数就多 4 项）。
+	# 那 4 项的差别说明断言的**条数**会随现场浮动，
+	# 所以更要钉住「真的检查到了」，不能靠条数反推。
 	var seen := {}
+	var checked_enemies := 0
 	for node in get_tree().get_nodes_in_group(&"enemy"):
 		var enemy := node as EnemyBase
 		if enemy == null or enemy.stable_id == &"":
 			continue
+		checked_enemies += 1
 		_assert(not seen.has(enemy.stable_id),
 			"敌人的稳定 ID 不重复（%s）" % enemy.stable_id)
 		seen[enemy.stable_id] = true
+	_assert(checked_enemies > 0, "场上确实有敌人被检查（检查了 %d 只）" % checked_enemies)
 
 	# --- 反向：刷怪器刷出来的狼不入档 ---
 	var spawner := get_tree().get_first_node_in_group(&"region_threat_spawner") as RegionThreatSpawner
@@ -4392,10 +4402,15 @@ func _test_enemy_persistence() -> void:
 	var fog_forest := RegionMap.by_id(&"fog_forest")
 	if spawner != null and fog_forest != null:
 		spawner.call("_spawn", fog_forest, _player.global_position)
+		# 同样要钉住「真的检查到了刷怪器刷出来的狼」：
+		# 下面三条断言写在循环里，分组空的时候一次都不跑，
+		# 而「刷怪器的狼不入档」这条规格照样**没有被验证过**。
+		var checked_spawned := 0
 		for node in get_tree().get_nodes_in_group(&"region_spawned_enemy"):
 			var spawned := node as EnemyBase
 			if spawned == null:
 				continue
+			checked_spawned += 1
 			_assert(not spawned.persistent,
 				"刷怪器刷出来的狼不入档（%s）" % spawned.stable_id)
 			_assert(spawned.stable_id != &"",
@@ -4409,6 +4424,8 @@ func _test_enemy_persistence() -> void:
 				"刷出来的狼死了也不进存档（%s）" % spawned_id)
 			spawned.queue_free()
 			await get_tree().process_frame
+		_assert(checked_spawned > 0,
+			"确实检查到了刷怪器刷出来的狼（检查了 %d 只）" % checked_spawned)
 
 	var scene := load("res://scenes/enemies/wolf.tscn") as PackedScene
 	_assert(scene != null, "林狼场景可加载")
@@ -5338,6 +5355,31 @@ func _test_foot_planting() -> void:
 	# 脚还应随坡度倾斜：法线不为竖直时，脚骨被覆盖成倾斜姿态
 	var tilt: float = body.call("get_foot_tilt_degrees")
 	_assert(tilt > 2.0, "斜坡上脚随坡度倾斜（%.1f°）" % tilt)
+
+	# --- 脚不能自己在原地转 ---
+	#
+	# 坡度对齐是「给动画姿态叠**一次**倾斜」，不是「每帧再叠一次」。
+	# 写成后者的话，倾斜会逐帧累加：30° 的坡每帧多转 30°，脚在原地打转
+	# （实测十帧转了三圈多）。光看「倾斜角 > 2°」抓不到——
+	# 累加出来的倾斜角照样 > 2°，所以要量**实际施加到脚骨上的**角度。
+	var skeleton := body.call("get_skeleton") as Skeleton3D
+	var foot_index := skeleton.find_bone("foot.L") if skeleton != null else -1
+	if foot_index >= 0:
+		# 施加到脚骨上的旋转应约等于坡度倾斜角，而不是它的整数倍
+		var anim := skeleton.get_bone_global_pose_no_override(foot_index)
+		var applied := rad_to_deg(
+			skeleton.get_bone_global_pose(foot_index).basis.x.angle_to(anim.basis.x)
+		)
+		_assert(absf(applied - tilt) < 6.0,
+			"脚只叠了一次坡度倾斜（施加 %.1f°，坡度 %.1f°）" % [applied, tilt])
+
+		# 站定时脚应当基本不动：十帧姿态漂移一大截就是打转
+		var before := skeleton.get_bone_global_pose(foot_index).basis.x
+		for i in 10:
+			await get_tree().physics_frame
+		var after := skeleton.get_bone_global_pose(foot_index).basis.x
+		var drift := rad_to_deg(before.angle_to(after))
+		_assert(drift < 5.0, "斜坡上脚不原地打转（10 帧姿态漂移 %.1f°）" % drift)
 
 	# 回到平地后倾斜应收回
 	_player.global_position = saved
