@@ -1,0 +1,160 @@
+{
+  "schema": "perf-baseline/1",
+  "recorded_at": "2027-01-01",
+  "mode": "headless",
+  "summary": {
+    "samples": 341,
+    "duration_seconds": 3420.0,
+    "mode": "headless",
+    "quality": "high",
+    "vsync_enabled": false,
+    "avg_frame_ms": 7.023,
+    "worst_frame_ms": 93.29,
+    "p95_frame_ms": 7.681,
+    "p99_worst_frame_ms": 88.496,
+    "median_worst_frame_ms": 30.581,
+    "growth_mb_per_min": -0.0121,
+    "growth_steady_mb_per_min": 0.0016,
+    "growth_steady_se_mb_per_min": 0.0483,
+    "cycle_drift_mb_per_min": 0.0077,
+    "cycle_seconds": 240.0,
+    "cycle_count": 14,
+    "static_mem_start_mb": 125.94,
+    "static_mem_end_mb": 151.09,
+    "static_mem_peak_mb": 153.97,
+    "orphan_node_max": 0,
+    "orphan_node_end": 0,
+    "loaded_chunks_max": 225,
+    "teleports": 230,
+    "events_forced": 476,
+    "forced_event_starts": 476,
+    "natural_event_starts": 33,
+    "condition_met_frames": 11353,
+    "coverage": {
+      "opened_flags": [
+        "fog_forest_open"
+      ],
+      "player_deaths": 0,
+      "regions": {
+        "fog_forest": {
+          "seconds": 1492.37,
+          "visits": 19
+        },
+        "pine_valley": {
+          "seconds": 2107.68,
+          "visits": 20
+        }
+      },
+      "route_misses_regions": [],
+      "spawned_wolves_max": 2,
+      "unvisited_regions": [],
+      "waypoints": [
+        {
+          "index": 0,
+          "label": "营地",
+          "region": "pine_valley",
+          "visits": 20,
+          "x": 0.0,
+          "z": 0.0
+        },
+        {
+          "index": 1,
+          "label": "涌泉",
+          "region": "pine_valley",
+          "visits": 20,
+          "x": 18.0,
+          "z": -130.0
+        },
+        {
+          "index": 2,
+          "label": "猎人营地",
+          "region": "pine_valley",
+          "visits": 20,
+          "x": 142.0,
+          "z": -168.0
+        },
+        {
+          "index": 3,
+          "label": "守林站",
+          "region": "pine_valley",
+          "visits": 19,
+          "x": 40.0,
+          "z": -240.0
+        },
+        {
+          "index": 4,
+          "label": "西南远端",
+          "region": "pine_valley",
+          "visits": 19,
+          "x": -320.0,
+          "z": 240.0
+        },
+        {
+          "index": 5,
+          "label": "东南远端",
+          "region": "pine_valley",
+          "visits": 19,
+          "x": 330.0,
+          "z": -300.0
+        },
+        {
+          "index": 6,
+          "label": "岭上装置",
+          "region": "pine_valley",
+          "visits": 19,
+          "x": -30.0,
+          "z": -380.0
+        },
+        {
+          "index": 7,
+          "label": "灯链起点",
+          "region": "fog_forest",
+          "visits": 19,
+          "x": -6.0,
+          "z": -404.0
+        },
+        {
+          "index": 8,
+          "label": "灯链中段",
+          "region": "fog_forest",
+          "visits": 19,
+          "x": -60.0,
+          "z": -468.0
+        },
+        {
+          "index": 9,
+          "label": "灯龛",
+          "region": "fog_forest",
+          "visits": 19,
+          "x": -140.0,
+          "z": -492.0
+        },
+        {
+          "index": 10,
+          "label": "狼窝",
+          "region": "fog_forest",
+          "visits": 19,
+          "x": -230.0,
+          "z": -470.0
+        },
+        {
+          "index": 11,
+          "label": "林中旧柴棚",
+          "region": "fog_forest",
+          "visits": 19,
+          "x": 185.0,
+          "z": -498.0
+        }
+      ]
+    }
+  },
+  "quality": "high",
+  "vsync_enabled": false,
+  "machine": {
+    "utilization_pct": 45,
+    "memory_used_mb": 2406,
+    "memory_total_mb": 8188,
+    "memory_ratio": 0.294,
+    "contended": false
+  }
+}
