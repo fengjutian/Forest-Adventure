@@ -111,6 +111,17 @@ uniform float sway_falloff : hint_range(1.0, 4.0) = 2.2;
 // 相机到角色这条线段附近的树要淡出（真正的遮挡判定，不是「离相机近」）
 uniform vec3 player_pos = vec3(0.0, 1.4, 0.0);
 uniform float occlude_radius : hint_range(0.2, 2.0) = 0.6;
+// 指向太阳的世界方向。世界每帧推一次进来：太阳会走，时辰会锁，
+// 写死在材质里的方向只对某一种光线成立。
+uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0);
+// 太阳有多强（夜里趋 0）。冷暖分离的强度跟着它走：
+// 夜里只剩环境光，硬套冷暖只会把树染成一块假塑料。
+uniform float sun_strength : hint_range(0.0, 1.0) = 1.0;
+
+// 每棵树的个体色调。走实例自定义数据：自定义着色器里
+// **只有 vertex 阶段读得到 INSTANCE_CUSTOM**，所以色调在这里取出来，
+// fragment 再乘进反照率。
+varying vec3 instance_tint;
 
 void vertex() {
 	float h = clamp(VERTEX.y / sway_height, 0.0, 1.0);
@@ -124,10 +135,25 @@ void vertex() {
 	float t = TIME * sway_speed + phase;
 	VERTEX.x += sin(t) * sway_amount * weight;
 	VERTEX.z += cos(t * 0.83) * sway_amount * 0.7 * weight;
+
+	// 实例自定义数据：红通道是风摆相位，gba 是这棵树的个体色调。
+	instance_tint = vec3(INSTANCE_CUSTOM.g, INSTANCE_CUSTOM.b, INSTANCE_CUSTOM.a);
 }
 
 void fragment() {
-	ALBEDO = COLOR.rgb;
+	// --- 树与地的明度分离 ---
+	//
+	// 引擎的光照已经给暖（太阳）与冷（天空环境光），
+	// 但树冠整体仍和地面一个明度，**树浮在地面上、读不出前后层次**。
+	// 这里按面法线与太阳的夹角再拉一次冷暖：受光面提亮偏黄、背光面压暗偏冷。
+	// 拉的是色温差，不是亮度——亮度差由实例色调（树种）与地面的反照率负责。
+	vec3 world_normal = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	float lit = smoothstep(-0.2, 0.8, dot(world_normal, sun_dir));
+	vec3 warm = vec3(1.15, 1.06, 0.84);
+	vec3 cool = vec3(0.76, 0.86, 1.0);
+	vec3 shade = mix(cool, warm, lit);
+
+	ALBEDO = COLOR.rgb * instance_tint * mix(vec3(1.0), shade, sun_strength);
 	ROUGHNESS = 0.88;
 	SPECULAR = 0.0;
 
@@ -1316,6 +1342,62 @@ static func make_grass_tuft(tint: Color) -> ArrayMesh:
 		parts.append(_cone(0.075, height,
 			_xform(offset + Vector3(0, height * 0.5, 0), rot),
 			tint.lightened(float(i % 3) * 0.05), 4))
+	return merge(parts)
+
+
+## 落叶层：几片摊在地上的枯叶。
+##
+## **为什么要有第二种地被**：地被只有草时，地面就是一张均质的绿毯——
+## 顶点色噪声只能改明暗，改不出第二种颜色。落叶的暖褐和碎石的冷灰
+## 把大片绿打断，画面才不像是刷了一层绿漆。
+##
+## 叶子用**压扁的三角棱柱**而不是单层四边形：单层片是单面的，
+## 从背面看直接消失（材质开背面剔除），而棱柱上下都有面，
+## 八个三角形换来「任何角度都在」。
+static func make_leaf_litter(seed_value: int = 0) -> ArrayMesh:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	var parts: Array = []
+	# 三种枯叶色：干透的、半枯的、沤烂的
+	var leaf_colors := [
+		Color(0.33, 0.20, 0.09),
+		Color(0.44, 0.28, 0.12),
+		Color(0.24, 0.16, 0.08),
+	]
+	for i in 5:
+		var size := rng.randf_range(0.15, 0.24)
+		var angle := rng.randf_range(0.0, 360.0)
+		var offset := Vector3(
+			rng.randf_range(-0.17, 0.17), 0.004, rng.randf_range(-0.17, 0.17)
+		)
+		# 只绕 Y 转：斜着的叶子会翘起来，看着像浮在地上的碎片
+		parts.append(_prism(
+			Vector3(size, 0.008, size * 0.8),
+			_xform(offset, Vector3(0.0, angle, 0.0)),
+			leaf_colors[i % leaf_colors.size()]
+		))
+	return merge(parts)
+
+
+## 碎石：几颗小石子。
+##
+## 碎石比落叶更冷更灰：它该出现在土路、溪边、坡脚这些地方，
+## 是「这片林子本来就有碎石」的暗示，而不是随手撒的装饰。
+static func make_pebbles(seed_value: int = 0) -> ArrayMesh:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	var parts: Array = []
+	for i in 4:
+		var size := rng.randf_range(0.07, 0.14)
+		var angle := rng.randf_range(0.0, 360.0)
+		var offset := Vector3(
+			rng.randf_range(-0.2, 0.2), size * 0.34, rng.randf_range(-0.2, 0.2)
+		)
+		var rot := Vector3(
+			rng.randf_range(-22.0, 22.0), angle, rng.randf_range(-22.0, 22.0)
+		)
+		var gray := Color(0.42, 0.41, 0.38).lerp(Color(0.52, 0.49, 0.44), rng.randf())
+		parts.append(_prism(Vector3(size, size * 0.8, size * 1.25), _xform(offset, rot), gray))
 	return merge(parts)
 
 

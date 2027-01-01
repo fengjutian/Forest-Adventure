@@ -49,6 +49,8 @@ var _collision_queue: Array[Vector2i] = []
 var _anchor_chunk: Vector2i = Vector2i(-9999, -9999)
 var _refresh_timer: float = 0.0
 var _player: Node3D
+## 场景里的平行光：树的受光/背光冷暖分离按它的方向算。
+var _sun: DirectionalLight3D
 
 var _terrain_mat: StandardMaterial3D
 var _painted_mat: StandardMaterial3D
@@ -79,6 +81,12 @@ func _ready() -> void:
 
 	_painted_mat = PropKit.painted_material()
 	_sway_mat = PropKit.swaying_material()
+
+	# 远景天际线：雾墙之外的一圈山脊剪影。
+	#
+	# **为什么挂在世界下面而不是主场景**：有几个抓图/探针场景自己拼世界，
+	# 挂在世界里才能保证「有世界就有天际线」，不会有的地方有、有的地方空。
+	_build_sky_ridge()
 
 	# 种子变更会连带丢弃旧世界的区块改动（见 GameState.set_world_seed）
 	GameState.set_world_seed(field.world_seed)
@@ -112,6 +120,7 @@ func _process(delta: float) -> void:
 			_sway_mat.set_shader_parameter(
 				"player_pos", _player.global_position + Vector3(0.0, 1.2, 0.0)
 			)
+	_sync_sun_tint()
 
 	_refresh_timer -= delta
 	var anchor_chunk := world_to_chunk(anchor)
@@ -120,6 +129,20 @@ func _process(delta: float) -> void:
 		_refresh(anchor_chunk)
 
 	_pump()
+
+
+## 把太阳的方向与强度推给树的着色器。
+func _sync_sun_tint() -> void:
+	if _sway_mat == null:
+		return
+	if _sun == null or not is_instance_valid(_sun):
+		_sun = get_tree().get_first_node_in_group(&"sun") as DirectionalLight3D
+		if _sun == null:
+			return
+	_sway_mat.set_shader_parameter("sun_dir", _sun.global_transform.basis.z)
+	# 太阳越弱，冷暖分离越弱：夜里只剩环境光，硬套冷暖只会把树染成一块假塑料。
+	# 1.15 是正午的太阳能量（time_of_day.gd 里的上限）。
+	_sway_mat.set_shader_parameter("sun_strength", clampf(_sun.light_energy / 1.15, 0.0, 1.0))
 
 
 # ------------------------------------------------------------------ 查询接口
@@ -254,6 +277,10 @@ func _procedural_mesh_for(key: String) -> Mesh:
 				mesh = PropKit.make_shrub(Color(0.2, 0.32, 0.17))
 			"grass":
 				mesh = PropKit.make_grass_tuft(Color(0.19, 0.28, 0.12))
+			"leaf_litter":
+				mesh = PropKit.make_leaf_litter(field.world_seed + 311)
+			"pebble":
+				mesh = PropKit.make_pebbles(field.world_seed + 457)
 			_:
 				GameLog.warn("未知的植被网格", {"key": key})
 	return mesh

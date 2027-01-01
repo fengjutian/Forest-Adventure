@@ -40,6 +40,10 @@ SCALAR_KNOBS: dict[str, tuple[str, tuple[float, float] | None]] = {
     "sparse_vegetation_radius_chunks": ("number", (0.0, 8.0)),
     "build_budget_ms": ("number", (0.1, 50.0)),
     "impact_particle_scale": ("number", (0.0, 1.0)),
+    # 开关型旋钮：辉光与体积雾是 2027-01-01 定的美术决策，
+    # 定了它们就是真旋钮——低档必须能关掉，否则「低档省资源」是假的。
+    "glow_enabled": ("bool", None),
+    "volumetric_fog_enabled": ("bool", None),
 }
 
 #: MSAA 允许的采样数。引擎枚举是 0/1/2/3，预设里存的是「几倍采样」。
@@ -145,8 +149,9 @@ def check(presets: dict[str, dict]) -> list[str]:
                     f"{values[0]:g} / {values[1]:g} / {values[2]:g}"
                     "——低档不比高档便宜的话，「低档省资源」是假的"
                 )
-        # 阴影是一个开关，低档关、高档开。
-        for knob in ("shadows_enabled",):
+        # 开关型旋钮：低档关、高档开。
+        # 阴影是一个；辉光与体积雾也是——它们开着就是更贵。
+        for knob in ("shadows_enabled", "glow_enabled", "volumetric_fog_enabled"):
             flags = [low.get(knob), medium.get(knob), high.get(knob)]
             if not all(isinstance(flag, bool) for flag in flags):
                 continue

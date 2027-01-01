@@ -17,4 +17,6 @@ collision_radius_chunks = 2
 vegetation_radius_chunks = 2
 sparse_vegetation_radius_chunks = 5
 build_budget_ms = 3.0
+glow_enabled = true
+volumetric_fog_enabled = true
 impact_particle_scale = 1.0

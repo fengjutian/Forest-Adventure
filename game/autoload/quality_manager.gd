@@ -122,6 +122,7 @@ func apply_scene() -> void:
 	if _current == null:
 		return
 	_apply_to_sun(_current)
+	_apply_to_environment(_current)
 	_apply_to_world_knobs(_current, false)
 
 
@@ -138,6 +139,7 @@ func _apply_preset(preset_id: StringName, initial: bool) -> void:
 	_current = preset
 	_apply_to_viewport(preset)
 	_apply_to_sun(preset)
+	_apply_to_environment(preset)
 	# 启动时（initial=true）可以把地形分段一起落下去；
 	# 运行中切档**不能**改地形分段——改了要重建全部区块，地形会「跳变」。
 	_apply_to_world_knobs(preset, initial)
@@ -177,6 +179,24 @@ func _apply_to_sun(preset: QualityPreset) -> void:
 			continue
 		sun.shadow_enabled = preset.shadows_enabled
 		sun.directional_shadow_max_distance = preset.shadow_distance
+
+
+## 环境：辉光与体积雾。
+##
+## 这两个是**场景级**旋钮（写在 Environment 资源上），和太阳一样：
+## 自动加载那一刻环境还没建好，所以真正生效是在 `apply_scene()`。
+##
+## **只写开关，不写参数**：强度、密度、颜色归 `TimeOfDay`（美术），
+## 档位只决定「开不开」「关不关」——两个主人抢同一个属性的事不能干。
+func _apply_to_environment(preset: QualityPreset) -> void:
+	if not is_inside_tree():
+		return
+	for node in get_tree().get_nodes_in_group(&"world_environment"):
+		var world_environment := node as WorldEnvironment
+		if world_environment == null or world_environment.environment == null:
+			continue
+		world_environment.environment.glow_enabled = preset.glow_enabled
+		world_environment.environment.volumetric_fog_enabled = preset.volumetric_fog_enabled
 
 
 ## 世界：区块半径与生成预算。**地形分段不在这里**——

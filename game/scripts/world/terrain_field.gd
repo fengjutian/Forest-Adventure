@@ -70,6 +70,7 @@ var _detail_noise: FastNoiseLite
 var _macro_noise: FastNoiseLite
 var _ridge_noise: FastNoiseLite
 var _density_noise: FastNoiseLite
+var _color_noise: FastNoiseLite
 
 
 func _init(seed_value: int = DEFAULT_SEED, size: float = DEFAULT_SIZE) -> void:
@@ -113,6 +114,13 @@ func set_seed(seed_value: int) -> void:
 	_density_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX
 	_density_noise.frequency = 0.035
 	_density_noise.fractal_octaves = 3
+
+	# 地面颜色的低频噪声：同样跨区块共享，色斑才不会被块边界切开。
+	_color_noise = FastNoiseLite.new()
+	_color_noise.seed = world_seed + 5501
+	_color_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_color_noise.frequency = 0.02
+	_color_noise.fractal_octaves = 2
 
 
 ## 世界坐标处的地面高度。这是全局唯一的高度真相。
@@ -199,8 +207,11 @@ func slope_at(x: float, z: float, step: float = 1.2) -> float:
 
 ## 地形顶点色：高度、坡度、溪谷与营地共同决定。
 func color_at(x: float, z: float, height: float, slope: float) -> Color:
-	var grass := Color(0.19, 0.29, 0.15)
-	var deep_grass := Color(0.12, 0.2, 0.11)
+	# **草色要够艳**：反照率饱和度决定了受光面还剩多少绿。
+	# 影调再对，被影调压白的受光面只能靠反照率把颜色抢回来
+	# （实测：反照率 g/r = 1.53 时，受光地面渲染出来只剩 8% 饱和度）。
+	var grass := Color(0.15, 0.3, 0.12)
+	var deep_grass := Color(0.09, 0.22, 0.08)
 	var dirt := Color(0.34, 0.27, 0.18)
 	var gravel := Color(0.4, 0.38, 0.34)
 	var rock := Color(0.3, 0.3, 0.28)
@@ -226,9 +237,23 @@ func color_at(x: float, z: float, height: float, slope: float) -> Color:
 		var wear := 1.0 - camp_distance / camp_flat_radius
 		color = color.lerp(dirt, 0.55 * wear * wear)
 
-	# 陡坡露岩
-	if slope > 0.35:
-		color = color.lerp(rock, clampf((slope - 0.35) / 0.45, 0.0, 1.0))
+	# 陡坡露岩。**过渡要锐**：坡与平地的分界若糊着，
+	# 地形的起伏就只剩明暗、读不出「这是一道坡」。
+	if slope > 0.28:
+		color = color.lerp(rock, clampf((slope - 0.28) / 0.3, 0.0, 1.0))
+
+	# --- 低频斑块：地面不该是一块均质的色板 ---
+	#
+	# 地形格是 1.6 m 一格，顶点色若逐格近似相同，整片地面就是一块均质的绿色——
+	# 「看着廉价」有一半原因在这儿。噪声频率取 0.02（周期约 50 m）：
+	# 比一格大、比一屏小，于是林子里有明暗起伏，又看不出花纹。
+	var patch := _color_noise.get_noise_2d(x, z) * 0.5 + 0.5
+	# 明暗起伏 ±12%
+	color *= 0.88 + 0.24 * patch
+	# 亮处偏黄（晒过的草）、暗处偏青（潮气）：一点色相差就有体积感
+	var tinted := Color(color.r * 1.18, color.g * 1.02, color.b * 0.82) if patch > 0.5 \
+			else Color(color.r * 0.88, color.g * 0.98, color.b * 1.15)
+	color = color.lerp(tinted, absf(patch - 0.5) * 0.7)
 
 	# 区域色调：雾林的地面偏冷、偏暗（常年泡在雾里，苔藓压过草）。
 	# 放在最后一步：地形与坡度的判断都按松木林那套来，

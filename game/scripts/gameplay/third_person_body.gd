@@ -29,8 +29,27 @@ const LEATHER_ROUGHNESS := 0.55
 const SKIN_ROUGHNESS := 0.72
 const METAL_ROUGHNESS := 0.35
 
+## --- 分色：别让角色缩成一坨棕块 ---
+##
+## 顶点色负责固有色，这里再乘一层**色温与明度偏移**，把四类材质分开：
+## 布料压暗偏冷、皮革提暖、皮肤最暖、金属是冷钢。
+##
+## **为什么需要它**：森林背景是绿的、地上的道具是棕的，角色再穿一身棕，
+## 从背后看就只剩一个剪影——脸、手、装备全糊在一起。
+## 偏移只做 10~25%：再大就不是「同一个人的衣服」了。
+const CLOTH_TINT := Color(0.74, 0.79, 0.86)
+const LEATHER_TINT := Color(1.0, 0.92, 0.79)
+const SKIN_TINT := Color(1.0, 0.96, 0.90)
+const METAL_TINT := Color(0.90, 0.95, 1.0)
+
 ## 角色专用视觉层：轮廓光只照这一层，不会污染世界。
 const CHARACTER_LAYER := 2
+## 轮廓光的基准参数（松木林）与雾林参数。
+const RIM_COLOR := Color(0.58, 0.72, 1.0)
+const RIM_ENERGY := 0.8
+## 雾林里主光进不来，轮廓光要更冷更强，角色才认得出来。
+const FOG_RIM_COLOR := Color(0.48, 0.66, 1.0)
+const FOG_RIM_ENERGY := 1.35
 ## 程序化细节贴图（tools/gen_character_textures.py 生成）。
 const TEXTURE_DIR := "res://assets/generated/character"
 
@@ -46,6 +65,8 @@ var _held_bow: MeshInstance3D
 var _cloak: MeshInstance3D
 var _quiver: MeshInstance3D
 var _shadow: MeshInstance3D
+## 轮廓光：雾林里会变冷变强（见 _update_rim_light）。
+var _rim_light: OmniLight3D
 
 var _phase: float = 0.0
 var _time: float = 0.0
@@ -95,10 +116,10 @@ func _ready() -> void:
 	_surface_materials = {
 		# 布料的投影比例压到 0.7：织纹一格约 3 cm，屏幕上好几个像素。
 		# 比例再高织纹就落到亚像素，mipmap 救不回来——斗篷会变成一层棋盘格。
-		&"cloth": _make_surface_material(CLOTH_ROUGHNESS, 0.12, "char_cloth.png", 0.7),
-		&"leather": _make_surface_material(LEATHER_ROUGHNESS, 0.45, "char_leather.png", 1.6),
-		&"skin": _make_surface_material(SKIN_ROUGHNESS, 0.3, "char_skin.png", 3.0),
-		&"metal": _make_surface_material(METAL_ROUGHNESS, 0.7, "char_metal.png", 2.4),
+		&"cloth": _make_surface_material(CLOTH_ROUGHNESS, 0.12, "char_cloth.png", 0.7, CLOTH_TINT),
+		&"leather": _make_surface_material(LEATHER_ROUGHNESS, 0.45, "char_leather.png", 1.6, LEATHER_TINT),
+		&"skin": _make_surface_material(SKIN_ROUGHNESS, 0.3, "char_skin.png", 3.0, SKIN_TINT),
+		&"metal": _make_surface_material(METAL_ROUGHNESS, 0.7, "char_metal.png", 2.4, METAL_TINT),
 	}
 	_bow_material = _make_surface_material(0.6, 0.4, "char_leather.png", 2.2)
 
@@ -547,16 +568,36 @@ void fragment() {
 func _build_rim_light() -> void:
 	var rim := OmniLight3D.new()
 	rim.name = "RimLight"
-	rim.light_color = Color(0.58, 0.72, 1.0)
+	rim.light_color = RIM_COLOR
 	# 能量压到 0.8：这盏灯是给「从背后看」补轮廓的，正面本来就该由主光负责。
 	# 之前给到 1.5，玩家把镜头绕到角色正面时，整人被这盏冷光冲成灰白。
-	rim.light_energy = 0.8
+	rim.light_energy = RIM_ENERGY
 	rim.omni_range = 2.4
 	rim.omni_attenuation = 1.6
 	rim.shadow_enabled = false
 	rim.light_cull_mask = CHARACTER_LAYER
 	rim.position = Vector3(0.0, 1.9, -1.1)
 	add_child(rim)
+	_rim_light = rim
+
+
+## 雾林里加一盏更冷更强的轮廓光。
+##
+## **为什么按区切换**：雾林整片是灰蓝的（能见度被压到 70 m），
+## 主光进不来，角色会彻底糊进背景。这时轮廓光不只是「好看」，
+## 它是角色还能不能被认出来的关键。出了雾林就回到基准，
+## 松木林里角色本来就比背景亮，再加冷光会冲成灰白。
+func _update_rim_light() -> void:
+	if _rim_light == null:
+		return
+	var region := RegionMap.region_at_z(global_position.z)
+	var foggy := region != null and region.visibility_cap > 0.0
+	var target_energy := FOG_RIM_ENERGY if foggy else RIM_ENERGY
+	var target_color := FOG_RIM_COLOR if foggy else RIM_COLOR
+	# 渐变而不是瞬切：玩家跨过区界时，轮廓光应当「亮起来」，
+	# 一下子跳变会像画面出了 bug。
+	_rim_light.light_energy = lerpf(_rim_light.light_energy, target_energy, 0.06)
+	_rim_light.light_color = _rim_light.light_color.lerp(target_color, 0.06)
 
 
 ## 只创建网格节点，**不挂到树上**：躯干/头挂在本节点，四肢要挂在各自的枢轴下。
@@ -583,12 +624,17 @@ func _mesh(mesh: Mesh, node_name: String) -> MeshInstance3D:
 ## 细节贴图用 **triplanar** 采样：角色是盒体拼的，没有可用 UV，
 ## 三张可平铺的织纹/皮革/皮肤贴图按世界坐标投影，不需要展 UV。
 func _make_surface_material(roughness: float, specular: float,
-		texture_file: String = "", tiling: float = 2.0) -> StandardMaterial3D:
+		texture_file: String = "", tiling: float = 2.0,
+		tint: Color = Color(1, 1, 1)) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
 	material.vertex_color_use_as_albedo = true
 	material.roughness = roughness
 	material.metallic = 0.0
 	material.metallic_specular = specular
+	# **色温偏移**：顶点色负责固有色，这一层负责「哪一类材质」。
+	# 顶点色开成反照率后，albedo_color 是乘在它上面的——
+	# 所以这里给布料压暗偏冷、给皮革提暖，角色的脸和手才从斗篷上跳出来。
+	material.albedo_color = tint
 
 	if not texture_file.is_empty():
 		var path := "%s/%s" % [TEXTURE_DIR, texture_file]
@@ -628,6 +674,9 @@ func is_bow_raised() -> bool:
 
 
 func _process(delta: float) -> void:
+	# 轮廓光跟着所在区变：两种分支（骨骼/程序化）都要用，所以放在最前面。
+	_update_rim_light()
+
 	if _skeletal_ready:
 		_update_skeletal()
 		return

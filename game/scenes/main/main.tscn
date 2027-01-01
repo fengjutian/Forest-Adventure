@@ -70,7 +70,7 @@ script = ExtResource("7_spawn")
 
 [node name="UI" parent="." instance=ExtResource("10_hud")]
 
-[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." groups=["world_environment"]]
 
 [node name="Sun" type="DirectionalLight3D" parent="." groups=["sun"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 10, 0)

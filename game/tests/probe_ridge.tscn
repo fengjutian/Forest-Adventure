@@ -1,0 +1,71 @@
+[gd_scene load_steps=10 format=3]
+
+[ext_resource type="Script" path="res://tests/probe_ridge.gd" id="1_probe"]
+[ext_resource type="Script" path="res://scripts/world/sky_ridge.gd" id="2_ridge"]
+
+[sub_resource type="ProceduralSkyMaterial" id="Sky_1"]
+sky_top_color = Color(0.36, 0.52, 0.74, 1)
+sky_horizon_color = Color(0.72, 0.79, 0.84, 1)
+ground_bottom_color = Color(0.16, 0.22, 0.14, 1)
+ground_horizon_color = Color(0.55, 0.62, 0.52, 1)
+
+[sub_resource type="Sky" id="Sky_2"]
+sky_material = SubResource("Sky_1")
+
+[sub_resource type="Environment" id="Environment_1"]
+background_mode = 2
+sky = SubResource("Sky_2")
+tonemap_mode = 3
+fog_enabled = true
+fog_mode = 1
+fog_light_color = Color(0.55, 0.6, 0.62, 1)
+fog_light_energy = 0.9
+fog_density = 1.0
+fog_depth_begin = 30.0
+fog_depth_end = 420.0
+fog_depth_curve = 1.4
+fog_sky_affect = 0.3
+fog_aerial_perspective = 0.45
+
+[sub_resource type="PlaneMesh" id="Plane_1"]
+size = Vector2(80, 80)
+
+[sub_resource type="StandardMaterial3D" id="Ground_1"]
+albedo_color = Color(0.09, 0.17, 0.08, 1)
+
+[sub_resource type="QuadMesh" id="Quad_1"]
+size = Vector2(2, 2)
+
+[sub_resource type="StandardMaterial3D" id="Calib_1"]
+shading_mode = 0
+albedo_color = Color(0.5, 0.5, 0.5, 1)
+
+[node name="ProbeRidge" type="Node3D"]
+script = ExtResource("1_probe")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_1")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.866025, -0.309017, 0.383022, 0, 0.777146, 0.62932, -0.5, -0.544134, 0.663414, 0, 12, 6)
+light_energy = 1.35
+shadow_enabled = true
+
+[node name="Camera3D" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.7, 0)
+fov = 60.0
+near = 0.1
+far = 600.0
+
+[node name="SkyRidge" type="Node3D" parent="."]
+script = ExtResource("2_ridge")
+
+[node name="Ground" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.2, 0)
+mesh = SubResource("Plane_1")
+surface_material_override/0 = SubResource("Ground_1")
+
+[node name="Calibration" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4.5, 1.2, -12)
+mesh = SubResource("Quad_1")
+surface_material_override/0 = SubResource("Calib_1")

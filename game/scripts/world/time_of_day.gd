@@ -80,11 +80,17 @@ func _setup_environment() -> void:
 	_environment.fog_sky_affect = 0.3
 	_environment.fog_aerial_perspective = 0.45
 
-	# 影调：Filmic 压高光，轻微提饱和
-	_environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	# 影调：ACES 压高光 + 提饱和。
+	#
+	# **为什么不是 Filmic**：Filmic 会把接近白色的光（正午的太阳）压成灰白，
+	# 跟着褪色的还有受光面——实测受光的地面饱和度只剩 7.8%，
+	# 而阴影里的地面还有 33%。**亮的地方没颜色**，正是低多边形看着廉价的主因。
+	# ACES 的高光滚降更陡一点，配合下面「暖太阳 + 冷环境光」，
+	# 亮部留住颜色、暗部压成冷调。
+	_environment.tonemap_mode = Environment.TONE_MAPPER_ACES
 	_environment.adjustment_enabled = true
-	_environment.adjustment_saturation = 1.06
-	_environment.adjustment_contrast = 1.04
+	_environment.adjustment_saturation = 1.18
+	_environment.adjustment_contrast = 1.08
 
 	# 环境光遮蔽：全场景都是顶点色材质，没有贴图也没有法线细节，
 	# 物体「贴不贴地」只能靠接触阴影来交代。半径按 1～2 m 的物体尺寸取，
@@ -95,6 +101,29 @@ func _setup_environment() -> void:
 	_environment.ssao_power = 1.5
 	_environment.ssao_detail = 0.6
 	_environment.ssao_light_affect = 0.2
+
+	# 辉光：灯笼、营火、窗内的暖光是自发光材质（亮度大于 1），
+	# 没有辉光它们只是「亮着」，**不发光**。
+	#
+	# **开不开归画质档位**（低档关、中高开），这里只定参数——
+	# 强度与阈值是美术，档位只管开关。
+	_environment.glow_intensity = 0.6
+	_environment.glow_bloom = 0.12
+	_environment.glow_hdr_threshold = 1.0
+	_environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
+
+	# 体积雾：雾里的光柱。低多边形画面最吃这个——
+	# 硬边的多边形泡在有体积的雾里，边就柔了。
+	#
+	# **开不开也归档位**（只给高档）：它多一遍 froxel 与一遍合成。
+	_environment.volumetric_fog_density = 0.012
+	_environment.volumetric_fog_albedo = Color(0.72, 0.79, 0.86)
+	_environment.volumetric_fog_emission = Color(0.95, 0.88, 0.72)
+	_environment.volumetric_fog_emission_energy = 0.2
+	_environment.volumetric_fog_length = 48.0
+	_environment.volumetric_fog_sky_affect = 0.3
+	# GI 注入要再跑一遍光照探针，收益小、代价大，不开。
+	_environment.volumetric_fog_gi_inject = 0.0
 
 
 ## 依据一天中的时间计算太阳高度、颜色与环境光。
@@ -107,19 +136,30 @@ func _apply() -> void:
 
 	if sun != null:
 		sun.rotation_degrees = Vector3(-sun_angle * 0.6, sun_angle, 0.0)
-		sun.light_energy = lerpf(0.05, 1.2, height_factor)
-		sun.light_color = Color(1.0, lerpf(0.72, 0.95, height_factor), lerpf(0.5, 0.88, height_factor))
+		sun.light_energy = lerpf(0.05, 1.15, height_factor)
+		# **太阳别接近白**：接近白色的光没有颜色，绿的受光面会褪成薄荷白。
+		# 暖黄的直射光 + 冷蓝的天空环境光 = 亮部暖、暗部冷，
+		# 这点冷暖差就是「有光」和「被照亮了」的区别。
+		sun.light_color = Color(1.0, lerpf(0.68, 0.90, height_factor), lerpf(0.42, 0.74, height_factor))
 
 	if _sky_material != null:
 		var night := Color(0.05, 0.07, 0.12)
-		var day := Color(0.52, 0.66, 0.82)
+		# 白天的天压深一点：ACES 会把天抬到接近全白，
+		# 天一亮整条树线就没了剪影（实测天空明度 95.7%）。
+		var day := Color(0.36, 0.5, 0.72)
 		_sky_material.sky_top_color = night.lerp(day, day_factor)
-		_sky_material.sky_horizon_color = Color(0.09, 0.12, 0.16).lerp(Color(0.75, 0.78, 0.72), day_factor)
+		_sky_material.sky_horizon_color = Color(0.09, 0.12, 0.16).lerp(Color(0.66, 0.68, 0.62), day_factor)
 		_sky_material.ground_bottom_color = Color(0.05, 0.06, 0.05)
 		_sky_material.ground_horizon_color = Color(0.12, 0.15, 0.12)
 
 	if _environment != null:
-		_environment.ambient_light_energy = lerpf(0.12, ambient_energy + 0.18, day_factor)
+		# 环境光只做「补」，不做「主」：它来自天空（偏蓝），
+		# 给得太足会把阴影里的颜色冲淡，太少则阴影直接压死。
+		# 0.33 是试出来的：再低一档，阴影里的地面就只剩 34% 明度的青黑。
+		_environment.ambient_light_energy = lerpf(0.12, ambient_energy * 1.1, day_factor)
+		# 体积雾跟着昼夜走：夜里更浓、灯柱更明显（雾林那一章全靠这个）。
+		_environment.volumetric_fog_density = lerpf(0.035, 0.012, day_factor)
+		_environment.volumetric_fog_emission_energy = lerpf(0.55, 0.2, day_factor)
 		# 雾色跟着昼夜走：白天偏冷白，夜里压暗
 		var fog_day := Color(0.62, 0.7, 0.74)
 		var fog_night := Color(0.09, 0.11, 0.15)

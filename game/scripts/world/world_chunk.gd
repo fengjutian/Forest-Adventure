@@ -22,6 +22,28 @@ const BIRCH_VARIANTS := 2
 const ROCK_DENSITY := 0.16
 const SHRUB_DENSITY := 0.3
 const GROUND_COVER_DENSITY := 0.5
+## --- 树与地的明度分离 ---
+##
+## **为什么树要比地面暗**：树的反照率比地面亮时，树会「浮」在地面上——
+## 像贴在地表的剪纸，而不是站在林子里的树。地面在 3 m 处更亮，
+## 树就压在地面上，前后的层次才读得出来。
+##
+## 偏移只压明度、很少动色相：树冠与树干是同一张网格，
+## 色相一偏树干就跟着发绿。
+const PINE_TINT := Color(0.70, 0.75, 0.70)
+## 白桦的树皮本来就白，压太狠就成了一根灰棍；只压一点点，主要靠冷暖分开。
+const BIRCH_TINT := Color(0.95, 0.94, 0.90)
+## 枯立木：灰褐，和活树的绿分得开。
+const SNAG_TINT := Color(0.82, 0.80, 0.76)
+const WOOD_TINT := Color(0.92, 0.88, 0.82)
+const ROCK_TINT := Color(0.96, 0.95, 0.92)
+const SHRUB_TINT := Color(0.88, 0.93, 0.84)
+const GRASS_TINT := Color(1.0, 1.0, 0.96)
+const LEAF_TINT := Color(1.05, 0.98, 0.88)
+const PEBBLE_TINT := Color(0.96, 0.96, 0.98)
+## 地被种类的分界：噪声值高于 +LEAF_BAND 是落叶，低于 -PEBBLE_BAND 是碎石。
+const LEAF_BAND := 0.34
+const PEBBLE_BAND := -0.42
 const CAMP_CLEAR_RADIUS := 16.0
 ## 树干给第三人称相机用的碰撞层（project.godot 的 layer 5）。
 ## 只让弹簧臂去撞，**不挡玩家移动**——否则满林子的树会把走位卡死。
@@ -56,6 +78,9 @@ var _vegetation: Node3D
 ## 树干相机碰撞（只给第三人称弹簧臂用，不挡玩家移动）。
 var _blockers: StaticBody3D = null
 var _no_vegetation: bool = false
+## 地被种类的分块噪声：**全局的**（按世界种子派生），不是按区块派生——
+## 否则每个区块各自决定，跨区块的落叶片会断成锯齿。
+var _cover_noise: FastNoiseLite
 
 
 func setup(world_ref: ChunkedWorld, chunk_coord: Vector2i, size: float, res: int) -> void:
@@ -66,6 +91,13 @@ func setup(world_ref: ChunkedWorld, chunk_coord: Vector2i, size: float, res: int
 	resolution = res
 	name = "Chunk_%d_%d" % [coord.x, coord.y]
 	position = Vector3(origin().x, 0.0, origin().y)
+
+	_cover_noise = FastNoiseLite.new()
+	_cover_noise.seed = _field.world_seed + 7331
+	_cover_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	# 频率 0.035（周期约 30 m）：一片一片的地被，不是一格一格的噪点
+	_cover_noise.frequency = 0.035
+	_cover_noise.fractal_octaves = 1
 
 
 ## 区块左下角的世界坐标（XZ）。
@@ -323,21 +355,21 @@ func build_vegetation(band: int) -> void:
 				var roll := rng.randf()
 				if roll < region.birch_ratio:
 					var bv := rng.randi_range(0, birch_lists.size() - 1)
-					birch_lists[bv].append(_make_transform(rng, pos, org, 0.8, 1.25))
+					birch_lists[bv].append(_make_transform(rng, pos, org, 0.8, 1.25, 0.15, BIRCH_TINT))
 				elif roll < region.birch_ratio + region.snag_ratio:
-					snags.append(_make_transform(rng, pos, org, 0.75, 1.1))
+					snags.append(_make_transform(rng, pos, org, 0.75, 1.1, 0.15, SNAG_TINT))
 				else:
 					var pv := rng.randi_range(0, pine_lists.size() - 1)
-					pine_lists[pv].append(_make_transform(rng, pos, org, 0.8, 1.35))
+					pine_lists[pv].append(_make_transform(rng, pos, org, 0.8, 1.35, 0.15, PINE_TINT))
 			elif rng.randf() < region.deadwood_ratio:
 				if rng.randf() < 0.6:
-					logs.append(_make_transform(rng, pos, org, 0.75, 1.15))
+					logs.append(_make_transform(rng, pos, org, 0.75, 1.15, 0.15, WOOD_TINT))
 				else:
-					stumps.append(_make_transform(rng, pos, org, 0.8, 1.2))
+					stumps.append(_make_transform(rng, pos, org, 0.8, 1.2, 0.15, WOOD_TINT))
 			elif rng.randf() < ROCK_DENSITY:
-				rocks.append(_make_transform(rng, pos, org, 0.55, 1.5))
+				rocks.append(_make_transform(rng, pos, org, 0.55, 1.5, 0.15, ROCK_TINT))
 			elif rng.randf() < SHRUB_DENSITY:
-				shrubs.append(_make_transform(rng, pos, org, 0.7, 1.4))
+				shrubs.append(_make_transform(rng, pos, org, 0.7, 1.4, 0.15, SHRUB_TINT))
 
 	for i in pine_lists.size():
 		_add_instances("Pines%02d" % (i + 1), _world.mesh_for("pine_%d" % i),
@@ -360,8 +392,19 @@ func build_vegetation(band: int) -> void:
 	_build_camera_blockers(pine_lists, birch_lists, snags)
 
 
+## 地被：草、落叶、碎石三种，按低频噪声成片分布。
+##
+## **为什么要分种类**：地被只有草时，地面是一张均质的绿毯——
+## 顶点色噪声改得了明暗，改不出第二种颜色。落叶（暖褐）与碎石（冷灰）
+## 把大片绿打断，地面才有层次。
+##
+## **为什么用低频噪声而不是逐个随机**：逐个随机会得到「草里夹一片叶、
+## 叶里夹一块石」的均匀噪点，看着像撒了一地塑料。噪声频率取 0.035
+## （周期约 30 m），于是林子里有「这一片是落叶、那一片是碎石」的成片感。
 func _build_ground_cover(rng: RandomNumberGenerator, org: Vector2) -> void:
-	var placements: Array = []
+	var grass_placements: Array = []
+	var leaf_placements: Array = []
+	var pebble_placements: Array = []
 	var xs := cell_range(org.x, chunk_size, GRASS_CELL)
 	var zs := cell_range(org.y, chunk_size, GRASS_CELL)
 
@@ -380,9 +423,19 @@ func _build_ground_cover(rng: RandomNumberGenerator, org: Vector2) -> void:
 				continue
 			if rng.randf() > GROUND_COVER_DENSITY:
 				continue
-			placements.append(_make_transform(rng, pos, org, 0.6, 1.15, 0.03))
 
-	_add_instances("GrassTufts", _world.mesh_for("grass"), placements, false, false)
+			# 种类按噪声成片选；落叶贴地、碎石半埋，插入深度不同
+			var kind := _cover_noise.get_noise_2d(pos.x, pos.y)
+			if kind > LEAF_BAND:
+				leaf_placements.append(_make_transform(rng, pos, org, 0.75, 1.3, 0.01, LEAF_TINT))
+			elif kind < PEBBLE_BAND:
+				pebble_placements.append(_make_transform(rng, pos, org, 0.6, 1.1, 0.02, PEBBLE_TINT))
+			else:
+				grass_placements.append(_make_transform(rng, pos, org, 0.6, 1.15, 0.03, GRASS_TINT))
+
+	_add_instances("GrassTufts", _world.mesh_for("grass"), grass_placements, false, false)
+	_add_instances("LeafLitter", _world.mesh_for("leaf_litter"), leaf_placements, false, false)
+	_add_instances("Pebbles", _world.mesh_for("pebble"), pebble_placements, false, false)
 
 
 ## 给第三人称相机建树干碰撞。
@@ -437,9 +490,21 @@ func _add_instances(node_name: String, mesh: Mesh, placements: Array,		cast_shad
 	for i in placements.size():
 		var placement: Dictionary = placements[i]
 		multimesh.set_instance_transform(i, placement["transform"])
-		multimesh.set_instance_color(i, placement["color"])
-		# 红色分量是风摆相位（归一化到 0~1），让每棵树各摆各的
-		multimesh.set_instance_custom_data(i, Color(placement["phase"], 0.0, 0.0, 1.0))
+		# 个体色调的投递方式**按材质分**：
+		# - 树用自定义着色器，只有 vertex 阶段读得到 INSTANCE_CUSTOM，
+		#   所以色调走自定义数据（gba），实例色留白——
+		#   引擎若也把实例色乘进自定义着色器，就别乘两次。
+		# - 草、石头这些走顶点色材质，实例色直接就是色调。
+		var tint: Color = placement["color"]
+		if sway:
+			multimesh.set_instance_color(i, Color(1, 1, 1))
+			multimesh.set_instance_custom_data(i, Color(
+				placement["phase"], tint.r, tint.g, tint.b
+			))
+		else:
+			multimesh.set_instance_color(i, tint)
+			# 红色分量是风摆相位（归一化到 0~1），让每棵树各摆各的
+			multimesh.set_instance_custom_data(i, Color(placement["phase"], 1.0, 1.0, 1.0))
 
 	var instance := MultiMeshInstance3D.new()
 	instance.name = node_name
@@ -451,16 +516,23 @@ func _add_instances(node_name: String, mesh: Mesh, placements: Array,		cast_shad
 
 
 func _make_transform(rng: RandomNumberGenerator, position: Vector2, org: Vector2,
-		min_scale: float, max_scale: float, sink: float = 0.15) -> Dictionary:
+		min_scale: float, max_scale: float, sink: float = 0.15,
+		tint: Color = Color(1, 1, 1)) -> Dictionary:
 	var height := _field.height_at(position.x, position.y)
 	var s := rng.randf_range(min_scale, max_scale)
 	var rotation := rng.randf_range(0.0, TAU)
+	# 个体明暗差别：同一片林子里的树不该是同一个颜色。
+	# 只差 ±8%——再大就成了花林子。
+	var shade := 0.92 + rng.randf() * 0.16
 
 	var basis := Basis.from_euler(Vector3(0.0, rotation, 0.0)).scaled(Vector3.ONE * s)
 	return {
 		"transform": Transform3D(basis, Vector3(position.x - org.x, height - sink * s, position.y - org.y)),
-		"color": Color(1, 1, 1).lerp(Color(0.82, 0.88, 0.78), rng.randf() * 0.5),
-		"phase": fposmod(position.x * 0.31 + position.y * 0.27, TAU),
+		"color": Color(tint.r * shade, tint.g * shade, tint.b * shade),
+		# 风摆相位归一化到 0~1，着色器会再乘回弧度。
+		# **别直接存弧度**：着色器那边的乘法是按「归一化值」写的，
+		# 存弧度等于相位被多乘了一个 2π，整片林子的摆动相位就乱了。
+		"phase": fposmod(position.x * 0.31 + position.y * 0.27, TAU) / TAU,
 	}
 
 
