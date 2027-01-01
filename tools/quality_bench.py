@@ -14,6 +14,12 @@
 （60 Hz 屏上恒定 16.6 ms），三档测出来**一模一样**——
 真实渲染开销的差别全被同步吞掉。这个工具同样会直接拒绝。
 
+**必须覆盖同一段内容**：某一档跑到的内容比另一档多，
+它的帧时间就不是「这一档的开销」，而是「这一档 + 那些额外内容」的开销——
+比出来的结论是假的。覆盖证据由长跑脚本写进结果，
+这里拿它对照**区表**（单一事实源）逐档核对，
+缺哪个区就报错（docs/performance-and-stability.md §7.5）。
+
 用法::
 
     python tools/quality_bench.py build/perf/soak_low.json build/perf/soak_medium.json
@@ -29,7 +35,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from perf_baseline import gpu_state, summarize  # noqa: E402
+from perf_baseline import coverage_seconds, gpu_state, required_regions, summarize  # noqa: E402
 
 #: 30 FPS 的帧时间上限（毫秒）。
 BUDGET_30FPS_MS = 1000.0 / 30.0
@@ -84,6 +90,44 @@ def check_comparable(runs: list[dict]) -> list[str]:
             problems.append(f"{run['path'].name}：没有 quality 字段，说不清是哪一档")
         if run["summary"].samples <= 0:
             problems.append(f"{run['path'].name}：没有采样点")
+    problems.extend(_coverage_problems(runs))
+    return problems
+
+
+def _coverage_problems(runs: list[dict]) -> list[str]:
+    """三档必须是在**同一段内容**上比的。
+
+    某一档跑到的内容比另一档多，它的帧时间就不是「这一档的开销」，
+    而是「这一档 + 那些额外内容」的开销——比出来的结论是假的。
+    这跟 `perf_baseline.py` 的覆盖闸门是同一个道理
+    （docs/performance-and-stability.md §7.5）：
+    **「没跑到」和「跑了没事」在报告里长得一模一样。**
+    """
+    problems: list[str] = []
+    required = required_regions()
+    if required is None:
+        # 查不到区表就没法验覆盖。**不能当成通过**——
+        # 闸门静默失效比没有闸门更糟。
+        return ["读不到区表（regions.json），覆盖没法验——不能因为查不到就当都测到了"]
+    for run in runs:
+        coverage = run["summary"].coverage
+        regions = coverage.get("regions") if isinstance(coverage, dict) else None
+        if not isinstance(regions, dict):
+            problems.append(
+                f"{run['path'].name}：没有覆盖信息（老版本长跑脚本），"
+                "没法确认它测的是同一段内容"
+            )
+            continue
+        missing = [
+            region_id
+            for region_id in sorted(required)
+            if coverage_seconds(regions.get(region_id)) <= 0.0
+        ]
+        if missing:
+            problems.append(
+                f"{run['path'].name}：没跑到这些生态区（{'、'.join(missing)}）"
+                "——它测的不是同一段内容"
+            )
     return problems
 
 

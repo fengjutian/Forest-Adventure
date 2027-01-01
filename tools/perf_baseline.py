@@ -458,7 +458,7 @@ def required_regions() -> set[str] | None:
     return {str(item.get("id")) for item in regions if isinstance(item, dict) and item.get("id")}
 
 
-def _coverage_seconds(entry: object) -> float:
+def coverage_seconds(entry: object) -> float:
     """从覆盖证据里取「待了多少秒」。取不到就是 0。
 
     **报告与闸门用同一个取值口径**：一边判失败、一边打印，
@@ -523,7 +523,7 @@ def coverage_issues(payload: dict) -> list[Issue]:
 
     missing: list[str] = []
     for region_id in sorted(required):
-        if _coverage_seconds(regions.get(region_id)) <= 0.0:
+        if coverage_seconds(regions.get(region_id)) <= 0.0:
             missing.append(region_id)
     if missing:
         issues.append(
@@ -1062,7 +1062,7 @@ def main(argv: list[str] | None = None) -> int:
         if isinstance(coverage_regions, dict) and coverage_regions:
             print("  覆盖")
             for region_id, entry in sorted(coverage_regions.items()):
-                seconds = _coverage_seconds(entry)
+                seconds = coverage_seconds(entry)
                 visits = 0
                 if isinstance(entry, dict):
                     try:
