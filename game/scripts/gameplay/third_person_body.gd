@@ -344,8 +344,8 @@ func _update_skeletal() -> void:
 ##
 ## 整体 Y 补偿只保证脚踝贴地，靴底在斜坡上仍是水平的（会插进坡里或翘起）。
 ## 这里对每只脚做一次「世界空间倾斜」并把结果写回骨骼覆盖：
-## 先按骨架全局旋转把倾斜共轭进骨架空间，再乘到动画姿态上，最后只覆盖旋转、
-## 保留动画给的位置。
+## 先按骨架全局旋转把倾斜共轭进骨架空间，再乘到**动画给的那份**姿态上，
+## 最后只覆盖旋转、保留动画给的位置。
 ##
 ## 倾斜角夹到 30°：再陡的坡也不该把脚拧成垂直的。
 func _align_feet_to_slope() -> void:
@@ -359,7 +359,7 @@ func _align_feet_to_slope() -> void:
 		for bone_name in ["foot.L", "foot.R"]:
 			var index := _skeleton.find_bone(bone_name)
 			if index >= 0:
-				_skeleton.set_bone_global_pose_override(index, Transform3D(), 0.0, false)
+				_skeleton.set_bone_global_pose_override(index, Transform3D(), 0.0, true)
 		_foot_tilt_degrees = 0.0
 		return
 
@@ -370,15 +370,24 @@ func _align_feet_to_slope() -> void:
 		var index := _skeleton.find_bone(bone_name)
 		if index < 0:
 			continue
-		var pose := _skeleton.get_bone_global_pose(index)
-		var foot := _skeleton.global_transform * pose.origin
+		# **旋转与位置都必须取「不带覆盖」的姿态**。
+		#
+		# get_bone_global_pose() 读回来的是**已经被覆盖过**的最终姿态——
+		# 也就是上一帧我们自己写进去的那个倾斜。若拿它再叠一次倾斜，
+		# 倾斜就会逐帧累加：坡度 30° 时每帧多转 30°，脚在原地打转（实测一帧一圈）。
+		#
+		# 位置也一样：覆盖会**整个替换**骨骼姿态（含位置），若把上一帧覆盖里的
+		# 位置再写回去，就是自己抄自己——脚会被钉死在初始位置，动画再怎么走都不动。
+		# get_bone_global_pose_no_override() 才是动画给的那份，位置与旋转都对得上。
+		var anim := _skeleton.get_bone_global_pose_no_override(index)
+		var foot := _skeleton.global_transform * anim.origin
 		var normal := _ground_normal(world, foot.x, foot.z)
 
 		var angle := Vector3.UP.angle_to(normal)
 		angle = minf(angle, deg_to_rad(30.0))
 		max_tilt = maxf(max_tilt, rad_to_deg(angle))
 		if angle < 0.005:
-			_skeleton.set_bone_global_pose_override(index, Transform3D(), 0.0, false)
+			_skeleton.set_bone_global_pose_override(index, Transform3D(), 0.0, true)
 			continue
 
 		# 只转「让 up 对齐 normal」的最小旋转，再共轭到骨架空间
@@ -388,8 +397,11 @@ func _align_feet_to_slope() -> void:
 		var world_tilt := Basis(Quaternion(axis.normalized(), angle))
 		var local_tilt := skeleton_basis.inverse() * world_tilt * skeleton_basis
 
+		# **persistent 必须为 true**：覆盖不持久的话，动画下一帧一写这只脚骨，
+		# 覆盖就被冲掉——站着时勉强看着对，一走路坡度对齐就整个失效
+		# （动画驱动的脚骨每帧都被重写，不持久等于没写）。
 		_skeleton.set_bone_global_pose_override(
-			index, Transform3D(local_tilt * pose.basis, pose.origin), 1.0, false
+			index, Transform3D(local_tilt * anim.basis, anim.origin), 1.0, true
 		)
 
 	_foot_tilt_degrees = max_tilt
@@ -431,7 +443,8 @@ func _plant_feet() -> void:
 		var index := _skeleton.find_bone(bone_name)
 		if index < 0:
 			continue
-		var pose := _skeleton.get_bone_global_pose(index)
+		# 读「不带覆盖」的姿态：覆盖是坡度对齐用的，不该影响贴地测量。
+		var pose := _skeleton.get_bone_global_pose_no_override(index)
 		var foot := _skeleton.global_transform * pose.origin
 		var ground := world.height_at(foot.x, foot.z)
 		var clearance := foot.y - SOLE_DROP - ground
@@ -455,7 +468,8 @@ func get_min_foot_clearance() -> float:
 		var index := _skeleton.find_bone(bone_name)
 		if index < 0:
 			continue
-		var pose := _skeleton.get_bone_global_pose(index)
+		# 同样读「不带覆盖」的姿态：测的是动画踩没踩到地上，不是坡度覆盖后的结果。
+		var pose := _skeleton.get_bone_global_pose_no_override(index)
 		var foot := _skeleton.global_transform * pose.origin
 		var ground := world.height_at(foot.x, foot.z)
 		lowest = minf(lowest, foot.y - SOLE_DROP - ground)
