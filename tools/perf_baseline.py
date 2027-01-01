@@ -560,6 +560,114 @@ def coverage_issues(payload: dict) -> list[Issue]:
     return issues
 
 
+def _coverage_parts(coverage: object) -> tuple[set[str], set[tuple[float, float]]] | None:
+    """把覆盖证据拆成「真的待过的区」与「真的走到的路点」。
+
+    返回 ``None`` 表示**没有覆盖段**——比不了就别硬比。
+    """
+    if not isinstance(coverage, dict):
+        return None
+    regions = coverage.get("regions")
+    if not isinstance(regions, dict):
+        return None
+
+    region_ids = {
+        str(region_id)
+        for region_id, entry in regions.items()
+        if coverage_seconds(entry) > 0.0
+    }
+
+    points: set[tuple[float, float]] = set()
+    waypoints = coverage.get("waypoints")
+    if isinstance(waypoints, list):
+        for point in waypoints:
+            if not isinstance(point, dict):
+                continue
+            try:
+                visits = int(point.get("visits", 0))
+            except (TypeError, ValueError):
+                visits = 0
+            if visits <= 0:
+                continue
+            try:
+                points.add(
+                    (
+                        round(float(point.get("x", 0.0)), 1),
+                        round(float(point.get("z", 0.0)), 1),
+                    )
+                )
+            except (TypeError, ValueError):
+                continue
+    return region_ids, points
+
+
+def coverage_mismatch(base_coverage: object, current_coverage: object) -> str | None:
+    """基线与这一轮覆盖的是不是**同一段内容**。
+
+    返回不一致的说明；一致（或没法比）时返回 ``None``。
+
+    **为什么帧时间必须过这一关**：帧时间说的是「这一轮花了多少渲染开销」。
+    拿一份只测了半张图的基线去比，结论是假的——
+    基线少测了内容，它的帧时间天然偏低，于是每一轮都被判成「劣化」；
+    基线多测了内容，反过来每一轮都显得「变快了」。
+    两种都是假的，而且**报告里看不出有什么区别**。
+
+    判据读的是**覆盖证据本身**（区 + 路点），不是手抄的清单。
+    路点按坐标去重：换顺序不算换了路线，挪位置才算。
+    """
+    base = _coverage_parts(base_coverage)
+    current = _coverage_parts(current_coverage)
+    if base is None or current is None:
+        # 没有覆盖段就比不了。老基线是过去拍的，不该因此被判成坏——
+        # 但也**不能当成可比**（由调用方决定跳过还是提示）。
+        return None
+
+    base_regions, base_points = base
+    current_regions, current_points = current
+
+    if base_regions != current_regions:
+        return "基线覆盖了 %s，这一轮覆盖了 %s" % (
+            "、".join(sorted(base_regions)) or "（没有）",
+            "、".join(sorted(current_regions)) or "（没有）",
+        )
+
+    if base_points != current_points:
+        only_base = sorted(base_points - current_points)
+        only_current = sorted(current_points - base_points)
+        return (
+            "基线走了 %d 个路点，这一轮走了 %d 个"
+            "（基线独有：%s；这一轮独有：%s）"
+            % (
+                len(base_points),
+                len(current_points),
+                "、".join("%g,%g" % point for point in only_base) or "无",
+                "、".join("%g,%g" % point for point in only_current) or "无",
+            )
+        )
+
+    return None
+
+
+def recordable_coverage_problem(payload: dict) -> str | None:
+    """这份结果能不能当基线记下来。返回拒收理由；能记则返回 ``None``。
+
+    **基线是「上一次正常的样子」**——把一份只测了半张图的结果钉进去，
+    后面每一轮都会拿它当「正常值」比，而那份数字根本不是正常的。
+    2026-11-29 那份基线就是这么来的：它躺在库里一个多月没人发现，
+    因为**没有任何东西会检查一份基线覆盖了哪些内容**。
+
+    与「拒绝记 vsync 锁住的结果」是同一个形状：
+    **别把不可信的数字钉成正常值。**
+    """
+    coverage = payload.get("coverage")
+    if not isinstance(coverage, dict):
+        return "没有覆盖证据：不知道这一轮测到了什么，不能记成基线"
+    failures = [i for i in coverage_issues(payload) if i.level == "FAIL"]
+    if failures:
+        return "覆盖不全：%s" % "；".join(i.message for i in failures)
+    return None
+
+
 # --- 判定 --------------------------------------------------------------------
 
 
@@ -706,18 +814,49 @@ def judge(
                     )
                 )
             if baseline:
-                base_avg = float(baseline.get("summary", {}).get("avg_frame_ms", 0.0))
-                if base_avg > 0.0:
-                    ratio = summary.avg_frame_ms / base_avg
-                    if ratio > thresholds.max_frame_regression_ratio:
+                base_coverage = baseline.get("summary", {}).get("coverage")
+                current_coverage = summary.coverage
+                base_parts = _coverage_parts(base_coverage)
+                current_parts = _coverage_parts(current_coverage)
+                if base_parts is None or current_parts is None:
+                    # **有一边没有覆盖证据 → 比不了 → 不下结论。**
+                    # 这跟「模式/档位对不上就不用它比帧时间」是同一个理由：
+                    # 不能验证可比性的数字，不该拿来下结论。
+                    # 老基线（没有 coverage 段的那种）恰好属于这一类——
+                    # 2026-11-29 那份就从来没覆盖过雾林，拿它比帧时间必然是假的。
+                    issues.append(
+                        Issue(
+                            "INFO",
+                            "有一边没有覆盖证据（%s），无法确认它与另一方覆盖的是"
+                            "同一段内容——本次不比较帧时间"
+                            % ("基线" if base_parts is None else "这一轮的结果"),
+                        )
+                    )
+                else:
+                    mismatch = coverage_mismatch(base_coverage, current_coverage)
+                    if mismatch:
+                        # 基线与这一轮测的不是同一段内容 → 帧时间不是「这一档的开销」，
+                        # 比出来的结论是假的（基线少测了内容显得快，多测了内容显得慢）。
                         issues.append(
                             Issue(
                                 "FAIL",
-                                f"平均帧时间相对基线劣化到 {ratio:.2f} 倍"
-                                f"（{summary.avg_frame_ms:.2f}ms vs 基线 {base_avg:.2f}ms），"
-                                f"容差 {thresholds.max_frame_regression_ratio:.2f}",
+                                "基线与这一轮覆盖的不是同一段内容（%s）——"
+                                "帧时间不可比，本次不判劣化；基线该重录了" % mismatch,
                             )
                         )
+                    else:
+                        base_avg = float(baseline.get("summary", {}).get("avg_frame_ms", 0.0))
+                        if base_avg > 0.0:
+                            ratio = summary.avg_frame_ms / base_avg
+                            if ratio > thresholds.max_frame_regression_ratio:
+                                issues.append(
+                                    Issue(
+                                        "FAIL",
+                                        f"平均帧时间相对基线劣化到 {ratio:.2f} 倍"
+                                        f"（{summary.avg_frame_ms:.2f}ms vs 基线 {base_avg:.2f}ms），"
+                                        f"容差 {thresholds.max_frame_regression_ratio:.2f}",
+                                    )
+                                )
     else:
         issues.append(
             Issue(
@@ -976,6 +1115,24 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     if args.record:
+        # **覆盖不全的结果不许记成基线。**
+        #
+        # 基线是「上一次正常的样子」——把一份只测了半张图的结果钉进去，
+        # 后面每一轮都会拿它当「正常值」比，而那份数字根本不是正常的。
+        # 2026-11-29 那份基线就是这么来的，而且它躺在库里一个多月没人发现，
+        # 因为**没有任何东西会检查一份基线覆盖了哪些内容**。
+        #
+        # 与「拒绝记 vsync 锁住 / GPU 被占的结果」是同一个形状：
+        # **别把不可信的数字钉成正常值。**
+        problem = recordable_coverage_problem(payload)
+        if problem:
+            print("[error] 不记录基线：%s" % problem, file=sys.stderr)
+            print(
+                "[error] 基线要能回答「它覆盖了哪些内容」——"
+                "覆盖不全的结果记进去，后面每一轮都会拿它当正常值比。",
+                file=sys.stderr,
+            )
+            return 2
         baseline_path.parent.mkdir(parents=True, exist_ok=True)
         baseline_path.write_text(
             json.dumps(build_baseline(summary, machine=gpu), ensure_ascii=False, indent=2) + "\n",
