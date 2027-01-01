@@ -131,7 +131,22 @@ func _process(delta: float) -> void:
 	_pump()
 
 
+## 建远景山脊剪影。
+##
+## 色调由 `TimeOfDay` 按昼夜推给它（`set_tone`），这里只管把节点建出来。
+func _build_sky_ridge() -> void:
+	var ridge := SkyRidge.new()
+	ridge.name = "SkyRidge"
+	add_child(ridge)
+
+
 ## 把太阳的方向与强度推给树的着色器。
+##
+## **为什么每帧推而不是写死**：太阳会走（昼夜循环），时辰还能被任务锁住；
+## 写死的方向只对某一种光线成立。这里的方向取自场景里那盏真实的平行光，
+## 着色器画的冷暖分离因此永远和画面里的光一致。
+##
+## 平行光沿自身 -Z 出射，所以 basis.z 才是「朝太阳」的方向。
 func _sync_sun_tint() -> void:
 	if _sway_mat == null:
 		return

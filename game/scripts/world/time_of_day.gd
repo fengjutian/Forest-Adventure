@@ -25,6 +25,10 @@ var _minutes: float = 8.0 * 60.0
 var _environment: Environment
 var _sky_material: ProceduralSkyMaterial
 var sun: DirectionalLight3D
+## 远景山脊：色调跟着雾色走（山比雾深才是剪影）。
+var _ridge: SkyRidge
+## 上次推给山脊的色调，用来判断「要不要再推一次」。
+var _ridge_tone := Color(0, 0, 0, 0)
 
 
 func _ready() -> void:
@@ -165,6 +169,32 @@ func _apply() -> void:
 		var fog_night := Color(0.09, 0.11, 0.15)
 		_environment.fog_light_color = fog_night.lerp(fog_day, day_factor)
 		_environment.fog_light_energy = lerpf(0.35, 0.9, day_factor)
+
+	_push_ridge_tone(_environment.fog_light_color, day_factor)
+
+
+## 把天际线的色调推给远景山脊。
+##
+## **为什么山要跟着雾走**：山脊是「隔着雾看远山」，它的底色必须取自
+## 当前雾色——雾色变了（昼夜、天气、雾林）而山不变，山就会从雾里跳出来，
+## 像贴在天上的剪纸贴图。
+##
+## 山体本身比雾色深一档：剪影要看得见，就必须比身后的雾暗。
+func _push_ridge_tone(fog_color: Color, day_factor: float) -> void:
+	if _ridge == null or not is_instance_valid(_ridge):
+		if not is_inside_tree():
+			return
+		_ridge = get_tree().get_first_node_in_group(&"sky_ridge") as SkyRidge
+		if _ridge == null:
+			return
+	var ridge_color := Color(fog_color.r * 0.5, fog_color.g * 0.54, fog_color.b * 0.62)
+	# 夜里雾更重、山更淡；白天雾轻、山更实
+	var haze := lerpf(0.55, 0.3, day_factor)
+	var tone := Color(ridge_color.r, ridge_color.g, ridge_color.b, haze)
+	if tone.is_equal_approx(_ridge_tone):
+		return
+	_ridge_tone = tone
+	_ridge.set_tone(ridge_color, fog_color, haze)
 
 
 func get_minutes() -> float:

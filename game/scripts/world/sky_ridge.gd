@@ -86,7 +86,10 @@ void vertex() {
 void fragment() {
 	vec3 body = mix(ridge_color, haze_color, ridge_h * top_lighten);
 	ALBEDO = mix(body, haze_color, haze_amount);
-	ALPHA = 1.0;
+	// **不要写 ALPHA**：写了 ALPHA 的材质会被引擎丢进透明通道，
+	// 颜色链路和深度写入都跟着变（实测：同样的 ALBEDO，
+	// 写 ALPHA 的一块方块直接看不见）。
+	// 不透明材质本来就不需要写 ALPHA。
 }
 """
 
