@@ -161,12 +161,21 @@ def test_windowed_mode_judges_frame_rate() -> None:
 
 
 def test_windowed_mode_judges_regression_against_baseline() -> None:
-    """比基线慢 2 倍 → 必须判 FAIL。"""
+    """比基线慢 2 倍 → 必须判 FAIL。
+
+    现在比帧时间之前要先确认**基线与这一轮测的是同一段内容**，
+    所以这份夹具两边都带覆盖证据——真实的长跑结果本来就带。
+    """
     samples = _flat_samples(10)
     for sample in samples:
         sample["avg_frame_ms"] = 24.0
+    coverage = _coverage({"pine_valley": 100.0, "fog_forest": 100.0})
     summary = perf.summarize(_payload(samples, mode="windowed"))
-    baseline = {"schema": "perf-baseline/1", "summary": {"avg_frame_ms": 10.0}}
+    summary.coverage = coverage
+    baseline = {
+        "schema": "perf-baseline/1",
+        "summary": {"avg_frame_ms": 10.0, "coverage": coverage},
+    }
     issues = perf.judge(summary, perf.Thresholds(), baseline)
     assert any(i.level == "FAIL" and "劣化" in i.message for i in issues)
 
@@ -423,7 +432,11 @@ def test_main_record_writes_baseline(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(perf, "gpu_state", lambda: None)
     current = tmp_path / "soak.json"
     baseline = tmp_path / "perf" / "baseline.json"
-    current.write_text(json.dumps(_payload(_flat_samples(10))), encoding="utf-8")
+    payload = _payload(_flat_samples(10))
+    # 现在 `--record` 只收**覆盖齐了**的结果（见下面的负例），
+    # 所以这份夹具得带上覆盖证据——真实的长跑结果本来就带。
+    payload["coverage"] = _full_coverage()
+    current.write_text(json.dumps(payload), encoding="utf-8")
     assert perf.main(["--current", str(current), "--baseline", str(baseline), "--record"]) == 0
     assert baseline.is_file()
     assert json.loads(baseline.read_text(encoding="utf-8"))["schema"] == "perf-baseline/1"
@@ -624,6 +637,28 @@ def _coverage(regions: dict[str, float], waypoints: list[dict] | None = None) ->
     }
 
 
+def _full_coverage() -> dict:
+    """覆盖到区表里的每一个区。
+
+    清单读**区表本身**：区表变了用例也不该失效。
+    """
+    required = perf.required_regions()
+    assert required is not None and required
+    return _coverage({region_id: 100.0 for region_id in required})
+
+
+def _waypoint(index: int, x: float, z: float, visits: int = 1) -> dict:
+    """造一个路点条目（形状与长跑脚本写出来的一致）。"""
+    return {
+        "index": index,
+        "label": "路点%d" % index,
+        "x": x,
+        "z": z,
+        "region": "",
+        "visits": visits,
+    }
+
+
 def test_required_regions_comes_from_the_region_table() -> None:
     """要求覆盖的区必须来自**区表本身**，不能是手抄的清单。
 
@@ -747,3 +782,148 @@ def test_baseline_records_which_regions_it_covered() -> None:
     covered = baseline["summary"]["coverage"]["regions"]
     assert set(covered) == set(required)
     assert covered["fog_forest"]["seconds"] == 80.0
+
+
+# --- 基线本身也要经得起问：它覆盖了哪些内容 -------------------------------
+#
+# 基线是「上一次正常的样子」。可 2026-11-29 那份基线**从来没覆盖过雾林**，
+# 却一直躺在库里当「正常值」比——报告里没有任何地方能看出这一点。
+# 这一组用例钉住两件事：
+#   ① 覆盖不全的结果**不许**被记成基线（P0）；
+#   ② 拿基线比帧时间之前，先确认**基线与这一轮测的是同一段内容**（P1）。
+
+
+def test_record_refuses_a_result_that_missed_a_region(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """**负例**：漏了一个区的结果**不许**被记成基线。
+
+    基线是「上一次正常的样子」——把一份只测了半张图的结果钉进去，
+    后面每一轮都会拿它当「正常值」比，而那份数字根本不是正常的。
+    2026-11-29 那份基线就是这么来的。
+    """
+    monkeypatch.setattr(perf, "gpu_state", lambda: None)
+    required = perf.required_regions()
+    assert required is not None and required
+    missing = sorted(required)[0]
+    payload = _payload(_flat_samples(10))
+    payload["coverage"] = _coverage(
+        {region_id: 100.0 for region_id in required if region_id != missing}
+    )
+    current = tmp_path / "soak.json"
+    baseline = tmp_path / "perf" / "baseline.json"
+    current.write_text(json.dumps(payload), encoding="utf-8")
+    assert perf.main(["--current", str(current), "--baseline", str(baseline), "--record"]) == 2
+    # 关键：**不能写出来**。退出码红不红是次要的，写出去才是真的坏事。
+    assert not baseline.is_file()
+
+
+def test_record_refuses_a_result_without_coverage_evidence(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """**负例**：没有覆盖证据 → 不知道它测到了什么 → 不许记成基线。
+
+    **查不到就不能当成通过**：闸门静默失效比没有闸门更糟。
+    """
+    monkeypatch.setattr(perf, "gpu_state", lambda: None)
+    payload = _payload(_flat_samples(10))
+    current = tmp_path / "soak.json"
+    baseline = tmp_path / "perf" / "baseline.json"
+    current.write_text(json.dumps(payload), encoding="utf-8")
+    assert perf.main(["--current", str(current), "--baseline", str(baseline), "--record"]) == 2
+    assert not baseline.is_file()
+
+
+def test_record_accepts_a_fully_covered_result(tmp_path: Path, monkeypatch) -> None:
+    """正例：覆盖齐了就能记（并且记下来的那份带着覆盖证据）。"""
+    monkeypatch.setattr(perf, "gpu_state", lambda: None)
+    payload = _payload(_flat_samples(10))
+    payload["coverage"] = _full_coverage()
+    current = tmp_path / "soak.json"
+    baseline = tmp_path / "perf" / "baseline.json"
+    current.write_text(json.dumps(payload), encoding="utf-8")
+    assert perf.main(["--current", str(current), "--baseline", str(baseline), "--record"]) == 0
+    assert baseline.is_file()
+    recorded = json.loads(baseline.read_text(encoding="utf-8"))
+    assert set(recorded["summary"]["coverage"]["regions"]) == set(perf.required_regions())
+
+
+def test_coverage_mismatch_detects_different_regions() -> None:
+    """基线只覆盖了松木林、这一轮连雾林也跑了 → 不是同一段内容。"""
+    base = _coverage({"pine_valley": 100.0})
+    current = _coverage({"pine_valley": 100.0, "fog_forest": 100.0})
+    assert perf.coverage_mismatch(base, current) is not None
+
+
+def test_coverage_mismatch_detects_a_changed_route() -> None:
+    """区一样、但路点变了 → 也不是同一段内容。
+
+    「区覆盖了」不等于「这一区的内容都被压到了」——
+    雾林有 5 个路点，只走到 1 个也算法「覆盖了雾林」。
+    """
+    base = _coverage(
+        {"pine_valley": 100.0, "fog_forest": 100.0}, [_waypoint(0, 0.0, 0.0)]
+    )
+    current = _coverage(
+        {"pine_valley": 100.0, "fog_forest": 100.0}, [_waypoint(0, 0.0, -400.0)]
+    )
+    assert perf.coverage_mismatch(base, current) is not None
+
+
+def test_same_coverage_is_not_a_mismatch() -> None:
+    """正例：覆盖一致 → 没有问题。"""
+    coverage = _coverage(
+        {"pine_valley": 100.0, "fog_forest": 100.0}, [_waypoint(0, 0.0, 0.0)]
+    )
+    assert perf.coverage_mismatch(coverage, coverage) is None
+
+
+def test_legacy_coverage_is_not_comparable() -> None:
+    """老基线没有覆盖段 → **比不了**，不是「一致」。
+
+    返回 None 表示「没法比」，调用方据此跳过帧时间比较。
+    """
+    assert perf.coverage_mismatch({}, _coverage({"pine_valley": 1.0})) is None
+    assert perf.coverage_mismatch(_coverage({"pine_valley": 1.0}), {}) is None
+
+
+def test_frame_time_verdict_is_withheld_when_coverage_differs() -> None:
+    """**负例**：基线与这一轮测的不是同一段内容 → 不下帧时间结论。
+
+    基线少测了内容，它的帧时间天然偏低，于是每一轮都被判成「劣化」；
+    基线多测了内容，反过来每一轮都显得「变快了」。两种都是假的。
+    """
+    summary = perf.summarize(_payload(_flat_samples(10), mode="windowed"))
+    summary.coverage = _coverage({"pine_valley": 100.0, "fog_forest": 100.0})
+    baseline = {
+        "summary": {
+            "avg_frame_ms": 1.0,
+            "coverage": _coverage({"pine_valley": 100.0}),
+        }
+    }
+    issues = perf.judge(summary, perf.Thresholds(), baseline)
+    assert any(i.level == "FAIL" and "同一段内容" in i.message for i in issues)
+
+
+def test_frame_time_is_compared_when_coverage_matches() -> None:
+    """正例：覆盖一致 → 照常比帧时间。"""
+    coverage = _coverage({"pine_valley": 100.0, "fog_forest": 100.0})
+    summary = perf.summarize(_payload(_flat_samples(10), mode="windowed"))
+    summary.coverage = coverage
+    baseline = {"summary": {"avg_frame_ms": 1.0, "coverage": coverage}}
+    issues = perf.judge(summary, perf.Thresholds(), baseline)
+    assert not any(i.level == "FAIL" and "同一段内容" in i.message for i in issues)
+
+
+def test_legacy_baseline_means_no_frame_time_verdict() -> None:
+    """老基线没有覆盖证据 → 不比较帧时间，但要说出来（不是静默跳过）。
+
+    不能验证可比性的数字，不该拿来下结论——
+    这跟「模式/档位对不上就不用它比帧时间」是同一个理由。
+    """
+    summary = perf.summarize(_payload(_flat_samples(10), mode="windowed"))
+    summary.coverage = _full_coverage()
+    baseline = {"summary": {"avg_frame_ms": 1.0}}
+    issues = perf.judge(summary, perf.Thresholds(), baseline)
+    assert any(i.level == "INFO" and "覆盖证据" in i.message for i in issues)
+    assert not any(i.level == "FAIL" and "劣化" in i.message for i in issues)

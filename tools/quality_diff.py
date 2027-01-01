@@ -184,6 +184,26 @@ def main(argv: list[str] | None = None) -> int:
                 )
             return 1
 
+    # **少抓的图不算通过。**
+    #
+    # 「这张图没抓到」和「这张图抓到了、且一模一样」在退出码上长得一模一样——
+    # 都是「没报差异」。可前者意味着**这个机位根本没被验证过**：
+    # 画面变了多少，只有真的比过才知道。
+    # 抓图脚本只拍出一个机位就收工，闸门照样说「全部通过」，
+    # 而这一轮压根没看过另一个机位的画面。
+    #
+    # **只在闸门模式（设了 `--fail-over`）下判红**：不设阈值时这一步是
+    # 「只报告」（CI 用的就是那个模式，那里拍不全多半只是环境问题）。
+    skipped = [r for r in results if "skipped" in r]
+    if skipped and args.fail_over is not None:
+        for row in skipped:
+            print(
+                f"[error] {row['file']} 没被比对：{row['skipped']}"
+                "——跳过不等于通过，这个机位这一轮没被验证过",
+                file=sys.stderr,
+            )
+        return 2
+
     return 0
 
 

@@ -62,7 +62,11 @@ def test_missing_reference_dir_returns_2(tmp_path: Path) -> None:
 
 
 def test_missing_current_shot_is_skipped(tmp_path: Path) -> None:
-    """基线里有、本次没跑到的图只跳过，不让整次检查失败。"""
+    """不设阈值时（只报告模式）缺一张图只跳过，不让整次检查失败。
+
+    CI 用的就是只报告模式，那里拍不全往往只是环境问题。
+    **闸门模式不一样**——见下面的 `test_missing_shot_fails_the_gate_mode`。
+    """
     reference, current = _pair(tmp_path, 128, 128)
     (current / "q2_ssao_path.png").unlink(missing_ok=True)
     _write(reference / "q2_ssao_path.png", 128)
@@ -274,3 +278,51 @@ def test_real_baseline_detects_a_one_pixel_shift(tmp_path: Path) -> None:
     assert quality_diff.main(
         _args(reference, current, "--fail-over", str(quality_diff.DEFAULT_FAIL_OVER_PCT))
     ) == 1
+
+
+# --- 少抓的图不算通过 ------------------------------------------------------
+#
+# 「这张图没抓到」和「这张图抓到了、且一模一样」在退出码上长得一模一样：
+# 都是「没报差异」。可前者意味着**这个机位这一轮根本没被验证过**——
+# 画面变了多少，只有真的比过才知道。
+# 抓图脚本只拍出一个机位就收工，闸门照样说「全部通过」。
+
+
+def test_missing_shot_fails_the_gate_mode(tmp_path: Path) -> None:
+    """**负例**：闸门模式下少抓一张图 → 必须判红。
+
+    这正是「没跑到」与「跑了没事」在输出上长得一样的那个毛病：
+    没抓到的那张图，报告里看不出它压根没被看过。
+    """
+    reference, current = _pair(tmp_path, 128, 128)
+    _write(reference / "q2_ssao_path.png", 128)
+    assert quality_diff.main(_args(reference, current, "--fail-over", "2.5")) == 2
+
+
+def test_missing_shot_only_reports_without_a_threshold(tmp_path: Path) -> None:
+    """不设阈值时保持「只报告」——CI 用的就是那个模式。
+
+    CI 是 Linux + 软件光栅化，拍不全多半只是环境问题，
+    不该因此把流水线弄红；真正的闸门在本地跑。
+    """
+    reference, current = _pair(tmp_path, 128, 128)
+    _write(reference / "q2_ssao_path.png", 128)
+    assert quality_diff.main(_args(reference, current)) == 0
+
+
+def test_size_mismatch_also_fails_the_gate_mode(tmp_path: Path) -> None:
+    """**负例**：尺寸对不上（换了窗口大小）同样等于没比过 → 判红。
+
+    拿错图硬比出来的差异是假的，不如直接说「这张没比上」。
+    """
+    reference, current = _pair(tmp_path, 128, 128)
+    _write(reference / "q2_ssao_path.png", 128, size=(16, 16))
+    _write(current / "q2_ssao_path.png", 128, size=(8, 8))
+    assert quality_diff.main(_args(reference, current, "--fail-over", "2.5")) == 2
+
+
+def test_gate_mode_still_reports_the_threshold_failure_first(tmp_path: Path) -> None:
+    """超阈值优先于「跳过」——画面真的变了比「没比上」更紧急。"""
+    reference, current = _pair(tmp_path, 10, 200)
+    _write(reference / "q2_ssao_path.png", 128)
+    assert quality_diff.main(_args(reference, current, "--fail-over", "1")) == 1
